@@ -1,29 +1,29 @@
 # Your event website
 
-A private website for your family celebration, with an RSVP page, that you set up with the help of an AI assistant. It works for a bar or bat mitzvah, a b'nai mitzvah, a wedding, or any gathering with a few events and a guest list.
+A private website for your wedding, with an RSVP page, that you set up with the help of an AI assistant. It works for a wedding of any size or tradition, with as many events as you have, like a rehearsal dinner, a ceremony, a reception and a farewell brunch. You choose your own wording and pronouns everywhere on the site. The site's own buttons, form questions, dates and times are in US English, with times on a 12-hour clock, like 6:30 PM.
 
 You don't need to know how to code. You tell your AI assistant what you want in plain words, and it makes the changes. These guides show you what to ask for at every step.
 
 ## What the site does
 
-- **Only your guests can see it.** Every page sits behind a password. Someone who isn't signed in sees a sign-in box and nothing else: no dates, no places, no names. Search engines are told to stay away.
+- **Only your guests can see it.** Every page sits behind a password. Someone who isn't signed in sees a sign-in box that says “You’re invited” and nothing else. The page, the browser tab and link previews show no names, dates or places. Every page tells search engines not to list it.
 - **Personal links.** Each household on your guest list gets its own link. Opening it shows that household's invitation, with their names, and lets them reply.
-- **Each guest sees their own events.** Maybe everyone is invited to the service or the ceremony, but only family comes to the Friday dinner. The site shows each household only the events they're invited to. The others are left out of the page completely.
-- **An RSVP page with counts.** Guests answer yes or no for each person and each event. They can name a plus-one, mention a food allergy or an accessibility need, and leave a note.
+- **Each guest sees their own events.** Maybe everyone is invited to the ceremony, but only family comes to the rehearsal dinner. The site shows each household only the events they're invited to. The others are left out of the page completely.
+- **An RSVP page with counts.** Each household replies through its personal link, yes or no for each person and each event. They can name a plus-one, mention a food allergy or an accessibility need, and leave a note. If you want, one event open to everyone, like a service, can also take replies through the shared password.
 - **An admin page for you.** It has its own password. You see how many adults and children are coming to each event, who hasn't answered yet, and whose link has been opened. You can download lists for the caterer, the venue and your own records.
-- **Extra pages in plain text.** Travel, hotels, a guide for first-time guests, gifts, questions and answers. Each page is a simple text file. You can show a page to everyone or only to guests invited to a certain event.
-- **Themes.** Pick one of four looks, or ask your AI assistant to make your own from your invitation's colors.
-- **Private addresses stay private.** A dinner at someone's home can have its address typed on the admin page instead of in the code. Only households invited to that dinner ever see it.
+- **Extra pages in plain text.** Travel, hotels, your story or a guide to the ceremony, gifts or a registry, questions and answers. Each page is a simple text file. You can show a page to everyone or only to guests invited to a certain event.
+- **Themes.** Pick one of five looks, or ask your AI assistant to make your own from your invitation's colors.
+- **Private addresses stay private.** A dinner at someone's home can have its address typed on the admin page instead of in the code. Only households invited to that dinner ever see it. Your own email or phone number for guests is typed there too, and only signed-in guests see it.
 - **Add to calendar, maps and a livestream link** for guests who watch from home.
-- **Demo mode** fills the site with made-up guests, so anyone can try it without changing anything.
-- **Delete everything after the event.** One button on the admin page removes every guest, reply and private address.
+- **Demo mode** fills a separate demo site with made-up guests, so anyone can try it without changing anything. It runs on its own Worker and database, never on your real site.
+- **Delete everything after the event.** One button on the admin page clears every guest, reply, private address, your contact details and every sign-in from the site. [Guide 9](guides/09-privacy-and-after.md) explains what it doesn't reach, like files you downloaded.
 
 ## Try the demo
 
 See it working before you set anything up. The demo uses made-up guests, and nothing you type is saved.
 
-- Mitzvah demo: DEMO_LINK
 - Wedding demo: DEMO_LINK_WEDDING
+- Mitzvah demo: DEMO_LINK
 - Guest password: `welcome`
 - Admin page: add `/admin/` to the end of the address. The admin password is `demo-admin-password`.
 
@@ -34,15 +34,15 @@ The yellow box at the top of the demo has personal links you can open, so you ca
 - **A computer** with a web browser.
 - **A free GitHub account** at github.com. GitHub keeps your copy of the site's files and a history of every change.
 - **A free Cloudflare account** at cloudflare.com. Cloudflare runs your site on the internet and keeps your guest list and replies.
-- **An AI assistant.** Claude (claude.ai or Claude Code) or ChatGPT (including Codex) all work. If your assistant can open your GitHub copy and change files there, the whole thing can be done in a browser.
-- **About an hour** to get the site online. Writing your pages and building your guest list take longer, at your own pace. After that, each change takes a few minutes.
+- **An AI assistant**, like Claude, Claude Code, ChatGPT or Codex. What each one can do differs, so [START-HERE.md](START-HERE.md#step-2-check-what-your-ai-assistant-can-do) starts with a quick check. Any step it can't do, you can do yourself on the GitHub or Cloudflare website.
+- **Some quiet time.** Getting the site online is the first sitting. Writing your pages and building your guest list take longer, at your own pace.
 
 ## The quickest path
 
-1. At the top of this page on GitHub, select **Use this template**, then **Create a new repository**. That makes your own copy. Make it **private**, because it will hold your event's real details, pages and photos.
+1. At the top of this page on GitHub, select **Use this template**, then **Create a new repository**. That makes your own copy. Make it **private**, because it will hold your event's real details, pages and photos. A fork of the kit is always public, so use the template. GitHub's check fails on a public copy, and every deploy asks GitHub whether the copy is public or a fork and stops when it is, or when GitHub can't say ([guide 1](guides/01-setup.md#what-every-deploy-checks-first)).
 2. Open [START-HERE.md](START-HERE.md) in your copy and follow it step by step.
 
-The kit comes in two versions with different sample content: one for a [bar or bat mitzvah](https://github.com/Silton-Strategies/brit-mitzvah-website) and one for a [wedding](https://github.com/Silton-Strategies/wedding-website). They work the same way, so start from whichever is closer to your event.
+The kit comes in two versions with different sample content: this one for a wedding, and one for a [bar, bat or b’mitzvah](https://github.com/Silton-Strategies/brit-mitzvah-website). They work the same way, so start from whichever is closer to your event.
 
 You can paste this to your AI assistant to get going:
 
@@ -50,13 +50,15 @@ You can paste this to your AI assistant to get going:
 I want to set up my own private event website from a GitHub template.
 My copy is at: (paste the address of your GitHub repository here)
 Please read START-HERE.md and AGENTS.md in it, then guide me through setup
-one step at a time. I'm not a programmer, so please use plain words and
-check with me before you publish anything.
+one step at a time. I'm not a programmer, so please use plain words.
+Work on a separate branch and ask me before you merge into main. Ask me
+again before anything is published: on Path A that's anything reaching the
+live branch, and on Path B it's running npm run deploy.
 ```
 
 ## What's in the folders
 
-You'll mostly work with four places. Everything else runs the site and rarely needs a change.
+You'll mostly work with the first three places below. Everything else runs the site and rarely needs a change.
 
 | Where | What it holds | Do you change it? |
 | --- | --- | --- |
@@ -72,14 +74,14 @@ Your guest list never goes in these folders. You keep it in a spreadsheet and br
 
 ## What it costs
 
-- **Cloudflare's free plan is enough** for a family event. It handles 100,000 page visits a day, far more than any guest list needs. The database that keeps your guest list is free at this size too.
-- **GitHub is free** for this.
-- **Your own web address is optional.** The site works right away at a free address like `my-event-site.your-name.workers.dev`. A name of your own, like `jamieandmorgan.com`, costs about 10 to 15 dollars a year.
+- **Cloudflare's free plan covers a family event's normal use.** It allows 100,000 requests a day to the site's pages, photos and calendar files. Fonts and styles don't count. The database that keeps your guest list is free at this size too. These daily limits count every site in your Cloudflare account together, and a stranger who knows the address can use them up on purpose, which takes the site down until midnight UTC. Only Workers Paid, about 5 dollars a month, keeps that from happening, because use past the limits is then billed instead of cut off. That's pennies in normal use, but Workers Paid has no spending cap, so a long flood from a stranger could cost hundreds of dollars. Set a billing notification in Cloudflare to hear about it early. Importing your guest list needs it too, because on the free plan an import can stop partway. So switch to Workers Paid before your first import and keep it until after the event ([START-HERE step 12](START-HERE.md#step-12-bring-in-your-guest-list)). [Guide 1](guides/01-setup.md#the-free-plan-and-its-limits) explains it, along with the billing notification and a free rate-limiting rule for your own web address.
+- **GitHub is free** for this. In a private repository, the checks GitHub runs on each change use the free minutes that come with each GitHub account every month. A published change usually takes about 2 runs of a few minutes each, which those minutes cover for normal use.
+- **Your own web address is optional.** The site works right away at a free address like `spring-celebration.your-name.workers.dev`. A name of your own costs about 10 to 15 dollars a year. Either way, leave family names out of the address, because anyone who has it can see it.
 - **Your AI assistant** may have its own cost, depending on the plan you use.
 
 ## Privacy, in short
 
-Guests' names, emails and phone numbers live only in your Cloudflare database, never in your GitHub copy. Personal links are stored only as scrambled fingerprints, so even someone who saw the database couldn't open them. The site shows each guest only what they're invited to. After the event, one button deletes it all. The full story is in [guides/09-privacy-and-after.md](guides/09-privacy-and-after.md), and [SECURITY.md](SECURITY.md) explains what the site protects and what it doesn't.
+Guests' names, emails and phone numbers live only in your Cloudflare database, never in your GitHub copy. Personal links are stored only as scrambled fingerprints, so a copy of the database can't be turned back into the links. The database also holds the key that signs sign-ins, so treat a database export like the passwords. The site shows each guest only what they're invited to. After the event, one button deletes it all. The full story is in [guides/09-privacy-and-after.md](guides/09-privacy-and-after.md), and [SECURITY.md](SECURITY.md) explains what the site protects and what it doesn't.
 
 ## The guides
 

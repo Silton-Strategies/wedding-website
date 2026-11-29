@@ -7,16 +7,14 @@ import guests from './guests.csv?raw';
 import { db, getSetting, setSetting } from '../lib/db';
 import { site } from '../lib/config';
 import { importGuests, parseCsv } from '../lib/admin';
+import { CONTACT_KEY } from '../lib/contact';
 
 /** The demo's personal links are fixed and printed in the demo banner, so anyone can open them. */
 export const demoCode = (householdId: string) => `demo-${householdId.toLowerCase()}`;
 
 export async function seedDemo() {
+  // db.ts has already checked that this database was made for the demo and nothing else.
   if (await getSetting('demo_seeded')) return;
-  // Demo mode publishes its passwords, so it must never open a database that holds a real guest list.
-  // The whole site stays down until DEMO_MODE is set back to "false".
-  const real = await db().prepare('SELECT COUNT(*) AS n FROM households').first<{ n: number }>();
-  if (real && real.n > 0) throw new Error('Demo mode is on, but this database already has guests. Set DEMO_MODE to "false", or give the demo its own database.');
   await importGuests(guests, 'https://demo.invalid', { codeFor: demoCode });
   const rows = parseCsv(guests);
   const d = db();
@@ -36,5 +34,7 @@ export async function seedDemo() {
   await d.batch(stmts);
   // A made-up street for each private event, so the demo shows what an invited household sees.
   for (const e of site.events.filter((x) => x.privateAddress)) await setSetting(`address:${e.slug}`, `12 Example Court\n${site.placeLine}`);
+  // A made-up address, so the demo shows where guests are told how to reach the hosts.
+  await setSetting(CONTACT_KEY, 'hosts@example.com');
   await setSetting('demo_seeded', '1');
 }

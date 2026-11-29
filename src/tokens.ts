@@ -18,7 +18,7 @@ const roles = [
   { id: 'intro', size: 1.15, leading: 1.5, tracking: 0.01 },
   { id: 'text', size: 1, leading: 1.55, tracking: 0.01 },
   { id: 'date', size: 1.05, leading: 1.45, tracking: 0.01 },
-  // Small print never goes below about 15px on screens.
+  // Small print on guest pages never goes below about 15px on screens.
   { id: 'note', size: 0.9, leading: 1.5, tracking: 0.01 },
 ];
 const space = { 1: 0.25, 2: 0.5, 3: 1, 4: 1.5, 5: 2.5, 6: 4 };

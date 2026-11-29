@@ -1,31 +1,93 @@
-# Builds the site on every push. It fails if a file would be public without a sign-in, if a
-# guest's email or phone slipped into the code, if event.config.ts has a mistake, or if a theme
-# color is too faint to read.
+# Builds the site on every push to main, and on every pull request. It fails if the repository is
+# public, if a file would be public without a sign-in, if a spreadsheet or a guest's email or phone is
+# anywhere in the repository, if event.config.ts or a page's settings has a mistake, if a theme color is
+# too faint to read, or if the local test server (`npm run dev`) can't sign a guest in and show the
+# signed-in pages.
 # Cloudflare Workers Builds does the deploy itself, so this needs no secrets.
 name: Check
 
+# On a private repository every run counts against GitHub's free minutes, so each change is checked once
+# where it matters. A pull request's own commits are checked as a pull request, and a push to its branch
+# doesn't run a second copy. A push to main is checked, except GitHub's own merge of a pull request, whose
+# result the pull request into live checks again before it can publish. A push to live isn't checked here,
+# because live publishes only what one of main's commits holds, and Cloudflare runs the tests before it
+# publishes anything.
 on:
   push:
+    branches: [main]
   pull_request:
+
+# A newer push to the same branch or pull request stops the run that's still going, since only the newest counts.
+concurrency:
+  group: check-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
   check:
+    if: >-
+      ${{ github.event_name != 'push' ||
+      !startsWith(github.event.head_commit.message, 'Merge pull request #') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      # Pinned to exact versions, so a moved tag can't change what runs inside a family's private copy.
+      # Moving them to a newer release is a step of each kit release (CONTRIBUTING.md).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Nothing here pushes, so the repository's token isn't left where the installed packages could read it.
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .node-version
           cache: npm
-      # Your event's details live in the code, so the repository should be private.
-      - if: ${{ !github.event.repository.private }}
-        run: echo "::warning::This repository is public, so anyone can read your event details in event.config.ts and content. Make it private in Settings, General, Danger Zone."
+      # Your event's details live in the code, so a family's copy must be private. Only the kit's own two
+      # public repositories hold no event and may be public. A fork is always public, so it fails here too.
+      - if: >-
+          ${{ !github.event.repository.private &&
+          github.repository != 'Silton-Strategies/brit-mitzvah-website' &&
+          github.repository != 'Silton-Strategies/wedding-website' }}
+        run: |
+          echo "::error::This repository is public, so anyone can read your event details in event.config.ts and content. Make it private in Settings, General, Danger Zone. A fork can't be made private, so make your site with Use this template instead (START-HERE.md, step 1)."
+          exit 1
       - run: npm ci
       - run: npm run build
       - run: npm run check
+      - run: npm run check:dev
       # The guest list import page must never be skipped by .gitignore.
       - run: test -f src/pages/admin/guest-list.astro
+      # The kit's own README links to the public demos. A family's copy skips this.
+      - if: >-
+          ${{ github.repository == 'Silton-Strategies/brit-mitzvah-website' ||
+          github.repository == 'Silton-Strategies/wedding-website' }}
+        run: |
+          if grep -nE 'DEMO_LINK(_WEDDING)?' README.md; then
+            echo "::error::README.md still has a demo link placeholder. Put in the demo's address before release (CONTRIBUTING.md)."
+            exit 1
+          fi
+
+  # Hosts on Windows build and deploy from their own computer (START-HERE.md, step 8B), where paths start
+  # with a drive letter and use backslashes, and `npm run deploy` runs the tests too. This runs the kit's own
+  # two repositories on Windows before each release. A family's private copy skips it, because GitHub counts
+  # Windows minutes double against a private repository's free allowance.
+  windows:
+    if: >-
+      ${{ github.repository == 'Silton-Strategies/brit-mitzvah-website' ||
+      github.repository == 'Silton-Strategies/wedding-website' }}
+    runs-on: windows-latest
+    # The tests take a few minutes on Linux and run slower on Windows.
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: node scripts/check-config.mjs
+      - run: npm test

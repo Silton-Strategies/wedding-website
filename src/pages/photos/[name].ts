@@ -1,5 +1,6 @@
 import type { APIRoute } from 'astro';
 import { Buffer } from 'node:buffer';
+import { photoFinder } from '../../lib/pages';
 
 /**
  * Photos from content/photos, shown in Markdown pages as ![words about the photo](/photos/name.jpg).
@@ -8,26 +9,31 @@ import { Buffer } from 'node:buffer';
  */
 // Both cases are listed, because phones and cameras often save photos as .JPG.
 const files = import.meta.glob<string>('../../../content/photos/*.{jpg,jpeg,png,webp,avif,gif,JPG,JPEG,PNG,WEBP,AVIF,GIF}', { eager: true, query: '?inline', import: 'default' });
-const byName = new Map(Object.entries(files).map(([path, dataUrl]) => [path.split('/').pop()!.toLowerCase(), dataUrl]));
+const byName = new Map(Object.entries(files).map(([path, dataUrl]) => [path.split('/').pop()!, dataUrl]));
+const find = photoFinder([...byName.keys()]);
 
 // Each photo is decoded once per running copy of the site, not on every view, to stay inside
 // Cloudflare's time limit for one request.
-const decoded = new Map<string, { type: string; bytes: Uint8Array; tag: string }>();
-function photo(name: string) {
+const decoded = new Map<string, { type: string; bytes: Uint8Array }>();
+function photo(asked: string) {
+  const name = find(asked);
+  if (!name) return undefined;
   if (decoded.has(name)) return decoded.get(name);
   const [, type, b64] = /^data:([^;]+);base64,(.*)$/s.exec(byName.get(name) ?? '') ?? [];
   if (!b64) return undefined;
   const bytes = new Uint8Array(Buffer.from(b64, 'base64'));
-  const entry = { type, bytes, tag: `"${bytes.length.toString(36)}-${b64.slice(-12).replace(/[^A-Za-z0-9]/g, '')}"` };
+  const entry = { type, bytes };
   decoded.set(name, entry);
   return entry;
 }
 
-export const GET: APIRoute = ({ params, request }) => {
-  const p = photo((params.name ?? '').toLowerCase());
+/**
+ * Every signed-in visitor can open every photo here, whichever page shows it, so a photo meant for
+ * only some households doesn't belong in content/photos. The middleware lets a signed-in browser keep
+ * its own copy for an hour, and signing out clears it.
+ */
+export const GET: APIRoute = ({ params }) => {
+  const p = photo(params.name ?? '');
   if (!p) return new Response('Not found', { status: 404 });
-  // "private" keeps shared caches from storing a photo that sits behind the sign-in.
-  const headers = { 'Content-Type': p.type, 'Content-Disposition': 'inline', 'Cache-Control': 'private, max-age=604800', ETag: p.tag };
-  if (request.headers.get('If-None-Match') === p.tag) return new Response(null, { status: 304, headers });
-  return new Response(p.bytes, { headers });
+  return new Response(p.bytes, { headers: { 'Content-Type': p.type, 'Content-Disposition': 'inline' } });
 };

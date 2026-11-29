@@ -1,4 +1,31 @@
 import { env } from './env';
+// Filled in from wrangler.jsonc when the site is built (scripts/site-name.mjs).
+import siteName from 'virtual:site-name';
+
+/**
+ * Columns added to a table after the kit was first released. CREATE TABLE IF NOT EXISTS never changes a
+ * table that is already there, so a site set up with an older copy of the kit gets them here. Each one is
+ * added only when the table doesn't have it yet, so a database made by any older copy ends up the same, and
+ * a step that stopped halfway is simply finished next time. Put each new column in SCHEMA too, and add it at
+ * the end of this list.
+ */
+const ADDED_COLUMNS: { table: string; column: string; type: string }[] = [
+  { table: 'households', column: 'rev', type: 'TEXT' },
+  { table: 'households', column: 'changed_by_id', type: 'TEXT' },
+  { table: 'households', column: 'needs_reconfirm', type: 'INTEGER' },
+  { table: 'households', column: 'link_batch', type: 'TEXT' },
+  { table: 'open_replies', column: 'sign_in', type: 'TEXT' },
+];
+/**
+ * Indexes added after the first release, made with the upgrade below rather than in SCHEMA, so a database
+ * that belongs to another site is never changed. A new database gets them the same way, on its first start.
+ */
+const ADDED_INDEXES: { name: string; sql: string }[] = [
+  // Old sign-in counts are cleaned up by day. Without this, each cleanup reads every row of the table.
+  { name: 'attempts_day', sql: 'CREATE INDEX IF NOT EXISTS attempts_day ON attempts(day)' },
+];
+/** Recorded in settings for anyone looking at the database. The column check below decides what an upgrade adds. */
+const SCHEMA_VERSION = ADDED_COLUMNS.length;
 
 /**
  * The guest list and replies live in Cloudflare D1, a small database that comes with the Worker.
@@ -6,6 +33,10 @@ import { env } from './env';
  */
 const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
+  // Runs before households is made, so only a new database is stamped. It is in the same batch as the tables,
+  // so a request that stops halfway leaves either everything or nothing, never tables without the stamp.
+  `INSERT OR IGNORE INTO settings (key, value) SELECT 'schema_version', '${SCHEMA_VERSION}'
+     WHERE NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'households')`,
   `CREATE TABLE IF NOT EXISTS households (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
@@ -16,9 +47,20 @@ const SCHEMA = [
     coming INTEGER,
     access_note TEXT, note TEXT,
     changed_by TEXT, changed_at TEXT,
+    -- The id of the person who answered. changed_by keeps their first name for showing, but two people in
+    -- one household can share a first name, so only the id says whose note and accommodations these are.
+    changed_by_id TEXT,
+    -- Set when an import cleared the note and accommodations because the person who wrote them left, so the
+    -- household is asked to finish its reply again. Cleared by the household's next save.
+    needs_reconfirm INTEGER,
+    -- Which Apply on the Guest list page made the household's current link. An Apply that stopped before
+    -- its page showed the links is noted in settings, so only the links it made are replaced.
+    link_batch TEXT,
     opened_at TEXT,
     headcount INTEGER,
     is_test INTEGER NOT NULL DEFAULT 0,
+    -- Changes with every saved reply, so a form opened before someone else's save can't quietly undo it.
+    rev TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`,
   `CREATE TABLE IF NOT EXISTS people (
@@ -51,48 +93,156 @@ const SCHEMA = [
     adults INTEGER NOT NULL DEFAULT 0, children INTEGER NOT NULL DEFAULT 0,
     access_note TEXT, note TEXT,
     is_test INTEGER NOT NULL DEFAULT 0,
+    -- A fingerprint of the shared-password sign-in the reply was sent from. A guest who sends the form again
+    -- from the same browser under the same name is counted once, even with a phone number too short to match.
+    sign_in TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`,
   `CREATE TABLE IF NOT EXISTS attempts (bucket TEXT NOT NULL, day TEXT NOT NULL, count INTEGER NOT NULL, PRIMARY KEY (bucket, day))`,
   `CREATE INDEX IF NOT EXISTS people_household ON people(household_id)`,
 ];
 
-/**
- * Changes to tables that already exist, such as a new column. CREATE TABLE IF NOT EXISTS never
- * changes a table that is already there, so a site set up with an older copy of the kit gets them
- * here. Add new steps at the end only, and never edit or remove one that has shipped.
- */
-const UPGRADES: string[][] = [];
+/** The column names in a CREATE TABLE statement as SQLite keeps it, with any columns ALTER TABLE added since. */
+function columnsIn(sql: string): Set<string> {
+  // Comments in SCHEMA mention other columns by name, so they are left out first.
+  const body = sql.replace(/--[^\n]*/g, '').replace(/\/\*[\s\S]*?\*\//g, '');
+  return new Set([...body.matchAll(/(?:^|[(,])\s*["`[]?(\w+)/g)].map((m) => m[1].toLowerCase()));
+}
+
+async function missingColumns(): Promise<typeof ADDED_COLUMNS> {
+  return (await missingParts()).columns;
+}
+
+async function missingParts(): Promise<{ columns: typeof ADDED_COLUMNS; indexes: typeof ADDED_INDEXES }> {
+  const { results } = await env.DB.prepare("SELECT type, name, sql FROM sqlite_master WHERE type IN ('table', 'index')").all<{ type: string; name: string; sql: string }>();
+  const tables = new Map(results.filter((t) => t.type === 'table').map((t) => [t.name, columnsIn(t.sql ?? '')]));
+  const indexes = new Set(results.filter((t) => t.type === 'index').map((t) => t.name));
+  return {
+    columns: ADDED_COLUMNS.filter((c) => tables.has(c.table) && !tables.get(c.table)!.has(c.column)),
+    indexes: ADDED_INDEXES.filter((x) => !indexes.has(x.name)),
+  };
+}
 
 async function upgrade(): Promise<void> {
-  const row = await env.DB.prepare("SELECT value FROM settings WHERE key = 'schema_version'").first<{ value: string }>();
-  const done = Number(row?.value ?? 0);
-  for (let i = done; i < UPGRADES.length; i++) {
-    await env.DB.batch([
-      ...UPGRADES[i].map((sql) => env.DB.prepare(sql)),
-      env.DB.prepare("INSERT INTO settings (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(String(i + 1)),
-    ]);
+  const { columns: missing, indexes } = await missingParts();
+  // IF NOT EXISTS, so two copies of the site waking at once can both run it.
+  for (const x of indexes) await env.DB.prepare(x.sql).run();
+  for (const c of missing) {
+    try {
+      await env.DB.prepare(`ALTER TABLE ${c.table} ADD COLUMN ${c.column} ${c.type}`).run();
+    } catch (err) {
+      // Two copies of the site can wake at once on an older database and both add the same column.
+      // If the other copy added it first, this one's failure is harmless.
+      if ((await missingColumns()).some((x) => x.table === c.table && x.column === c.column)) throw err;
+    }
+  }
+  if (missing.length) {
+    await env.DB.prepare("INSERT INTO settings (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(String(SCHEMA_VERSION)).run();
   }
 }
 
-let ready: Promise<void> | undefined;
+// Kept for each database binding, so a test that swaps in a fresh database starts over.
+const ready = new WeakMap<D1Database, Promise<void>>();
 
 export function db(): D1Database {
   return env.DB;
 }
 
+/**
+ * A mistake in how the site is connected to its database, found before anything is shown. `shown` is
+ * the plain sentence the error page gives every visitor, so it names no site, guest or place. The full
+ * message, with the names to fix, goes only to the Worker's logs.
+ */
+export class SiteSetupError extends Error {
+  shown: string;
+  constructor(message: string, shown: string) {
+    super(message);
+    this.name = 'SiteSetupError';
+    this.shown = shown;
+  }
+}
+
+/**
+ * The Worker's name from wrangler.jsonc, read when the site is built. Cloudflare's GitHub deploys
+ * refuse a build that would publish under another name (scripts/check-config.mjs), so this is the
+ * name the site really runs as.
+ */
+export const SITE_NAME: string = siteName;
+
+/**
+ * Every database is marked the first time the site uses it: "demo" for the public demo, "event" for
+ * a real event. The demo publishes its passwords and personal links, so a demo must never open a
+ * real guest list, and a real site must never run on a database that still holds the demo's links.
+ * The mark lives in the database itself, so a changed setting or a new version of the Worker can't
+ * point the wrong kind of site at it.
+ */
+async function checkPurpose(): Promise<void> {
+  const wanted = env.DEMO_MODE === 'true' ? 'demo' : 'event';
+  const row = await env.DB.prepare("SELECT value FROM settings WHERE key = 'purpose'").first<{ value: string }>();
+  if (row && row.value !== wanted) {
+    throw wanted === 'demo'
+      ? new SiteSetupError('DEMO_MODE is "true", but this database belongs to a real event. Set DEMO_MODE to "false", or give the demo its own Worker and database.',
+        "This demo is connected to a real event's database, so it stopped before showing anything.")
+      : new SiteSetupError('This database was made for the public demo, so its published links would still open it. Make a new D1 database for your event and put its id in wrangler.jsonc. If this is the local database on your own computer, from trying the demo with DEMO_MODE set to "true", delete the .wrangler/state folder in the site\'s folder instead, and the site makes a new, empty local database the next time it starts.',
+        "This site is connected to the demo's database, so it stopped before showing anything.");
+  }
+  if (row) return;
+  if (wanted === 'demo') {
+    // A database with anything in it may already be someone's guest list, even without a purpose mark.
+    const [a, b, c, d] = await env.DB.batch([
+      env.DB.prepare('SELECT COUNT(*) AS n FROM households'),
+      env.DB.prepare('SELECT COUNT(*) AS n FROM open_replies'),
+      env.DB.prepare('SELECT COUNT(*) AS n FROM people'),
+      env.DB.prepare("SELECT COUNT(*) AS n FROM settings WHERE key LIKE 'address:%'"),
+    ]);
+    if ([a, b, c, d].some((r) => ((r.results[0] as { n: number })?.n ?? 0) > 0)) {
+      throw new SiteSetupError('DEMO_MODE is "true", but this database already holds guests, replies or addresses. Give the demo its own Worker and database.',
+        'This demo is connected to a database that already holds guests, so it stopped before showing anything.');
+    }
+  }
+  await env.DB.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('purpose', ?)").bind(wanted).run();
+  // Two copies of the site starting at once could both get here, so read the mark back.
+  const now = await env.DB.prepare("SELECT value FROM settings WHERE key = 'purpose'").first<{ value: string }>();
+  if (now?.value !== wanted) {
+    throw new SiteSetupError('This database was just marked for a different kind of site. Check DEMO_MODE and the database id in wrangler.jsonc.',
+      'This site is connected to a database that belongs to another site, so it stopped before showing anything.');
+  }
+}
+
+/**
+ * The database also keeps the name of the Worker that first used it. Wrangler connects a database by
+ * its id, or by its name when there is no id, and never checks either against the site, so an id
+ * copied from an earlier event or a reused sample name would otherwise reopen that event's guest list
+ * and make its old personal links work here.
+ */
+async function checkOwner(): Promise<void> {
+  if (!SITE_NAME) return;
+  await env.DB.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('site_name', ?)").bind(SITE_NAME).run();
+  const owner = await env.DB.prepare("SELECT value FROM settings WHERE key = 'site_name'").first<{ value: string }>();
+  if (owner && owner.value !== SITE_NAME) {
+    throw new SiteSetupError(`This database belongs to the site "${owner.value}", but this Worker is "${SITE_NAME}". Give this site its own D1 database and put its id in wrangler.jsonc. If you renamed the Worker on purpose and want to keep this guest list, see guides/01-setup.md, "If something goes wrong".`,
+      'This site is connected to a database that belongs to another site, so it stopped before showing anything.');
+  }
+}
+
 /** Runs the schema once per Worker instance. Every statement is safe to run again. */
 export function ensureSchema(): Promise<void> {
-  ready ??= env.DB.batch(SCHEMA.map((s) => env.DB.prepare(s))).then(
-    async () => {
-      if (UPGRADES.length) await upgrade();
+  const DB = env.DB;
+  let p = ready.get(DB);
+  if (!p) {
+    p = DB.batch(SCHEMA.map((s) => DB.prepare(s))).then(async () => {
+      await checkPurpose();
+      await checkOwner();
+      // After the checks, so a database that belongs to another site is never changed.
+      await upgrade();
       if (env.DEMO_MODE === 'true') await (await import('../demo/seed')).seedDemo();
-    },
-  ).catch((err) => {
-    ready = undefined;
-    throw err;
-  });
-  return ready;
+    }).catch((err) => {
+      ready.delete(DB);
+      throw err;
+    });
+    ready.set(DB, p);
+  }
+  return p;
 }
 
 export async function getSetting(key: string): Promise<string | null> {
@@ -109,8 +259,15 @@ export interface Household {
   id: string; name: string; email: string | null; phone: string | null; grouping: string | null; status: string;
   coming: number | null; access_note: string | null; note: string | null;
   changed_by: string | null; changed_at: string | null; opened_at: string | null; is_test: number;
+  /** The person who last answered, when the reply was saved by a version of the site that keeps it. */
+  changed_by_id: string | null;
+  /** The Apply that made the household's current link, or null for a link made any other way. */
+  link_batch?: string | null;
+  /** 1 when an import cleared the household's note and accommodations and it should be asked for them again. */
+  needs_reconfirm: number | null;
   /** Set for a family listed without names: its people are numbered places, and it answers with a count. */
   headcount: number | null;
+  rev: string | null;
 }
 
 export interface Person {

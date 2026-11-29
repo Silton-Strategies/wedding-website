@@ -1,14 +1,37 @@
 ---
 /**
  * Help for a guest who lost their personal link. It says who to ask for a new one, and never says
- * whether a name is on the guest list.
+ * whether a name is on the guest list. The guest password is offered only for what it can really do,
+ * so a guest isn't sent round in a loop.
+ * Anyone can open this page, so like the sign-in door it names the hosts and the event only to a
+ * visitor who is signed in, or when the hosts put their name on the door (showNameOnDoor). The way to
+ * reach the hosts from Settings is private, so it shows only to a visitor who is signed in.
  */
 import Door from '../components/Door.astro';
 import Button from '../components/Button.astro';
+import HostContact from '../components/HostContact.astro';
+import { theEvent } from '../components/event-title';
+import { site, publicEvents, openRsvpEvent } from '../lib/config';
+import { guestPassword } from '../lib/env';
+import { readContact } from '../lib/contact';
+const session = Astro.locals.session;
+const shared = !!guestPassword() && publicEvents.length > 0;
+const named = !!session || !!site.showNameOnDoor;
+const reach = session ? await readContact() : null;
+// A household signed in with its link is already where the link leads, so it isn't sent to the guest password.
+const household = session?.r === 'household';
+// Someone already in with the guest password is told what it does for them, not to sign in with it again.
+const viaPassword = session?.r === 'guest';
+const signedOut = !session;
 ---
-<Door title="Lost your link?" label="Lost your link?">
+<Door title="Lost your link?" label="Lost your link?" labelIsHeading>
   <p class="intro">No problem.</p>
-  <p>Reply to the email or text your link came in, and we’ll send it again.</p>
-  <p>If you have the guest password, you can also sign in with it.</p>
-  <Button href="/" variant="outline">Back to sign in</Button>
+  <p>If your link came by email or text, reply to that message and we’ll send it again. If it was on a printed card, or you can’t find it, get in touch with {named ? <HostContact reach={reach} /> : 'the people who invited you'}.</p>
+  {household && <p>This device is signed in with your personal link already. To open your invitation on another phone or computer, use the link from your message or card there.</p>}
+  {/* A household's reply with the shared password would sit apart from its own, so only guests without a link are sent there. */}
+  {viaPassword && openRsvpEvent && <p>You’re signed in with the guest password. If you weren’t sent a personal link, you can <a href="/rsvp/">reply for {theEvent(openRsvpEvent.title)}</a> here. If you were, ask us to send it again, so your whole reply is in one place.</p>}
+  {viaPassword && !openRsvpEvent && <p>You’re signed in with the guest password, which shows some of the details. To reply, you’ll need your personal link.</p>}
+  {signedOut && shared && openRsvpEvent && <p>If you weren’t sent a personal link, you can sign in with the guest password and reply{named && ` for ${theEvent(openRsvpEvent.title)}`}. If you were, ask us to send it again, so your whole reply is in one place.</p>}
+  {signedOut && shared && !openRsvpEvent && <p>If you have the guest password, you can sign in with it to see some of the details. To reply, you’ll need your personal link.</p>}
+  <Button href="/" variant="outline">{session ? 'Back to the home page' : 'Back to sign in'}</Button>
 </Door>

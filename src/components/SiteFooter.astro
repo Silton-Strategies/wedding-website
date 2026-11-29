@@ -15,6 +15,13 @@ const { events } = signedIn && Astro.locals.session ? await visibleFor(Astro.loc
     <p class="note">{events.length ? `${dateSpan(events)} · ` : ''}{site.placeLine}</p>
     {signedIn && <form method="post" action="/sign-out/"><button class="out note" type="submit">Sign out</button></form>}
   </div>
+  {signedIn && (
+    <script is:inline>
+      // A browser can bring a page back from memory with Back, even after Sign out. Loading it again
+      // asks the site, which shows the sign-in door once the sign-in has ended.
+      addEventListener('pageshow', (e) => { if (e.persisted) location.reload(); });
+    </script>
+  )}
 </footer>
 <style>
   .site-footer { background: var(--background); color: var(--text); padding: var(--space-6) 0; }

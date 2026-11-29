@@ -9,6 +9,19 @@ This guide helps you list each part of your celebration, decide who sees it, and
 
 ## Your events
 
+Before you set a time, think about the days and hours your guests keep. Many traditions have them. During the month of Ramadan, Muslim guests who fast eat and drink nothing from dawn until sunset, so a meal waits until after sunset. Some families don't hold weddings during Lent, or during certain weeks of the Hindu calendar. A weekly prayer time, like Friday midday prayers or Sunday morning services, can keep guests away. Ask the people who will be there, and your officiant or clergy if you have one.
+
+If your event is Jewish and some guests keep Shabbat:
+
+- **Friday evening:** they don't drive after candle lighting, shortly before sunset, so a Friday dinner should start early enough for them to arrive. They won't drive home afterward either, so a dinner away from home works for guests who live close enough to walk, or who stay nearby.
+- **Saturday:** Shabbat ends at nightfall, not at sunset. That is usually 40 to 75 minutes after sunset, and it changes with your city and the season. Guests who keep Shabbat leave home only after that, so start a Saturday night event late enough for them to get there, often 45 minutes to an hour after the Havdalah time.
+- **Festival days** (Yom Tov), like Rosh Hashanah, Yom Kippur, the start of Sukkot, Shemini Atzeret and Simchat Torah, the first and last days of Passover, and Shavuot, have much the same limits as Shabbat. Outside Israel most of them last two days. They can fall on any day of the week, so check your date against a Jewish calendar.
+- **A Jewish wedding** isn't held on Shabbat or a festival day, so a Saturday ceremony starts after nightfall.
+- **Your reply-by date** (`rsvpBy`) is best on a weekday, not on Shabbat or a festival day, because guests who keep them don't go online then.
+- **Weddings, and parties with live music or dancing:** many families and guests who keep these customs avoid the weeks of the Omer between Passover and Shavuot (Lag BaOmer is a common exception), the Three Weeks, which run from late June or July into August (check the dates for your year), the middle days of Passover and Sukkot (Chol HaMoed) and fast days. Customs differ for a bar or bat mitzvah party, and some rabbis allow music then, so ask yours.
+
+Customs vary between communities and families, so ask your rabbi, or look up the candle lighting and Havdalah times for your date and place on a Jewish calendar.
+
 Every event lives in the `events` list in `event.config.ts`, like a Shabbat dinner, the service and a party, or a rehearsal dinner, the ceremony, the reception and a brunch. Here is one event:
 
 ```
@@ -19,40 +32,40 @@ Every event lives in the `events` list in `event.config.ts`, like a Shabbat dinn
   date: '2027-09-18',
   time: '16:00',
   endTime: '16:45',
-  place: 'The Old Mill at Riverbend',
-  address: ['1 Mill Race Way', 'Riverbend'],
+  place: 'Quillmere Mill',
+  address: ['1 Mill Race Way', 'Quillmere'],
   public: true,
-  livestream: true,
-  note: 'Outdoors in the garden, with chairs for everyone. Please arrive by 3:45.',
+  note: 'Outdoors in the garden, with chairs for everyone. Please arrive 15 minutes early to find a seat.',
 },
 ```
 
 | Field | What it does |
 | --- | --- |
-| `slug` | A short id with lowercase letters, numbers and hyphens, like `ceremony` or `rehearsal-dinner`. It becomes a column in your guest list. Don't change it after you import guests. |
-| `title` | The event's name. |
+| `slug` | A short id with lowercase letters, numbers and hyphens, like `ceremony` or `rehearsal-dinner`. It becomes a column in your guest list. Don't change it after you import guests, since every invitation and reply is kept under it (see below). |
+| `title` | The event's name, written as you'd say it. A title that starts with "The" or holds a name, like `The Kiddush` or `Avery’s Service`, reads right in the site's sentences too. |
 | `label` | A small line above the title, like `Friday night`. Optional. |
 | `date` | The day, written as year, month, day: `2027-09-18`. |
-| `time` | The start time on a 24-hour clock: `16:30` is 4:30 PM. |
-| `endTime` | The end time on a 24-hour clock. It shows on the event card and goes in the add-to-calendar file. It can run past midnight, like `00:30` for a party that ends at 12:30 AM. Optional. |
-| `place` | The name of the place, like `Congregation Beit Lev`. |
+| `time` | The start time on a 24-hour clock: `16:30` is 4:30 PM. Guests see `00:00` as midnight and `12:00` as noon. |
+| `endTime` | The end time on a 24-hour clock. It shows on the event card and goes in the add-to-calendar file. It can run past midnight, like `00:30` for a party that ends at 12:30 AM. It can't be the same as `time`, because guests' calendars would show a whole-day event, so the build stops and asks for the real end time or no `endTime` line. Optional. |
+| `place` | The name of the place, like `Quillmere Hebrew Congregation`. |
 | `address` | The street address, one line per entry. |
-| `note` | One or two sentences under the address. Optional. |
+| `note` | One or two sentences under the address. Optional. Give no clock time here, like "arrive by 3:45", since it won't change when you change `time`. Say "15 minutes early" instead. |
 | `public` | `true` means anyone with the shared guest password sees it. Leave it out for invite-only events. |
-| `privateAddress` | `true` means you type the address in admin Settings instead of here. Good for a dinner at your home. Leave `address` out, and never mark the same event `public`, or everyone with the guest password sees the address. |
+| `openRsvp` | `true` lets people reply to this event with the shared password, not only with a personal link. Only one event may have it, and it must also be `public: true`. It suits a service that many people are welcome at. Off unless you set it. |
+| `privateAddress` | `true` means you type the address in admin Settings instead of here. Good for a dinner at your home. Its add-to-calendar file gives only the street lines you typed, without the `place` name, so "At our home" never reads as the guest's own home there. Until you type the address, the file has no location. Leave `address` out, and never mark the same event `public`, or everyone with the guest password sees the address. |
 | `maps` | Map links are made from the address unless you set `maps: false` for none. You can also give your own Google and Apple Maps links. |
 | `livestream` | `true` adds a **Join online** link from your livestream setting. See [guide 1](01-setup.md). |
 
 The other RSVP settings in the same file:
 
-- `rsvpBy` is the reply-by date, written like `'2027-04-17'`. It shows on the site and in the form.
+- `rsvpBy` is the "Please reply by" date, written like `'2027-04-15'`. It shows on the site and in the form. It's a label only. Replies close when you switch them off in Settings.
 - `rsvp.noteLabel` is the label of the open note box at the end of the form, like `A note for Avery (optional)` or `A song that will get you dancing`. Leave it empty to drop the box.
-- `rsvp.askChildren` set to `true` asks shared-password guests how many children are coming.
+- `rsvp.askChildren` set to `true` asks shared-password guests how many children are coming, so the counts don't guess.
 - `rsvp.openIntro` is the sentence at the top of the shared-password form. Leave it out and the site writes one from your public events.
 
 ## Who sees what
 
-- **The shared guest password** shows only events marked `public: true`. Use it for things anyone may come to, like a service.
+- **The shared guest password** shows only events marked `public: true`. Use it for things anyone may come to, like a service. It takes replies only for the one event with `openRsvp: true`, if you set one. The sample mitzvah has it on for the service. The sample wedding has none, and only its ceremony is public, so every wedding reply comes through a personal link and the password shows only the ceremony.
 - **A personal link** shows the events marked `Y` for that household in your guest list, and nothing else. Invite-only events are left out of the page entirely for everyone else, not just hidden.
 - **A private address** is never in your site's files. Type it on the admin **Settings** page, street on the first line and town on the second. Only invited households see it.
 - **You, the hosts,** see every event at `/admin/`.
@@ -63,12 +76,15 @@ The other RSVP settings in the same file:
 
 1. If more than one person is listed, who is answering.
 2. Yes or no for each person, for each of their events. An **Everyone's coming** button fills in yes for the whole group.
-3. If anyone is coming, a name for each guest they may bring, and a box to tick for a food allergy or special accommodations.
-4. Your note box, if you set a `noteLabel`.
+3. If anyone is coming, whether they're bringing each guest they may bring, with the guest's name if they know it. A guest whose name isn't known yet still counts. A guest comes to the same events as the person who brings them, and the form says so.
+4. A box to check for a dietary or accessibility need, with a place to say what's needed, like a nut allergy or a wheelchair space.
+5. Your note box, if you set a `noteLabel`.
 
-A family listed without names answers with how many are coming to each event. A household can change its answers any time while replies are open.
+A family listed without names answers with how many are coming to each event, as two numbers, adults and children, when its places include both. A household can change its answers any time while replies are open, with **Change my reply** on the thank-you page or the link on the home page. Once replies close, the RSVP page shows the household its saved reply instead of the form, and a reply sent after closing says it wasn't saved. If you added someone to the household after it replied, that page also says "We don’t have an answer for" their names "for" the event. A family listed by size sees "Your reply doesn’t count everyone now invited to" the event. If two people in a household edit at the same time, the second one sees "Your household’s reply changed since this page was opened, maybe by someone else in your household, or because we updated the guest list, so this change wasn’t saved," with the newest answers, so nobody overwrites anyone by accident. A household of one sees "Your reply changed since this page was opened, maybe in another tab or window, or because we updated the guest list, so this change wasn’t saved." The same happens to a form opened before you imported a sheet that changed the household's people, invitations or note.
 
-**With the shared password,** a guest says whether they're coming, gives a name and an email or phone, how many adults (and children, if you ask) and can tick the accommodations box. If someone replies twice with the same email or phone, only the newer reply counts.
+Replies through a personal link are the ones that count.
+
+**With the shared password,** only when one event has `openRsvp: true`, a guest says whether they're coming, gives a name and an email or phone, how many adults (and children, if you ask), up to 20 people in all, and can check the accommodations box and say what's needed. Anyone with the password can send one, so these replies are unverified. To change a reply, a guest sends the form again, and the newer reply counts in place of the earlier one, even when it gives another name. Two replies count as the same guest's when they have the same email, or the same phone, or come from the same browser with a name that shares a word. A phone counts as the same with or without its country code or the leading 0 many countries write at home, so +1 (404) 555-0100 and (404) 555-0100 are one number, and so are 020 7946 0123 and +44 20 7946 0123. A number of only 7 or 8 digits, like one typed without its area code, also needs the names to share a word, because two families can have the same 7 digits under different area codes. A phone too short to call gets the error "Enter a whole phone number, with its area code, or leave it blank." Names alone never match, so a guest replying for someone else uses that person's own name, and both replies count. A guest who gives no email or whole phone, like one who can't come and leaves both out, is told to send the form again from the same browser with the same name, or to get in touch with you if plans change. The older reply stays on the **Replies** page, marked with the name on the reply that replaced it, so you can spot a mix-up or a prank. So that nobody can flood the form, shared-password replies are capped: 15 a day from one visitor, 5 a day per sign-in, 15 in ten minutes and 100 a day from one IPv6 /48 (a bigger network that holds many visitors), and 30 in ten minutes and 300 a day across everyone. Once the day's 300 are used, new shared-password replies wait until midnight UTC, and guests see "We’ve had more replies today than we expected, so this one wasn’t saved. Please try again tomorrow, or get in touch with" you. Replies through personal links aren't affected. When you remove made-up replies on the **Replies** page, one at a time or with **Remove many replies at once**, their places go back to the count across everyone, for today and for the current ten minutes. The counts per visitor and per network stay. Changing `GUEST_PASSWORD` starts every shared-password reply count fresh. If you close replies while someone is filling in the form, their reply isn't saved, and the page tells them replies have closed.
 
 ## Steps
 
@@ -85,27 +101,27 @@ A family listed without names answers with how many are coming to each event. A 
    ```
 
 2. **Type any private address** on the admin **Settings** page and choose **Save**.
-3. **Test both ways in.** Sign in with the shared password and send a reply. Then open your own personal link and reply. Check both on the admin **Replies** page, then select **Remove** next to your shared-password test reply so it doesn't count.
-4. **Close replies when you're done.** On the admin **Settings** page, tick **Close replies** and choose **Save**. Guests can still see the site. Replies don't close on their own on the `rsvpBy` date, so close them yourself when you're ready.
+3. **Test both ways in.** Open your own personal link and reply. If one event has `openRsvp`, also sign in with the shared password and send a reply. Check both on the admin **Replies** page, then select **Remove** next to your shared-password test reply.
+4. **Close replies when you're done.** On the admin **Settings** page, check **Close replies** and choose **Save**. From that moment, no reply can be saved, even from a form someone already had open. Guests can still see the site. Replies don't close on their own on the `rsvpBy` date, so close them yourself when you're ready.
 
 ## Reading the replies
 
-The admin **Replies** page shows:
+The admin **Replies** page shows the following, with every time in your event's time zone, as the page labels it, like "Times are America/Chicago time.":
 
-- a box for each event with how many adults and children are coming, how many said no, how many haven't answered and how many are invited
-- each household, when it first opened its link and whether it has replied
-- every shared-password reply, with a **Remove** button for a mistake or a prank
+- a box for each event with how many adults and children are coming, how many said no, how many haven't answered and how many are invited, all from your guest list. A family listed by size whose `children` number is more than 0 and less than its `family_size` answers adults and children separately, so its yes answers are counted as adults and children too. Any other family listed by size, such as one without a `children` column, gives one number, shown apart as people from families listed by size.
+- each household, when it first opened its link, its reply, any dietary or accessibility need it told you about, and its note. A reply shows as **Coming**, **Partly**, **Not coming**, **No reply** or **Needs to finish**. **Needs to finish** means the household replied but still has a question open, because you added someone or an event, a change of size cleared its numbers, or its note was cleared. A line above the list counts each one, like "12 coming, 3 partly, 2 not coming, 1 still need to finish, 5 no reply yet". The households download has the same in its `reply` column.
+- every shared-password reply, marked unverified and kept apart from the guest list totals, never added to them, with a **Remove** button for a mistake or a prank, which then says "Removed 1 shared-password reply." A reply that a newer one with the same email or phone replaced is marked with the newer reply's name. For a flood of made-up replies, **Remove many replies at once** takes off every shared-password reply sent since a day and time you choose, after showing you which ones.
 
-Each event box has **Download this list**, a CSV for the caterer or venue. There are also downloads of all households and all shared-password replies.
+Each event box has a **Download the (event) list** link, a CSV for the caterer or venue, with one row for each person, so counting the `yes` rows gives the headcount. Its `adult_or_child` column shows the split a family listed by size gave, and stays blank for a family that gave one number. A shared-password reply for a group gets one row for each person in it, and its household column says it isn't from your guest list. There are also downloads of all households and all shared-password replies. When a shared-password reply has the same email or phone as a household on your guest list, the CSVs say so, so you can check that nobody is counted twice. The shared-password download has a `same_contact_as_household` column for this, and the Replies page shows the same note under each such reply.
 
 ## The week of the event
 
 - **Close replies** on the admin **Settings** page once your final counts are due.
-- **Send a last nudge** to anyone the **Replies** page still shows as **Waiting** or **Not yet**.
-- **Download each event's list** for the caterer, the venue and the seating plan. Each list marks the households that ticked the food allergy or accommodations box, so you can check with them.
+- **Send a last nudge** to any household the **Replies** page still shows as **No reply** or **Needs to finish**, or that hasn't opened its personal link (**Not yet**).
+- **Download each event's list** for the caterer, the venue and the seating plan. Each list shows what a household told you it needs once, on the row of the first person coming from that household, so one child's allergy doesn't read as an allergy for everyone in the family. Sort by the `household` column to keep each family's rows together. A household that checked the box without saying what says "no details given", so check with them. One box holds both dietary and access needs, so before you send a list on, delete what that vendor doesn't need from your copy: the caterer needs the dietary needs, and the venue the access needs.
 - **Check the livestream link** by opening a page or event that shows it, while signed in as a guest.
 - **Check any private address.** While you're signed in as the host, the home page shows every event with its address.
-- **Keep the site open.** Guests stay signed in until two weeks after the last event, so they can look up times and places on the day.
+- **Keep the site open.** Guests stay signed in until about two weeks after the last event, so they can look up times and places on the day.
 
 ## Adding or removing an event or a question
 
@@ -113,7 +129,7 @@ Each event box has **Download this list**, a CSV for the caterer or venue. There
 
 ```
 Add a new event to event.config.ts: a Sunday brunch on 2027-09-19 at
-10:00, at the Riverbend Inn, invite-only. Then tell me the exact name
+10:00, at the Quillmere Inn, invite-only. Then tell me the exact name
 of the new column I need to add to my guest list sheet.
 ```
 
@@ -128,10 +144,13 @@ downloads too.
 
 To remove an event, ask your assistant to take it out of `event.config.ts`, then remove its column from your sheet and import it again.
 
+**Keep each event's slug once you've imported guests.** The site keeps every invitation and reply under the slug. If the slug changes, like `party` becoming `reception`, the event loses everyone invited to it and every reply to it. To change what guests see, change the event's `title` or `label` instead. If your assistant offers to tidy up a slug, say no. A new slug is safe only before you import your guest list and send links.
+
 ## If something goes wrong
 
 - **The deploy stops with "the event slug ... may only use lowercase letters."** Use only lowercase letters, numbers and hyphens in a slug.
 - **"The date ... should look like 2027-05-15"** or **"the time ... should look like 18:30."** Fix the date or time in that format.
+- **A warning says `event.config.ts: "..." isn't a setting the site reads, so it changes nothing.`** A setting's name is misspelled, like `openRSVP` for `openRsvp`, or it's in the wrong place, like `hebrewName` outside `hero`. The warning suggests the name you probably meant, or where the setting goes. Fix it, or the setting does nothing.
 - **A guest can't see an event.** For a personal link, check their `Y` in the guest list. For the shared password, check that the event has `public: true`.
 - **A private address doesn't show.** It's empty in admin Settings, or the household isn't invited to that event. Guests who signed in with the shared password never see it.
-- **The counts look too high.** Remove test replies or duplicates from the shared-password list.
+- **The counts look too high.** Check for a test household you forgot to remove. Shared-password replies are never in the totals, so they aren't the cause.

@@ -7,7 +7,7 @@
 import Door from '../components/Door.astro';
 import Field from '../components/Field.astro';
 import Button from '../components/Button.astro';
-import { clientBucket, countTry, normalizePassword, passwordMatches, startSession, underLimit } from '../lib/auth';
+import { IN_PLACE, endSession, guestSignedIn, guestTry, isAdminPath, normalizePassword, passwordMatches, safeReturnPath, sentToDoor, signedOutNote, signInsUsedUp, startSession, tooManyTries } from '../lib/auth';
 import { guestPassword, isDemo } from '../lib/env';
 
 // The setup guide asks for at least 8 characters, two or three words. A shorter one is too easy to guess.
@@ -18,33 +18,80 @@ const session = Astro.locals.session;
 if (session && Astro.request.method === 'GET') return Astro.redirect('/');
 
 let message = '';
-const returnTo = Astro.locals.returnTo ?? '/';
+// Shown in place of another page, the door sends its form here with that page's address, and a
+// password is only checked when it is sent here (see IN_PLACE and sentToDoor).
+const inPlace = Astro.url.searchParams.has(IN_PLACE);
 const posted = Astro.request.method === 'POST' ? await Astro.request.formData().catch(() => null) : null;
-// A guest whose visit ran out can send another form (the RSVP, say) and land here. That isn't a password try.
-if (posted?.has('password')) {
+let returnTo = inPlace ? (Astro.locals.returnTo ?? '/') : safeReturnPath(String(posted?.get('to') ?? '/'));
+// The address the visitor asked for, before the door took its place.
+const asked = Astro.originPathname;
+// Sign out pressed in a tab whose sign-in had already ended lands here too. Nothing was lost, so it
+// reads like any other sign-out.
+const lateSignOut = !!posted && inPlace && /^\/sign-out\/?$/.test(asked);
+// A guest whose sign-in ended, because the hosts made a new link or signed everyone out, can still
+// send the form they had open and land here. That isn't a password try, and nothing they sent was saved.
+const signedOutPost = !!posted && !posted.has('password') && !lateSignOut;
+// The "Open your invitation" step takes the code out of the address, so reloading it shows this door.
+// A household with only a link is pointed back to it instead of being left with a password box.
+const reloadedLink = !posted && /^\/invitation\/?$/.test(asked);
+if (lateSignOut) {
+  // The ended sign-in's cookie and any photos this browser kept go too, as on any other sign-out.
+  endSession(Astro.cookies, Astro.url);
+  Astro.response.headers.set('Clear-Site-Data', '"cache"');
+}
+if (signedOutPost) {
+  Astro.response.status = 401;
+  // A household's form carries its version. Signing in with the shared password from here goes to the
+  // home page, so that reply can't turn into a second one on the shared-password form.
+  if (posted.has('rev')) returnTo = '/';
+}
+if (posted?.has('password') && (inPlace || !sentToDoor(Astro.request, '/sign-in/'))) {
+  // Only a copy of the form opened before an update, or a script, sends a password to another address.
+  message = 'Please enter the password once more.';
+  Astro.response.status = 400;
+} else if (posted?.has('password')) {
   const typed = String(posted.get('password') ?? '');
-  const guestBucket = await clientBucket(Astro.request, 'guest-pw');
   const secret = guestPassword();
   if (!secret) {
     message = 'The site isn’t open to guests yet. Please try again soon.';
   } else if (!isDemo() && guestLength(secret) < GUEST_MIN_LENGTH) {
-    // Guests can't fix this, so they get a plain message and the reason goes to the logs.
+    // Anyone can read this, so it names the rule the password breaks and never the password itself.
     console.error(`Guest sign-in is switched off: GUEST_PASSWORD is shorter than ${GUEST_MIN_LENGTH} characters once spaces are left out. See guides/01-setup.md.`);
-    message = 'The guest password isn’t set up yet. Please check with the hosts.';
-  } else if (!(await underLimit(guestBucket, 25))) {
-    message = 'Too many tries today. Please use the personal link we sent you, or try again tomorrow.';
-  } else if (await passwordMatches(typed, secret, 'guest')) {
-    await startSession(Astro.cookies, Astro.url, 'guest');
-    return Astro.redirect(returnTo.startsWith('/admin') ? '/' : returnTo);
+    message = `The site isn’t open to guests yet. Hosts: GUEST_PASSWORD needs at least ${GUEST_MIN_LENGTH} characters, not counting spaces. See guides/01-setup.md.`;
   } else {
-    await countTry(guestBucket);
-    message = 'That password didn’t work. Please check it and try again.';
-    Astro.response.status = 401;
+    const attempt = await guestTry(Astro.request);
+    if (!attempt.allowed) {
+      // Personal links have their own count, so they still work when this one is used up.
+      message = tooManyTries('guest', attempt);
+      Astro.response.status = 429;
+    } else if (await passwordMatches(typed, secret, 'guest')) {
+      await attempt.giveBack();
+      if (await guestSignedIn(Astro.request)) {
+        // Signing in again from a browser already signed in keeps its sign-in, and with it the count of its replies.
+        await startSession(Astro.cookies, Astro.url, 'guest', undefined, undefined, session?.r === 'guest' ? session.i : undefined);
+        return Astro.redirect(isAdminPath(returnTo) ? '/' : returnTo);
+      }
+      message = tooManyTries('guest', signInsUsedUp());
+      Astro.response.status = 429;
+    } else {
+      await attempt.wrongPassword?.();
+      message = 'That password didn’t work. Please check it and try again.';
+      Astro.response.status = 401;
+    }
   }
 }
+const note = signedOutNote(Astro.url);
+const justSignedOut = lateSignOut || (!posted && !!Astro.cookies.get(note.name)?.value);
+if (justSignedOut) Astro.cookies.delete(note.name, note.options);
 ---
 <Door>
-  <form method="post" action={returnTo}>
+  {justSignedOut && <p class="message note" role="status">You’re signed out.</p>}
+  {signedOutPost && (posted!.has('rev')
+    ? <p class="message note" role="alert">You were signed out, so your reply wasn’t saved. Open your personal link again to reply. If it doesn’t work, we may have sent you a new one.</p>
+    : <p class="message note" role="alert">You were signed out, so what you sent wasn’t saved. Please sign in again and send it once more.</p>)}
+  {reloadedLink && <p class="message note" role="status">To open your invitation, open your personal link again from the message or card it came in.</p>}
+  <form method="post" action="/sign-in/">
+    <input type="hidden" name="to" value={returnTo} />
     {message && <p class="message note" id="password-error" role="alert">{message}</p>}
     <Field label="Password" name="password" type="password" autocomplete="current-password" required
       invalid={!!message} describedBy={message ? 'password-error' : undefined} autofocus={!!message} />

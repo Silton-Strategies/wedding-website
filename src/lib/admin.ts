@@ -1,7 +1,7 @@
 import { db, type Household, type Person } from './db';
-import { randomToken, sha256 } from './auth';
-import { site, SLUGS, publicEvents } from './config';
-import { readSheet, planImport, toCsv, yes, markLatest, type ExistingPerson } from './sheet';
+import { giveBackOpenReplies, randomToken, replaceSigningKey, sha256 } from './auth';
+import { site, SLUGS, openRsvpEvent } from './config';
+import { readSheet, planImport, householdRenames, householdName, toCsv, yes, markLatest, normName, normEmail, phoneDigits, samePhone, placeNumber, type ExistingPerson } from './sheet';
 
 export { parseCsv, readSheet, toCsv, householdName } from './sheet';
 
@@ -28,18 +28,203 @@ export function sheetTemplate(): string {
   ]);
 }
 
-export interface ImportResult {
-  households: number; people: number;
-  /** People who were invited before and were taken off because the sheet no longer lists them. */
-  removed: number;
-  links: { id: string; name: string; email: string; phone: string; url: string }[];
-  problems: string[];
+/**
+ * The guest list as it is saved now, as a sheet in the template's columns that imports back as it is. It
+ * keeps every household_id and person_id, so a host who lost their sheet, or kept two copies, can start
+ * again from this one without the ids changing. Removed households and people are kept, marked uninvited.
+ */
+export async function guestListSheet(): Promise<string> {
+  const d = db();
+  const [h, p, i] = await d.batch([
+    d.prepare('SELECT id, name, email, phone, grouping, status, headcount FROM households ORDER BY name, id'),
+    d.prepare('SELECT id, household_id, first, last, is_child, plus_ones, status, sort FROM people WHERE plus_one_of IS NULL ORDER BY household_id, sort, id'),
+    d.prepare('SELECT person_id, event FROM invitations'),
+  ]);
+  const invited = new Set((i.results as { person_id: string; event: string }[]).map((x) => `${x.person_id}:${x.event}`));
+  const peopleOf = new Map<string, Person[]>();
+  for (const x of p.results as Person[]) peopleOf.set(x.household_id, [...(peopleOf.get(x.household_id) ?? []), x]);
+  const rows: string[][] = [sheetColumns()];
+  const yn = (id: string) => Object.fromEntries(SLUGS.map((slug) => [key(slug), invited.has(`${id}:${slug}`) ? 'Y' : 'N']));
+  for (const hh of h.results as Household[]) {
+    const people = peopleOf.get(hh.id) ?? [];
+    if (!people.length) continue;
+    // A name the site made from the people is left blank, so it keeps following them when someone is renamed.
+    // It is the name an import would make from these same rows.
+    const made = householdName(hh.headcount ? [{ first: '', last: people.find((x) => x.status === 'invited')?.last ?? people[0].last }] : people, !!hh.headcount, hh.id);
+    const name = hh.name === made ? '' : hh.name;
+    const contact = { household_name: name, email: hh.email ?? '', phone: hh.phone ?? '', group: hh.grouping ?? '' };
+    const row = (vals: Record<string, string>) => sheetColumns().map((c) => vals[c] ?? '');
+    if (hh.headcount) {
+      // A family listed by size is one row. Its places share their invitations, so the first place gives them.
+      const places = people.filter((x) => x.status === 'invited');
+      const first = places[0] ?? people[0];
+      // Counted from the family's numbered places whatever their status, because a household taken off with
+      // Remove, or marked uninvited, keeps its places that way, and bringing it back needs its children.
+      const kids = people.filter((x) => placeNumber(x) && placeNumber(x) <= hh.headcount! && x.is_child).length;
+      rows.push(row({
+        household_id: hh.id, ...contact, last: first.last, adult_or_child: 'adult', ...yn(first.id),
+        family_size: String(hh.headcount), children: kids ? String(kids) : '', status: hh.status === 'invited' ? 'invited' : 'uninvited',
+      }));
+      continue;
+    }
+    people.forEach((x, n) => rows.push(row({
+      household_id: hh.id, person_id: x.id, first: x.first, last: x.last, adult_or_child: x.is_child ? 'child' : 'adult', ...yn(x.id),
+      plus_ones_allowed: String(x.plus_ones), status: hh.status === 'invited' && x.status === 'invited' ? 'invited' : 'uninvited',
+      ...(n === 0 ? contact : { household_name: name }),
+    })));
+  }
+  return toCsv(rows);
 }
+
+export interface ImportResult {
+  /** True when nothing was written: a preview, or an import stopped by a blocker or refused. */
+  previewOnly: boolean;
+  households: number; people: number;
+  /** People who were invited before and are taken off because the sheet no longer lists them. */
+  removed: number;
+  /** Their names, with their household, so a swap of one person for another isn't hidden by totals that match. */
+  removedNames: string[];
+  /** Households new to the guest list, and households that get a new personal link. */
+  added: number; newLinks: number;
+  addedNames: string[];
+  /**
+   * People added to a household that was already on the guest list, with that household. Someone listed there
+   * before and added back keeps their answers, and `earlier` says what they were, event by event, because they
+   * count again without anyone being asked.
+   */
+  addedPeople: { id: string; name: string; household: string; earlier: string[] }[];
+  moves: { id: string; name: string; from: string; to: string }[];
+  /** For each event, how many invited people the sheet's households have now and will have after the import. */
+  invited: { slug: string; title: string; now: number; after: number }[];
+  renames: { id: string; from: string; to: string }[];
+  /** Households whose household_id changed while their people kept their ids. They keep their link, reply and note. */
+  householdRenames: { from: string; to: string; name: string }[];
+  /** Households now listed by size, whose named people become numbered places and keep their answers. */
+  toCounted: { id: string; names: string[] }[];
+  /** Households whose id comes back with none of the same people, so they start over with a new link. */
+  restarted: { id: string; name: string }[];
+  /** Households missing from the sheet that have nobody left on the guest list, so they are marked uninvited. */
+  emptied: { id: string; name: string }[];
+  /**
+   * Households that keep their link though someone in them moved out or was taken off. Everyone who had the
+   * link still has it. `noteCleared` is set when the person who last answered left, so their note and
+   * accommodations no longer show to the people still there.
+   */
+  lostPeople: { id: string; name: string; who: string[]; noteCleared: boolean }[];
+  /**
+   * The note and accommodations an import clears because the person who wrote them left, with their text, so
+   * the host can copy them before Apply. The household is asked to finish its reply again.
+   */
+  clearedNotes: { id: string; name: string; by: string; note: string | null; access: string | null }[];
+  /** Families listed by size that now have fewer places. */
+  shrunk: { id: string; name: string; from: number; to: number }[];
+  /** Families listed by size that now have more places. */
+  grown: { id: string; name: string; from: number; to: number }[];
+  /**
+   * Families listed by size that had replied and whose places change, in number or in how many are children.
+   * Their reply is kept as the same numbers where those still fit (`kept`). An event whose numbers no longer
+   * fit is cleared (`cleared`), and `asked` says the family is asked to reply again for what's missing.
+   */
+  recounted: { id: string; name: string; kept: string[]; cleared: string[]; asked: boolean }[];
+  /** Households marked uninvited in this sheet, so their link stops working, and whether they had replied. */
+  closed: { id: string; name: string; replied: boolean }[];
+  /** Households whose name, email, phone or group changes, with what changes. */
+  detailChanges: { id: string; name: string; changes: string[] }[];
+  /**
+   * People who stay in their household but gain or lose an event, with the answer they gave it, if any, so a
+   * column sorted on its own or pasted a row off shows up though the totals match. A family listed by size is
+   * named once, by the household's name.
+   */
+  eventChanges: { id: string; name: string; household: string; slug: string; title: string; change: 'gains' | 'loses'; answered: 'yes' | 'no' | null }[];
+  /**
+   * People listed by name who switch between adult and child, with the events they said yes to, because their
+   * yes moves between the adult and child counts the caterer gets. A family listed by size is in `recounted`.
+   */
+  ageChanges: { id: string; name: string; household: string; to: 'adult' | 'child'; yesTo: string[] }[];
+  /** People who may now bring more or fewer guests. Guests taken off by a lower number are in `guestsRemoved` too. */
+  plusChanges: { id: string; name: string; household: string; from: number; to: number }[];
+  /** Households that come back after being removed or uninvited, with their earlier reply and note. */
+  comingBack: { id: string; name: string }[];
+  /** Columns the sheet leaves out, whose saved values stay as they are. */
+  keptColumns: string[];
+  /** Guests taken off because the person who brought them may now bring fewer. `name` is empty for a guest whose name wasn't given. */
+  guestsRemoved: { name: string; of: string; allowed: number }[];
+  links: { id: string; name: string; email: string; phone: string; url: string }[];
+  /** New links not saved, because another import or a New link changed that household at the same moment. */
+  linksSkipped: number;
+  /** A fingerprint of the changes the preview showed, so Apply can refuse when the guest list changed since. */
+  plan: string;
+  /** Why Apply wrote nothing: the guest list changed since the preview, or this preview was applied already. */
+  refused?: 'changed' | 'applied';
+  /** With `markUnshown`, the mark to hand to linksShown once the page with the new links is ready. */
+  unshown?: string;
+  problems: string[];
+  /** Anything here stopped the import before it changed anything. */
+  blockers: string[];
+}
+
+/** The event slugs that invitations or replies are saved under. */
+const STORED_EVENTS = 'SELECT DISTINCT event FROM invitations UNION SELECT DISTINCT event FROM replies';
+
+/**
+ * A sentence for invitations or replies saved under an event slug that event.config.ts no longer has, as
+ * after a slug was renamed. They stop counting without a word otherwise. Empty when there are none.
+ */
+function lostEvents(stored: { event: string }[]): string {
+  const gone = stored.map((x) => x.event).filter((e) => !SLUGS.includes(e));
+  if (!gone.length) return '';
+  return `Invitations or replies are saved for ${gone.join(', ')}, which ${gone.length === 1 ? 'isn’t an event' : 'aren’t events'} in event.config.ts any more, so they don’t count anywhere. If you renamed an event’s slug, change it back to keep them. The events now are ${SLUGS.join(', ')}.`;
+}
+export async function orphanedEvents(): Promise<string> {
+  return lostEvents((await db().prepare(STORED_EVENTS).all<{ event: string }>()).results);
+}
+
+/** The template's example rows by household_id, first and last name, to catch a sheet that still has them. */
+const EXAMPLES = new Set(readSheet(sheetTemplate()).rows.map((r) => `${r.cells.household_id}\u0000${normName(r.cells.first)}\u0000${normName(r.cells.last)}`));
+const templateRows = (rows: { row: number; cells: Record<string, string> }[]) =>
+  rows.filter((r) => EXAMPLES.has(`${r.cells.household_id ?? ''}\u0000${normName(r.cells.first)}\u0000${normName(r.cells.last)}`)).map((r) => r.row);
 
 /** Columns a host might keep in the sheet for their own use. They are read by the demo or simply left alone. */
 const IGNORED = ['side', 'nicknames', 'out_of_town', 'notes', 'demo_reply', 'demo_link'];
+/** Where an Apply keeps the households that lost someone until all of it is saved. */
+const PENDING_LOST = 'import_lost_people';
+/** Changed by every Delete everything, so an import that was saving at that moment stops. */
+const DELETED = 'guests_deleted';
 /** How many statements go in one D1 batch, kept under D1's per-request limits for a long guest list. */
 const BATCH_LIMIT = 900;
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+const fullName = (p: { first: string; last: string }) => [p.first, p.last].filter(Boolean).join(' ');
+
+/** How many single-letter changes turn one word into the other, to spot a misspelled event column. */
+function distance(a: string, b: string): number {
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = cur;
+  }
+  return prev[b.length];
+}
+/** A column named almost like an event, such as `partyy`, `shabat` or `party_rsvp`. A host's own `thank_you_sent` isn't. */
+const nearEvent = (column: string, eventKey: string) =>
+  column.includes(eventKey) || (column.length >= 3 && eventKey.includes(column)) || distance(column, eventKey) <= (eventKey.length >= 6 ? 2 : 1);
+
+/** Writes a new link only while the household still has the link this run read, so two runs can't undo each other. */
+const linkWrite = (d: D1Database, hash: string, id: string, expected: string | null, batch: string) =>
+  d.prepare("UPDATE households SET code_hash = ?, opened_at = NULL, link_batch = ? WHERE id = ? AND status = 'invited' AND code_hash IS ?").bind(hash, batch, id, expected);
+/**
+ * Saved with an Apply that makes new links, under the Apply's mark, and taken off by linksShown once the page
+ * that shows them is ready. One that stays means the Apply stopped, as on Cloudflare's Error 1102 page, after
+ * saving links nobody saw. Only those households' links are replaced to recover, never links already sent.
+ */
+const UNSHOWN = 'unshown:';
+/** Takes off the mark importGuests left for its new links, once the page holding them is about to be shown. */
+export async function linksShown(mark: string | undefined): Promise<void> {
+  if (mark) await db().prepare('DELETE FROM settings WHERE key = ?').bind(mark).run();
+}
+/** An error from the database can quote what was being saved, so emails, long codes and quoted values are blanked. */
+export const scrubbed = (err: unknown) => (err instanceof Error ? `${err.name}: ${err.message}` : String(err)).slice(0, 300)
+  .replace(/[^\s@]+@[^\s@]+/g, '[email]').replace(/[A-Za-z0-9_-]{16,}/g, '[code]').replace(/'[^']*'|"[^"]*"/g, '[value]');
 
 /**
  * Imports the guest list sheet, one row per person. Rows are matched by their ids, so importing again
@@ -49,56 +234,450 @@ const BATCH_LIMIT = 900;
  * A household gets a new link when it has none yet, when it comes back after being uninvited, or when
  * `newLinksFor` names it. An uninvited household keeps no link at all.
  * A row with a family_size and no first name stands for a whole family that answers with a headcount.
+ * With `preview`, it works out every change and writes nothing, so the host can check before applying.
+ * With `expectPlan`, it writes only if the changes are still the ones that preview showed, and with
+ * `token` it refuses a preview that was already applied, such as a page sent again by a refresh.
  */
-export async function importGuests(csv: string, origin: string, opts: { newLinksFor?: string[]; isTest?: boolean; codeFor?: (householdId: string) => string } = {}): Promise<ImportResult> {
-  const { columns, rows } = readSheet(csv);
+export async function importGuests(csv: string, origin: string, opts: { newLinksFor?: string[]; isTest?: boolean; codeFor?: (householdId: string) => string; preview?: boolean; expectPlan?: string; token?: string; markUnshown?: boolean } = {}): Promise<ImportResult> {
+  // A sheet sent back from the preview's text box comes with CRLF line breaks, where the file had LF. A line
+  // break inside a quoted cell would then read differently at Apply and look like a change nobody made.
+  const { columns, rows, repeated } = readSheet(csv.replace(/\r\n?/g, '\n'));
   const problems: string[] = [];
+  const blockers: string[] = [];
+  // Only the first of two columns with the same name is read. For a column the import uses, the other may be
+  // the one the host filled in, such as an old party column of N beside a newer Party column of Y.
+  const usedTwice = repeated.filter((k) => sheetColumns().includes(k));
+  if (usedTwice.length) blockers.push(`The sheet has more than one ${usedTwice.join(', ')} column, and only the first of each would be read. Delete or rename the one you don’t use, then import again.`);
+  if (repeated.length > usedTwice.length) problems.push(`The sheet has more than one column named ${repeated.filter((k) => !usedTwice.includes(k)).join(', ')}. The site doesn’t use ${repeated.length - usedTwice.length === 1 ? 'it' : 'them'}, so nothing changes.`);
   const unknown = rows.length ? columns.filter((k) => !sheetColumns().includes(k) && !IGNORED.includes(k)) : [];
-  if (unknown.length) problems.push(`These columns aren’t used and were skipped: ${unknown.join(', ')}. Event columns must match the event slugs in event.config.ts (${SLUGS.map(key).join(', ')}).`);
+  const eventKeys = SLUGS.map(key);
+  // A Y or N column named almost like an event is almost always that event with a typo. Skipping it would
+  // quietly take everyone off that event, so it stops the import instead. Other Y or N columns are the host's own.
+  const looksLikeEvent = unknown.filter((k) => eventKeys.some((e) => nearEvent(k, e)) && rows.some((r) => /^(y|n|yes|no)$/i.test(r.cells[k] ?? '')));
+  const otherUnknown = unknown.filter((k) => !looksLikeEvent.includes(k));
+  if (looksLikeEvent.length) blockers.push(`The column${looksLikeEvent.length === 1 ? '' : 's'} ${looksLikeEvent.join(', ')} hold${looksLikeEvent.length === 1 ? 's' : ''} Y or N and ${looksLikeEvent.length === 1 ? 'is' : 'are'} named almost like an event, but ${looksLikeEvent.length === 1 ? 'isn’t one' : 'aren’t events'}. Event columns must be named ${eventKeys.join(', ')}. If it’s a column of your own, give it a name that’s further from the event’s.`);
+  const missingEvents = rows.length ? eventKeys.filter((k) => !columns.includes(k)) : [];
+  // A column cleared by mistake takes everyone off its event, just as a missing one would.
+  const blankEvents = rows.length ? eventKeys.filter((k) => columns.includes(k) && rows.every((r) => !(r.cells[k] ?? '').trim())) : [];
+  if (blankEvents.length) blockers.push(`The ${blankEvents.join(', ')} column${blankEvents.length === 1 ? ' is' : 's are'} empty for everyone, so nobody would be invited to ${blankEvents.length === 1 ? 'that event' : 'those events'}. Put Y or N for each person. If nobody is invited yet, put N.`);
+  if (missingEvents.length) blockers.push(`The sheet has no ${missingEvents.join(', ')} column, so nobody would be invited to ${missingEvents.length === 1 ? 'that event' : 'those events'}. Add the column with Y or N for each person.`);
+  if (otherUnknown.length) problems.push(`These columns aren’t used and were skipped: ${otherUnknown.join(', ')}.`);
 
   const d = db();
   // One read up front, because D1 caps how many queries one request may make.
-  const [hRes, pRes] = await d.batch([
-    d.prepare('SELECT id, code_hash, status FROM households'),
-    d.prepare('SELECT id, household_id, first, last, plus_one_of, status FROM people'),
+  const [hRes, pRes, iRes, tRes, rRes, lRes, eRes, wRes] = await d.batch([
+    // Every column, so a household whose id changes is copied whole, columns added to a customized copy included.
+    d.prepare('SELECT * FROM households'),
+    d.prepare('SELECT id, household_id, first, last, plus_one_of, status, is_child, plus_ones FROM people ORDER BY household_id, sort, id'),
+    d.prepare('SELECT person_id, event FROM invitations'),
+    d.prepare("SELECT value FROM settings WHERE key = 'import_applied'"),
+    d.prepare('SELECT r.person_id, r.event, r.attending FROM replies r JOIN people p ON p.id = r.person_id WHERE p.plus_one_of IS NULL'),
+    d.prepare(`SELECT value FROM settings WHERE key = '${PENDING_LOST}'`),
+    d.prepare(STORED_EVENTS),
+    d.prepare(`SELECT value FROM settings WHERE key = '${DELETED}'`),
   ]);
-  const known = hRes.results as { id: string; code_hash: string | null; status: string }[];
+  const deletedMark = (wRes.results[0] as { value?: string } | undefined)?.value ?? null;
+  const gone = lostEvents(eRes.results as { event: string }[]);
+  if (gone) problems.push(gone);
+  const examples = templateRows(rows);
+  if (examples.length) problems.push(`${examples.length === 1 ? 'Row' : 'Rows'} ${examples.join(', ')} ${examples.length === 1 ? 'looks' : 'look'} like the template’s example rows (the Rivera family, Alex Kim and the Okafor family). Delete ${examples.length === 1 ? 'it' : 'them'} from the sheet unless they’re really your guests, or they’ll be counted.`);
+  type Known = {
+    id: string; name: string; code_hash: string | null; status: string; email: string | null; phone: string | null; grouping: string | null;
+    headcount: number | null; changed_by: string | null; changed_by_id: string | null; note: string | null; access_note: string | null; rev: string | null;
+    coming: number | null;
+  };
+  type Stored = ExistingPerson & { is_child: number; plus_ones: number };
+  // A household id change keeps the link marked as moving until the old row is gone, and no link opens a
+  // marked one. One left that way is put right first, when no other household holds that link.
+  const repairs: D1PreparedStatement[] = [];
+  const held = new Set((hRes.results as Known[]).map((k) => k.code_hash).filter(Boolean));
+  for (const k of hRes.results as Known[]) {
+    if (!k.code_hash?.startsWith('moving:')) continue;
+    const bare = k.code_hash.slice(7);
+    if (held.has(bare)) {
+      problems.push(`Household ${k.id} (${k.name}) has a personal link that didn’t finish moving to it from its old household id, so the link doesn’t open it. Use New link beside ${k.name} on the guest list below and send the household its new link.`);
+      continue;
+    }
+    k.code_hash = bare;
+    held.add(bare);
+    repairs.push(d.prepare("UPDATE households SET code_hash = substr(code_hash, 8) WHERE id = ? AND code_hash LIKE 'moving:%'").bind(k.id));
+  }
+  const savedIds = new Set((hRes.results as Known[]).map((k) => k.id));
+  // A household whose id changed while its people kept theirs is planned as if it already had the new id,
+  // so it keeps its link, reply and note. Its row moves to the new id first thing in the Apply.
+  const renamed = householdRenames(rows, pRes.results as Stored[], new Map((hRes.results as Known[]).map((k) => [k.id, k.name]))).filter((r) => !savedIds.has(r.to));
+  const newId = new Map(renamed.map((r) => [r.from, r.to]));
+  const known = (hRes.results as Known[]).map((k) => (newId.has(k.id) ? { ...k, id: newId.get(k.id)! } : k));
   const byId = new Map(known.map((k) => [k.id, k]));
-  const plan = planImport(rows, pRes.results as ExistingPerson[]);
+  const existingPeople = (pRes.results as Stored[]).map((p) => (newId.has(p.household_id) ? { ...p, household_id: newId.get(p.household_id)! } : p));
+  const personById = new Map(existingPeople.map((p) => [p.id, p]));
+  const invitedNow = new Map<string, Set<string>>();
+  for (const x of iRes.results as { person_id: string; event: string }[]) {
+    const set = invitedNow.get(x.person_id);
+    if (set) set.add(x.event);
+    else invitedNow.set(x.person_id, new Set([x.event]));
+  }
+  const answer = new Map((rRes.results as { person_id: string; event: string; attending: number }[]).map((x) => [`${x.person_id}:${x.event}`, x.attending]));
+  const eventsOf = (m: { cells: Record<string, string> }) => SLUGS.filter((slug) => yes(m.cells[key(slug)]));
+  const plan = planImport(rows, existingPeople, SLUGS.map(key));
   problems.push(...plan.problems);
+  blockers.push(...plan.blockers);
+  // Grouped once, because a long guest list would otherwise be searched again for every household and person.
+  const listedIn = new Map<string, ExistingPerson[]>();
+  const guestsOf = new Map<string, ExistingPerson[]>();
+  const add = <T>(map: Map<string, T[]>, k: string, p: T) => {
+    const list = map.get(k);
+    if (list) list.push(p);
+    else map.set(k, [p]);
+  };
+  for (const p of existingPeople) {
+    if (p.plus_one_of) add(guestsOf, p.plus_one_of, p);
+    else add(listedIn, p.household_id, p);
+  }
+  // A sheet without the household_name column keeps a name an earlier sheet gave, like "The Rivera family".
+  // A name the site made from the people follows them, the same test the home page uses for its greeting.
+  if (rows.length && !columns.includes('household_name')) {
+    for (const h of plan.households) {
+      const k = byId.get(h.id);
+      const listed = (listedIn.get(h.id) ?? []).filter((p) => p.status === 'invited');
+      if (k && listed.length && k.name !== householdName(listed, !!k.headcount, k.id)) h.name = k.name;
+    }
+  }
 
-  const links: ImportResult['links'] = [];
+  const movedAway = new Set(plan.moves.map((m) => m.id));
+  // Everyone who was invited in a household and leaves it in this import, by a move or by being taken off.
+  const leaving = new Map<string, ExistingPerson[]>();
+  for (const m of plan.moves) {
+    const p = personById.get(m.id);
+    if (p?.status === 'invited') add(leaving, m.from, p);
+  }
+
+  const result: ImportResult = {
+    previewOnly: true, households: plan.households.length, people: 0, removed: 0, removedNames: [], added: 0, addedNames: [], addedPeople: [], newLinks: 0,
+    moves: plan.moves, renames: plan.renames,
+    householdRenames: renamed.map((r) => ({ ...r, name: plan.households.find((h) => h.id === r.to)?.name ?? byId.get(r.to)?.name ?? r.to })), toCounted: plan.toCounted, restarted: [], emptied: [], lostPeople: [], clearedNotes: [], shrunk: [], grown: [], recounted: [], closed: [], detailChanges: [], eventChanges: [], ageChanges: [], plusChanges: [], comingBack: [], guestsRemoved: [],
+    keptColumns: [], links: [], linksSkipped: 0, plan: '', problems, blockers, invited: [],
+  };
+  const sheetIds = new Set(plan.households.map((h) => h.id));
+  const nowRows = (iRes.results as { person_id: string; event: string }[]).filter((x) => {
+    const p = personById.get(x.person_id);
+    // Someone whose household was taken off with Remove doesn't count now, as on the Replies page.
+    return p && p.status === 'invited' && !p.plus_one_of && sheetIds.has(p.household_id) && byId.get(p.household_id)?.status === 'invited';
+  });
+  result.invited = site.events.map((e) => ({
+    slug: e.slug, title: e.title,
+    now: nowRows.filter((x) => x.event === e.slug).length,
+    after: plan.households.reduce((n, h) => n + h.people.filter((m) => m.status === 'invited' && h.status === 'invited' && yes(m.cells[key(e.slug)])).length, 0),
+  }));
+  if (plan.households.some((h) => byId.has(h.id))) result.keptColumns = plan.absent;
   const stmts: D1PreparedStatement[] = [];
-  let peopleCount = 0, removed = 0, closed = 0;
+  const renameStmts: D1PreparedStatement[] = [];
+  /**
+   * Statements saved in the same batch as the one before them. A long guest list is saved in several batches,
+   * and a household id change or a recount stopped between two of them would leave a link no one can open,
+   * or a family's answers cleared and never written again.
+   */
+  const joined = new WeakSet<D1PreparedStatement>();
+  const glued = (list: D1PreparedStatement[]) => {
+    list.slice(1).forEach((x) => joined.add(x));
+    return list;
+  };
+  // Read from the saved row itself, so a column added to the table later is copied too.
+  const cols = Object.keys((hRes.results[0] ?? {}) as Record<string, unknown>).filter((c) => c !== 'id' && c !== 'code_hash').map((c) => `"${c.replace(/"/g, '""')}"`).join(', ');
+  for (const r of renamed) {
+    // The new row holds a marked copy of the link's fingerprint until the old row is gone, because two
+    // households can't hold the same one. Replies and invitations belong to people, so they follow them.
+
+    renameStmts.push(...glued([
+      d.prepare(`INSERT INTO households (id, code_hash, ${cols}) SELECT ?, 'moving:' || code_hash, ${cols} FROM households WHERE id = ?`).bind(r.to, r.from),
+      d.prepare('UPDATE people SET household_id = ? WHERE household_id = ?').bind(r.to, r.from),
+      d.prepare('DELETE FROM households WHERE id = ?').bind(r.from),
+      d.prepare("UPDATE households SET code_hash = substr(code_hash, 8) WHERE id = ? AND code_hash LIKE 'moving:%'").bind(r.to),
+    ]));
+  }
+  // New links are written last, after everything else, so a failure partway never leaves a household with a
+  // link nobody was shown. Each part is returned as soon as it's saved.
+  const linkParts: { make: () => Promise<{ stmt: D1PreparedStatement; link: ImportResult['links'][number] }> }[] = [];
+  /** Households that get a link without newLinksFor, which is part of what the preview promised. */
+  const freshIds: string[] = [];
+  const clearNotes: Known[] = [];
+  /** Households whose people, invitations, note or answers the import changes. Each gets a new rev once it's saved. */
+  const newRev = new Set<string>();
+  /** Numbered places dropped from a family listed by size that stays one. They hold no link or note of their own. */
+  const placesDropped = new Set<string>();
+  let closed = 0;
+  /**
+   * The note and accommodations are written by whoever answered. Once that person is no longer one of the
+   * household's invited people, the people still there shouldn't see them. A reply saved before the site kept
+   * the answerer's id names them by first name only, so for those any stayer with that first name counts.
+   */
+  const answererLeft = (k: Known, stays: Set<string>) => {
+    if (k.changed_by_id) return !stays.has(k.changed_by_id);
+    if (!k.changed_by) return false;
+    const them = (listedIn.get(k.id) ?? []).filter((p) => normName(p.first) === normName(k.changed_by));
+    return !them.some((p) => stays.has(p.id));
+  };
+  /** One event's saved answers from a family listed by size, as the family gave them: "2 adults and 1 child coming". */
+  const numbersSaid = (places: { child: boolean; a: number | undefined }[]) => {
+    const yesTo = places.filter((x) => x.a === 1);
+    const split = places.some((x) => x.child) && places.some((x) => !x.child);
+    const grown = yesTo.filter((x) => !x.child).length;
+    const kids = yesTo.length - grown;
+    return !yesTo.length ? 'no one coming'
+      : !split ? `${yesTo.length} coming`
+      : `${[grown ? plural(grown, 'adult', 'adults') : '', kids ? plural(kids, 'child', 'children') : ''].filter(Boolean).join(' and ')} coming`;
+  };
+  const asNumbers = (title: string, places: { child: boolean; a: number | undefined }[]) => `${title}, ${numbersSaid(places)}`;
+  /**
+   * A family listed by size answers with numbers, and its places are filled in order, adults first, so a
+   * change to its size or to how many are children can turn a place that answered as an adult into a child.
+   * The same holds when named people become a family listed by size, or the other way round, because the
+   * person_ids stay while who is a child changes. The saved answers are written again as the same numbers on
+   * the new places. An event whose numbers no longer fit is cleared, and a new place is left unanswered, so
+   * the family is asked about it rather than counted for it. Answers left on a place that comes back belonged
+   * to an earlier size, so they go too. Named people get a number's answers only when it says the same for
+   * each of them, like 2 of 2 children coming, because "1 of 2" can't say which one.
+   */
+  const recount = (h: (typeof plan.households)[number], k: Known) => {
+    const listed = (listedIn.get(h.id) ?? []) as Stored[];
+    // A household taken off whole may have had its people marked uninvited with it. A family listed by size
+    // always numbers its places from 1, so its size says which of them were its places then.
+    const places = k.headcount ? listed.filter((p) => placeNumber(p) && placeNumber(p) <= k.headcount!) : null;
+    const oldPlaces = k.status === 'invited' || (!places && listed.some((p) => p.status === 'invited'))
+      ? listed.filter((p) => p.status === 'invited')
+      : places ?? listed;
+    const oldById = new Map(oldPlaces.map((p) => [p.id, p]));
+    const named = !h.headcount;
+    const newPlaces = h.people.filter((m) => m.status === 'invited').map((m) => ({
+      id: m.id, child: m.isChild ?? !!(personById.get(m.id) as Stored | undefined)?.is_child, events: new Set(eventsOf(m)),
+    }));
+    // Named people who were numbered places hold answers that only ever meant a number, so those are checked always.
+    const unchanged = !(named && k.headcount) && oldPlaces.length === newPlaces.length && newPlaces.every((n) => {
+      const o = oldById.get(n.id);
+      return !!o && !!o.is_child === n.child;
+    });
+    if (unchanged) return null;
+    const writes: [string, string, number][] = [];
+    const kept: string[] = [];
+    const cleared: string[] = [];
+    let asked = false;
+    const split = (list: { child: boolean }[]) => list.some((x) => x.child) && list.some((x) => !x.child);
+    for (const e of site.events) {
+      const was = oldPlaces.filter((p) => invitedNow.get(p.id)?.has(e.slug)).map((p) => ({ child: !!p.is_child, a: answer.get(`${p.id}:${e.slug}`) }));
+      const now = newPlaces.filter((n) => n.events.has(e.slug));
+      // An event with no answer has nothing to carry, and one the family loses is reported with the event changes.
+      if (!now.length || was.every((x) => x.a === undefined)) continue;
+      const line = asNumbers(e.title, was);
+      // A family that gave one number now has both adults and children, and the number doesn't say which.
+      const unknownAges = split(now) && !split(was) && was.some((x) => x.a === 1);
+      const groups = split(now) && split(was) ? [false, true].map((c) => [was.filter((x) => x.child === c), now.filter((x) => x.child === c)] as const) : [[was, now] as const];
+      const unclear = named && groups.some(([o, n]) => {
+        const yesCount = o.filter((x) => x.a === 1).length;
+        return yesCount ? yesCount !== n.length : o.filter((x) => x.a !== undefined).length < n.length;
+      });
+      if (unknownAges || unclear || groups.some(([o, n]) => o.filter((x) => x.a === 1).length > n.length)) {
+        cleared.push(line);
+        asked = true;
+        continue;
+      }
+      const written = new Map<string, number>();
+      for (const [o, n] of groups) {
+        const yesCount = o.filter((x) => x.a === 1).length;
+        const answered = o.filter((x) => x.a !== undefined).length;
+        n.forEach((x, i) => {
+          if (i < answered) written.set(x.id, i < yesCount ? 1 : 0);
+          else asked = true;
+        });
+      }
+      for (const [id, a] of written) writes.push([id, e.slug, a]);
+      // Said as the new places count it too, when that differs, so a split into adults and children the
+      // places no longer have is never promised to carry over.
+      const nowSaid = numbersSaid(now.map((x) => ({ child: x.child, a: written.get(x.id) })));
+      kept.push(nowSaid === numbersSaid(was) ? line : `${line}, counted now as ${nowSaid}`);
+    }
+    // Matched on rev, so a reply the family saves while this import runs is left as they sent it.
+    const theirs = 'EXISTS (SELECT 1 FROM households WHERE id = ? AND rev IS ?)';
+    const out = [d.prepare(`DELETE FROM replies WHERE person_id IN (SELECT id FROM people WHERE household_id = ? AND plus_one_of IS NULL) AND ${theirs}`).bind(h.id, h.id, k.rev)];
+    // D1 takes at most 100 values per statement.
+    for (let i = 0; i < writes.length; i += 30) {
+      const part = writes.slice(i, i + 30);
+      out.push(d.prepare(`INSERT INTO replies (person_id, event, attending) SELECT * FROM (VALUES ${part.map(() => '(?, ?, ?)').join(', ')}) WHERE ${theirs}`).bind(...part.flat(), h.id, k.rev));
+    }
+    return { stmts: out, entry: kept.length || cleared.length ? { id: h.id, name: h.name, kept, cleared, asked } : null };
+  };
+  const batch = opts.token || randomToken(12);
+  const linkFor = (id: string, name: string, email: string, phone: string, expected: string | null) => {
+    linkParts.push({
+      make: async () => {
+        const code = opts.codeFor?.(id) ?? randomToken(16);
+        return { stmt: linkWrite(d, await sha256(`link:${code}`), id, expected, batch), link: { id, name, email, phone, url: `${origin}/invitation/${code}` } };
+      },
+    });
+  };
+
   for (const h of plan.households) {
+    // Everything the import writes for one household is saved in one batch, so an Apply that stops between
+    // batches never leaves a household half done, such as with its invitations cleared and not yet written
+    // again, where a reply sent from its page would wipe the answers of the people it no longer shows.
+    const householdStart = stmts.length;
     const existing = byId.get(h.id);
-    let codeHash: string | null = null;
+    if (!existing) {
+      result.added++;
+      result.addedNames.push(h.name);
+    }
+    const was = listedIn.get(h.id) ?? [];
+    // A household_id that comes back with none of its earlier people is a new household. Its old link, reply,
+    // note and accommodations belong to the people who were in it, so none of them carry over. Someone taken
+    // off earlier doesn't count as one of its people, so adding them back can't carry over another's note.
+    // A whole household that was taken off counts everyone it had, so bringing it back as it was keeps its reply.
+    const before = new Set(was.filter((p) => existing?.status !== 'invited' || p.status === 'invited').map((p) => p.id));
+    const restart = !!existing && !h.people.some((m) => before.has(m.id));
+    if (restart && h.status === 'invited') result.restarted.push({ id: h.id, name: h.name });
+    const comesBack = !!existing && existing.status !== 'invited' && h.status === 'invited' && !restart;
+    if (comesBack) result.comingBack.push({ id: h.id, name: h.name });
+    // A family listed by size that gets fewer places loses numbered places, not people who hold its link.
+    const stillCounted = !!existing?.headcount && !!h.headcount;
+    if (stillCounted && h.status === 'invited' && existing!.status === 'invited' && h.headcount! < existing!.headcount!) result.shrunk.push({ id: h.id, name: h.name, from: existing!.headcount!, to: h.headcount! });
+    if (stillCounted && h.status === 'invited' && existing!.status === 'invited' && h.headcount! > existing!.headcount!) result.grown.push({ id: h.id, name: h.name, from: existing!.headcount!, to: h.headcount! });
+    if (existing && !restart) {
+      // Shown because nothing else in the preview would: a greeting that changes, or a phone number a spreadsheet turned into 1.56E+10.
+      const changes: string[] = [];
+      const say = (what: string, was: string | null, now: string | null) => (!was ? `${what} ${now} added` : !now ? `${what} ${was} taken off` : `${what} from ${was} to ${now}`);
+      if (h.name !== existing.name) changes.push(`name from “${existing.name}” to “${h.name}”`);
+      if (h.email !== null && (h.email || null) !== (existing.email || null)) changes.push(say('email', existing.email, h.email || null));
+      if (h.phone !== null && (h.phone || null) !== (existing.phone || null)) changes.push(say('phone', existing.phone, h.phone || null));
+      if (h.group !== null && (h.group || null) !== (existing.grouping || null)) changes.push(say('group', existing.grouping, h.group || null));
+      if (changes.length) result.detailChanges.push({ id: h.id, name: h.name, changes });
+    }
+    for (const p of h.dropped) {
+      if (stillCounted && /^Guest \d+$/.test(p.first)) placesDropped.add(p.id);
+      else if (p.status === 'invited') add(leaving, h.id, p);
+    }
+    const continuing = !!existing && !restart && existing.status === 'invited' && h.status === 'invited';
+    const changes = new Map<string, ImportResult['eventChanges'][number]>();
+    for (const m of h.people) {
+      const p = personById.get(m.id);
+      if (p && p.household_id === h.id && p.status === 'invited' && m.status === 'uninvited') add(leaving, h.id, p);
+      // Someone new to a household that already replied may need to answer, so the host sees who they are.
+      const isNew = !p || (p.household_id === h.id && p.status !== 'invited');
+      // A numbered place that comes back to a family listed by size is reported with its reply, below.
+      const place = stillCounted && /^Guest \d+$/.test(m.first);
+      if (existing && !restart && m.status === 'invited' && isNew && !place) {
+        const earlier = p ? eventsOf(m).flatMap((slug) => {
+          const a = answer.get(`${m.id}:${slug}`);
+          return a === undefined ? [] : [`${site.events.find((e) => e.slug === slug)?.title ?? slug} ${a ? 'yes' : 'no'}`];
+        }) : [];
+        result.addedPeople.push({ id: m.id, name: fullName(m), household: h.name, earlier });
+      }
+      if (existing && !restart && m.status === 'invited' && p && p.household_id === h.id && !p.plus_one_of) {
+        const was = p as Stored;
+        if (m.isChild !== null && !h.headcount && !existing.headcount && m.isChild !== !!was.is_child) {
+          const yesTo = eventsOf(m).filter((slug) => answer.get(`${m.id}:${slug}`) === 1).map((slug) => site.events.find((e) => e.slug === slug)?.title ?? slug);
+          result.ageChanges.push({ id: m.id, name: fullName(m), household: h.name, to: m.isChild ? 'child' : 'adult', yesTo });
+        }
+        if (m.plusOnes !== null && m.plusOnes !== was.plus_ones) result.plusChanges.push({ id: m.id, name: fullName(m), household: h.name, from: was.plus_ones, to: m.plusOnes });
+      }
+      if (!continuing || m.status !== 'invited' || !p || p.household_id !== h.id || p.status !== 'invited' || p.plus_one_of) continue;
+      const now = invitedNow.get(m.id) ?? new Set<string>();
+      const after = new Set(eventsOf(m));
+      for (const e of site.events) {
+        const change = after.has(e.slug) && !now.has(e.slug) ? 'gains' : now.has(e.slug) && !after.has(e.slug) ? 'loses' : null;
+        if (!change) continue;
+        const a = answer.get(`${m.id}:${e.slug}`);
+        const said = a === 1 ? 'yes' : a === 0 ? 'no' : null;
+        const k = h.headcount ? `${e.slug}:${change}` : `${m.id}:${e.slug}`;
+        const seen = changes.get(k);
+        if (!seen) changes.set(k, { id: h.headcount ? h.id : m.id, name: h.headcount ? h.name : fullName(m), household: h.name, slug: e.slug, title: e.title, change, answered: said });
+        else if (said === 'yes' || (said === 'no' && !seen.answered)) seen.answered = said;
+      }
+    }
+    result.eventChanges.push(...changes.values());
+    // How the stored link changes: cleared for an uninvited household, reset when a new one is made, otherwise kept.
+    // A reset happens only while the link is still the one read above, so a link another run just saved survives.
+    let mode: 'clear' | 'reset' | 'keep' = 'keep';
     if (h.status === 'invited') {
       // Only a fingerprint of each link is kept, so a household that comes back needs a fresh link to be sent.
-      const fresh = !existing?.code_hash || existing.status !== 'invited' || opts.newLinksFor?.includes(h.id);
-      codeHash = existing?.code_hash ?? null;
+      const fresh = !existing?.code_hash || existing.status !== 'invited' || restart;
       if (fresh) {
-        const code = opts.codeFor?.(h.id) ?? randomToken(16);
-        codeHash = await sha256(`link:${code}`);
-        links.push({ id: h.id, name: h.name, email: h.email, phone: h.phone, url: `${origin}/invitation/${code}` });
+        mode = 'reset';
+        freshIds.push(h.id);
       }
-    } else if (existing?.status === 'invited') closed++;
+      if (fresh || opts.newLinksFor?.includes(h.id)) {
+        result.newLinks++;
+        linkFor(h.id, h.name, h.email ?? existing?.email ?? '', h.phone ?? existing?.phone ?? '', fresh ? null : existing!.code_hash);
+      }
+      const stays = new Set(h.people.filter((m) => m.status === 'invited').map((m) => m.id));
+      if (existing && !restart && (leaving.has(h.id) || comesBack) && answererLeft(existing, stays)) clearNotes.push(existing);
+    } else {
+      mode = 'clear';
+      if (existing?.status === 'invited') {
+        closed++;
+        result.closed.push({ id: h.id, name: h.name, replied: existing.coming !== null });
+      }
+    }
+    // A column missing from the sheet leaves what's saved for it alone, so a trimmed copy can't wipe contacts.
+    // A household left without a link is marked with this Apply, as the link it is about to get will be, so an
+    // Apply that stops before that link is saved still has it found by New links for the import that didn't finish.
+    const set = (v: string | null) => (v === null ? 0 : 1);
     stmts.push(d.prepare(
-      `INSERT INTO households (id, name, code_hash, email, phone, grouping, status, headcount, is_test) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(id) DO UPDATE SET name = excluded.name, code_hash = excluded.code_hash, email = excluded.email, phone = excluded.phone,
-         grouping = excluded.grouping, status = excluded.status, headcount = excluded.headcount`,
-    ).bind(h.id, h.name, codeHash, h.email || null, h.phone || null, h.group || null, h.status, h.headcount, opts.isTest ? 1 : 0));
+      `INSERT INTO households (id, name, code_hash, email, phone, grouping, status, headcount, is_test, link_batch) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET name = excluded.name,
+         code_hash = CASE WHEN ? = 'clear' THEN NULL WHEN ? = 'reset' AND households.code_hash IS ? THEN NULL ELSE households.code_hash END,
+         link_batch = CASE WHEN ? = 'reset' AND households.code_hash IS ? THEN excluded.link_batch ELSE households.link_batch END,
+         opened_at = CASE WHEN ? = 'reset' AND households.code_hash IS ? THEN NULL ELSE households.opened_at END,
+         email = CASE WHEN ? THEN excluded.email ELSE households.email END, phone = CASE WHEN ? THEN excluded.phone ELSE households.phone END,
+         grouping = CASE WHEN ? THEN excluded.grouping ELSE households.grouping END, status = excluded.status, headcount = excluded.headcount`,
+    ).bind(
+      h.id, h.name, h.email || null, h.phone || null, h.group || null, h.status, h.headcount, opts.isTest ? 1 : 0, mode === 'reset' ? batch : null,
+      mode, mode, existing?.code_hash ?? null, mode, existing?.code_hash ?? null, mode, existing?.code_hash ?? null, set(h.email), set(h.phone), set(h.group),
+    ));
+    if (restart) {
+      // A new rev makes any form still open from before stale, so it can't save over the new household. The
+      // answers of the people it had go too, with the guests they named, as the preview says, so someone
+      // listed again in it is asked rather than counted for what they said in the old household.
+      stmts.push(...glued([
+        d.prepare(
+          'UPDATE households SET coming = NULL, access_note = NULL, note = NULL, changed_by = NULL, changed_by_id = NULL, needs_reconfirm = NULL, changed_at = NULL, opened_at = NULL, rev = ? WHERE id = ?',
+        ).bind(randomToken(9), h.id),
+        d.prepare('DELETE FROM replies WHERE person_id IN (SELECT id FROM people WHERE household_id = ?)').bind(h.id),
+        d.prepare('DELETE FROM people WHERE household_id = ? AND plus_one_of IS NOT NULL').bind(h.id),
+      ]));
+    }
     h.people.forEach((m, i) => {
-      peopleCount++;
-      stmts.push(d.prepare(
-        `INSERT INTO people (id, household_id, first, last, is_child, plus_ones, status, sort) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      result.people++;
+      // A guest someone named stays only while that person may still bring that many. Someone who moves
+      // loses their guests anyway, below. A sheet without the plus_ones_allowed column changes nobody's guests.
+      const allowedIds = Array.from({ length: m.plusOnes ?? 0 }, (_, n) => `${m.id}-g${n + 1}`);
+      const extra = movedAway.has(m.id) || m.plusOnes === null ? [] : (guestsOf.get(m.id) ?? []).filter((g) => !allowedIds.includes(g.id));
+      if (extra.length) result.guestsRemoved.push(...extra.map((g) => ({ name: fullName(g), of: fullName(m), allowed: m.plusOnes ?? 0 })));
+      // Matched against the new number as it's saved, not the guests read above, so a guest named in a reply
+      // saved while this import runs is taken off too. Their answers go with them.
+      const lowered = !movedAway.has(m.id) && m.plusOnes !== null && m.plusOnes < ((personById.get(m.id) as Stored | undefined)?.plus_ones ?? 0);
+      if (extra.length || lowered) {
+        stmts.push(d.prepare(`DELETE FROM people WHERE plus_one_of = ?${allowedIds.length ? ` AND id NOT IN (${allowedIds.map(() => '?').join(', ')})` : ''}`).bind(m.id, ...allowedIds));
+      }
+      const upsert = d.prepare(
+        `INSERT INTO people (id, household_id, first, last, is_child, plus_ones, status, sort) VALUES (?, ?, ?, ?, COALESCE(?, 0), COALESCE(?, 0), ?, ?)
          ON CONFLICT(id) DO UPDATE SET household_id = excluded.household_id, first = excluded.first, last = excluded.last,
-           is_child = excluded.is_child, plus_ones = excluded.plus_ones, status = excluded.status, sort = excluded.sort`,
-      ).bind(m.id, h.id, m.first, m.last, m.isChild ? 1 : 0, m.plusOnes, m.status, i));
+           is_child = COALESCE(?, people.is_child), plus_ones = COALESCE(?, people.plus_ones), status = excluded.status, sort = excluded.sort`,
+      ).bind(m.id, h.id, m.first, m.last, m.isChild === null ? null : m.isChild ? 1 : 0, m.plusOnes, m.status, i, m.isChild === null ? null : m.isChild ? 1 : 0, m.plusOnes);
+      // A person who moves starts fresh in the new household: their old answers and named guests stay behind
+      // and are cleared. That happens in the same batch as the move, because the old household's page can
+      // still save answers for them until then, and those would come with them.
+      if (movedAway.has(m.id)) {
+        stmts.push(...glued([
+          upsert,
+          d.prepare('DELETE FROM replies WHERE person_id = ?').bind(m.id),
+          d.prepare('DELETE FROM people WHERE plus_one_of = ?').bind(m.id),
+        ]));
+      } else stmts.push(upsert);
     });
     // Replies stay with the person, so someone added back to the sheet later finds their answers again.
     for (const p of h.dropped) {
-      if (p.status === 'invited') removed++;
+      if (p.status === 'invited' && !placesDropped.has(p.id)) {
+        result.removed++;
+        result.removedNames.push(`${fullName(p)} (household ${h.id})`);
+      }
       if (p.status !== 'uninvited') stmts.push(d.prepare("UPDATE people SET status = 'uninvited' WHERE id = ?").bind(p.id));
     }
     // A named guest someone brings counts only while the person who brought them is still invited.
@@ -115,33 +694,320 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
         stmts.push(d.prepare(`INSERT INTO invitations (person_id, event) VALUES ${part.map(() => '(?, ?)').join(', ')}`).bind(...part.flatMap((slug) => [m.id, slug])));
       }
     }
+    if ((continuing || comesBack) && (existing!.headcount || h.headcount)) {
+      const re = recount(h, existing!);
+      if (re) {
+        stmts.push(...glued(re.stmts));
+        if (re.entry) result.recounted.push(re.entry);
+        newRev.add(h.id);
+      }
+    }
+    if (existing) {
+      // A reply form is checked against the household's people and their invitations, so when the import
+      // changes those, a form opened before it is refused rather than saved over what the import did. How
+      // many guests someone may bring is left out, because a save checks that against what's saved already.
+      const sig = (list: [string, string, number, string[]][]) => JSON.stringify(list.sort((a, b) => (a[0] < b[0] ? -1 : 1)));
+      const before = sig((listedIn.get(h.id) ?? []).map((p) => [p.id, p.status, (p as Stored).is_child ? 1 : 0, [...(invitedNow.get(p.id) ?? [])].sort()]));
+      const after = sig([
+        ...h.people.map((m): [string, string, number, string[]] => [m.id, m.status, (m.isChild ?? !!(personById.get(m.id) as Stored | undefined)?.is_child) ? 1 : 0, eventsOf(m).sort()]),
+        ...h.dropped.map((p): [string, string, number, string[]] => [p.id, 'uninvited', (p as Stored).is_child ? 1 : 0, []]),
+      ]);
+      if (before !== after || existing.status !== h.status || existing.headcount !== h.headcount) newRev.add(h.id);
+    }
+    // A form opened before this import is refused as soon as the household's part is saved, not only once all of it is.
+    if (newRev.has(h.id)) stmts.push(d.prepare('UPDATE households SET rev = lower(hex(randomblob(9))) WHERE id = ?').bind(h.id));
+    glued(stmts.slice(householdStart));
   }
-  // Each batch runs as one transaction. A list too long for one batch goes in parts, and if a later part
-  // fails, the earlier parts stay applied. Importing the same sheet again finishes the job.
-  for (let i = 0; i < stmts.length; i += BATCH_LIMIT) await d.batch(stmts.slice(i, i + BATCH_LIMIT));
 
-  const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
-  if (removed) problems.push(`${plural(removed, 'person who is', 'people who are')} no longer in this sheet ${removed === 1 ? 'was' : 'were'} taken off the guest list.`);
-  if (closed) problems.push(`${plural(closed, 'household is', 'households are')} marked uninvited in this sheet, so ${closed === 1 ? 'its link' : 'their links'} no longer work${closed === 1 ? 's' : ''}.`);
-  const inSheet = new Set(plan.households.map((h) => h.id));
-  if (known.some((k) => k.status === 'invited' && !inSheet.has(k.id))) problems.push('Households not in this sheet were left as they are. Use Remove on the guest list to take one off.');
-  return { households: plan.households.length, people: peopleCount, removed, links, problems };
+  // A household whose people all moved to other households would keep a working link to an empty invitation.
+  for (const k of known) {
+    if (k.status !== 'invited' || sheetIds.has(k.id)) continue;
+    const stays = (listedIn.get(k.id) ?? []).filter((p) => p.status === 'invited' && !movedAway.has(p.id));
+    if (stays.length) {
+      if (leaving.has(k.id) && answererLeft(k, new Set(stays.map((p) => p.id)))) clearNotes.push(k);
+      // A household outside the sheet can still be given a new link when someone moved out of it.
+      if (opts.newLinksFor?.includes(k.id)) {
+        result.newLinks++;
+        linkFor(k.id, k.name, k.email ?? '', k.phone ?? '', k.code_hash);
+      }
+      continue;
+    }
+    result.emptied.push({ id: k.id, name: k.name });
+    stmts.push(d.prepare("UPDATE households SET status = 'uninvited', code_hash = NULL WHERE id = ?").bind(k.id));
+  }
+  for (const id of leaving.keys()) newRev.add(id);
+  // Only a household that stays on the list with the same link is reported. One that restarts gets a new link anyway.
+  const restartedIds = new Set(result.restarted.map((h) => h.id));
+  const emptiedIds = new Set(result.emptied.map((e) => e.id));
+  const cleared = new Set(clearNotes.map((c) => c.id));
+  const lostIds = new Map<string, string[]>();
+  for (const [id, people] of leaving) {
+    const k = byId.get(id);
+    const planned = plan.households.find((h) => h.id === id);
+    if (!k || k.status !== 'invited' || restartedIds.has(id) || emptiedIds.has(id) || planned?.status === 'uninvited') continue;
+    result.lostPeople.push({ id, name: planned?.name ?? k.name, who: people.map(fullName), noteCleared: cleared.has(id) });
+    lostIds.set(id, people.map((p) => p.id));
+  }
+  // An import that stopped partway may have saved the moves but not shown who still holds a link. Those
+  // households are kept from that run and named again, while the people who left are still out of them.
+  const pending = JSON.parse((lRes.results[0] as { value?: string } | undefined)?.value ?? '[]') as { id: string; name: string; who: string[]; ids: string[] }[];
+  for (const x of pending) {
+    const id = newId.get(x.id) ?? x.id;
+    const k = byId.get(id);
+    const planned = plan.households.find((h) => h.id === id);
+    if (!k || k.status !== 'invited' || lostIds.has(id) || restartedIds.has(id) || emptiedIds.has(id) || planned?.status === 'uninvited') continue;
+    const staysIn = (pid: string) => {
+      if (planned) return planned.people.some((m) => m.id === pid && m.status === 'invited');
+      const p = personById.get(pid);
+      return !!p && p.household_id === id && p.status === 'invited' && !movedAway.has(pid);
+    };
+    const out = x.ids.map((pid, i) => [pid, x.who[i]] as const).filter(([pid]) => !staysIn(pid));
+    if (!out.length) continue;
+    result.lostPeople.push({ id, name: planned?.name ?? k.name, who: out.map(([, who]) => who), noteCleared: false });
+    lostIds.set(id, out.map(([pid]) => pid));
+  }
+  // The note clearing goes first, so it is saved no later than the moves it follows from. A run that stops
+  // after the moves would otherwise never clear it, because the next run sees nobody leaving.
+  const early: D1PreparedStatement[] = [];
+  for (const c of clearNotes) {
+    const writer = c.changed_by_id ? personById.get(c.changed_by_id) : undefined;
+    if (c.note || c.access_note) result.clearedNotes.push({ id: c.id, name: plan.households.find((h) => h.id === c.id)?.name ?? c.name, by: writer ? fullName(writer) : c.changed_by ?? '', note: c.note, access: c.access_note });
+    // Matched on rev too, so a reply saved since this import began is left alone. The household's page asks
+    // for its reply again, so an allergy written by someone who left isn't lost without anyone noticing.
+    early.push(d.prepare(
+      `UPDATE households SET note = NULL, access_note = NULL, changed_by = NULL, changed_by_id = NULL,
+         needs_reconfirm = CASE WHEN note IS NOT NULL OR access_note IS NOT NULL THEN 1 ELSE needs_reconfirm END
+       WHERE id = ? AND rev IS ?`,
+    ).bind(c.id, c.rev));
+  }
+  // Whether a household is coming follows the answers of the people still invited in it, so someone who
+  // moved out or was taken off no longer decides it. A household with no answers left hasn't replied, and one
+  // whose answers count again, because it or someone in it came back, has.
+  const answers = `SELECT 1 FROM replies r JOIN people p ON p.id = r.person_id JOIN invitations i ON i.person_id = p.id AND i.event = r.event
+    WHERE p.household_id = households.id AND p.status = 'invited' AND p.plus_one_of IS NULL`;
+  stmts.push(d.prepare(`UPDATE households SET coming = CASE WHEN EXISTS (${answers} AND r.attending = 1) THEN 1 WHEN EXISTS (${answers}) THEN 0 ELSE NULL END WHERE coming IS NOT NULL OR EXISTS (${answers})`));
+  // Last, because the note clearing and the recounts above only touch a household whose rev is still the one
+  // read at the start. A form opened before this import is then refused, as one opened before another save is.
+  for (const c of clearNotes) newRev.add(c.id);
+  const revIds = [...newRev];
+  for (let i = 0; i < revIds.length; i += 90) {
+    const part = revIds.slice(i, i + 90);
+    stmts.push(d.prepare(`UPDATE households SET rev = lower(hex(randomblob(9))) WHERE id IN (${part.map(() => '?').join(', ')})`).bind(...part));
+  }
+
+  const one = (n: number, a: string, b: string) => (n === 1 ? a : b);
+  // A sheet whose ids a spreadsheet changed, such as 1-1 turned into a date, matches none of the saved people,
+  // so most households would start over and every link sent so far would stop working.
+  const alreadyListed = plan.households.filter((h) => (listedIn.get(h.id) ?? []).length > 0).length;
+  if (result.restarted.length >= 3 && result.restarted.length * 2 > alreadyListed) {
+    blockers.push(`${result.restarted.length} of the ${alreadyListed} households in this sheet that are already on the guest list would start over, because none of their people match the ones saved. Each would lose its reply and note, and the personal link it has would stop working. That usually means a spreadsheet changed the ids, for example turning 1-1 into a date or 001 into 1. Use the ids from your last import. Download the guest list sheet on the Guest list page to get them.`);
+  }
+  // The same mistake can show up as moves: the household ids changed while the person ids stayed, in a way
+  // that isn't one whole household renamed, so each person would land in a household they weren't in.
+  const listedPeople = plan.households.reduce((n, h) => n + h.people.filter((m) => personById.get(m.id) && !personById.get(m.id)!.plus_one_of).length, 0);
+  if (plan.moves.length >= 5 && plan.moves.length * 2 > listedPeople) {
+    blockers.push(`${plan.moves.length} of the ${listedPeople} people in this sheet who are already on the guest list would move to another household. Each would lose their answers, and a household left with nobody would lose its link. That usually means the household_id column changed, for example 001 turned into 1. Use the household ids from your last import. Download the guest list sheet on the Guest list page to get them.`);
+  }
+  if (result.removed) {
+    const what = opts.preview ? 'will be' : one(result.removed, 'was', 'were');
+    problems.push(`${plural(result.removed, 'person who is', 'people who are')} no longer in this sheet ${what} taken off the guest list: ${result.removedNames.join(', ')}.`);
+  }
+  if (closed) {
+    const what = opts.preview ? 'will stop working' : one(closed, 'no longer works', 'no longer work');
+    const who = result.closed.map((c) => `${c.name} (household ${c.id}, ${c.replied ? 'had replied' : 'no reply yet'})`).join(', ');
+    problems.push(`${plural(closed, 'household is', 'households are')} marked uninvited in this sheet, so ${one(closed, 'its link', 'their links')} ${what}: ${who}.`);
+  }
+  if (result.keptColumns.length) problems.push(`The sheet has no ${result.keptColumns.join(', ')} column, so what’s saved for ${result.keptColumns.length === 1 ? 'it' : 'them'} stays as it is.`);
+  // A household_id a spreadsheet changed, such as 003 turned into 3, would add the household a second time.
+  for (const h of plan.households) {
+    if (byId.has(h.id) || h.status !== 'invited') continue;
+    const twin = known.find((k) => k.status === 'invited' && !sheetIds.has(k.id) && !emptiedIds.has(k.id) && normName(k.name) === normName(h.name));
+    if (twin) problems.push(`${h.name} (household ${h.id}) is new to the guest list, but household ${twin.id} has the same name, is still invited and isn’t in this sheet. If they’re one household, give it the household_id ${twin.id}. Otherwise it’s added a second time, with its own link, and both count.`);
+  }
+  if (known.some((k) => k.status === 'invited' && !sheetIds.has(k.id) && !emptiedIds.has(k.id))) problems.push('Households not in this sheet are left as they are. Use Remove on the guest list to take one off.');
+
+  // Everything the preview tells the host, in a fixed order. A choice made on the Apply form, like a new link
+  // for a household someone left, isn't part of it, so checking one doesn't count as a change.
+  // What is saved now for the sheet's households is part of it too, so Apply from an older tab can't put back
+  // an email, an invitation or a plus-one that another import changed since this preview.
+  const stored = plan.households.map((h) => {
+    const k = byId.get(h.id);
+    return k && [k.name, k.status, k.email, k.phone, k.grouping, k.headcount,
+      (listedIn.get(h.id) ?? []).map((p) => [p.id, p.first, p.last, p.status, (p as Stored).is_child, (p as Stored).plus_ones, [...(invitedNow.get(p.id) ?? [])].sort()])];
+  });
+  result.plan = (await sha256(JSON.stringify([
+    plan.households.map((h) => [h.id, h.name, h.status, h.email, h.phone, h.group, h.headcount,
+      h.people.map((m) => [m.id, m.first, m.last, m.status, m.isChild, m.plusOnes, eventsOf(m)])]),
+    stored, result.removedNames, result.addedNames, result.addedPeople, result.moves, result.renames, result.householdRenames, result.toCounted, result.restarted,
+    result.emptied, result.lostPeople, result.clearedNotes, result.shrunk, result.grown, result.recounted, result.closed, result.detailChanges, result.eventChanges, result.ageChanges, result.plusChanges, result.comingBack, result.guestsRemoved,
+
+    result.invited, result.keptColumns, freshIds, closed,
+  ]))).slice(0, 32);
+  if (opts.preview || blockers.length) return result;
+  if (opts.token && (tRes.results[0] as { value?: string } | undefined)?.value === opts.token) {
+    result.refused = 'applied';
+    return result;
+  }
+  if (opts.expectPlan !== undefined && opts.expectPlan !== result.plan) {
+    result.refused = 'changed';
+    return result;
+  }
+  if (opts.token) stmts.push(d.prepare("INSERT INTO settings (key, value) VALUES ('import_applied', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(opts.token));
+  // Kept until every part is saved, so a run that stops partway still names these households next time.
+  const lostNow = result.lostPeople.map((h) => ({ id: h.id, name: h.name, who: h.who, ids: lostIds.get(h.id) ?? [] }));
+  const setPending = d.prepare(`INSERT INTO settings (key, value) VALUES ('${PENDING_LOST}', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).bind(JSON.stringify(lostNow));
+  const all = [...repairs, ...(lostNow.length ? [setPending] : []), ...renameStmts, ...early, ...stmts];
+  if (lostNow.length || pending.length) all.push(d.prepare(`DELETE FROM settings WHERE key = '${PENDING_LOST}'`));
+  if (linkParts.length && opts.markUnshown) {
+    result.unshown = `${UNSHOWN}${batch}`;
+    all.push(d.prepare("INSERT INTO settings (key, value) VALUES (?, datetime('now')) ON CONFLICT(key) DO NOTHING").bind(result.unshown));
+  }
+  const skippedNames: string[] = [];
+
+  // Each batch runs as one transaction. A list too long for one batch goes in parts. If a part fails,
+  // importing the same sheet again finishes the job, because every statement is safe to repeat.
+  result.previewOnly = false;
+  // Fails the whole batch it starts once Delete everything has run since this import read the guest list, so
+  // the rest of the import can't bring guests back after the host was told everything was deleted.
+  const notDeleted = d.prepare(`INSERT INTO settings (key, value) SELECT '${DELETED}', NULL WHERE (SELECT value FROM settings WHERE key = '${DELETED}') IS NOT ?`).bind(deletedMark);
+  try {
+    const runs: D1PreparedStatement[][] = [];
+    for (const x of all) {
+      if (joined.has(x) && runs.length) runs[runs.length - 1].push(x);
+      else runs.push([x]);
+    }
+    const batches: D1PreparedStatement[][] = [];
+    for (const run of runs) {
+      const last = batches[batches.length - 1];
+      if (last && last.length + run.length <= BATCH_LIMIT) last.push(...run);
+      else batches.push([...run]);
+    }
+    for (const b of batches) await d.batch([notDeleted, ...b]);
+    for (let i = 0; i < linkParts.length; i += BATCH_LIMIT) {
+      const part = await Promise.all(linkParts.slice(i, i + BATCH_LIMIT).map((x) => x.make()));
+      const done = (await d.batch([notDeleted, ...part.map((x) => x.stmt)])).slice(1);
+      part.forEach((x, j) => {
+        if (done[j]?.meta.changes) result.links.push(x.link);
+        else {
+          result.linksSkipped++;
+          skippedNames.push(x.link.name);
+        }
+      });
+    }
+  } catch (err) {
+    console.error('Guest list import stopped partway', scrubbed(err));
+    const now = await d.prepare(`SELECT value FROM settings WHERE key = '${DELETED}'`).first<{ value: string }>().catch(() => null);
+    if (now && now.value !== deletedMark) problems.unshift('Delete everything was used on the Settings page while this import was saving, so the rest of it wasn’t saved, and the guest list stays empty. If you want the guest list back, import the sheet again.');
+    else problems.unshift(`The import stopped partway${result.links.length ? '. The personal links below were saved and work now, so keep them' : ', before any new personal link was saved'}. Import the same sheet again to finish.`);
+  }
+  if (result.linksSkipped) problems.push(`${plural(result.linksSkipped, 'household’s new link wasn’t', 'households’ new links weren’t')} saved, because another import or a New link changed ${one(result.linksSkipped, 'it', 'them')} at the same moment: ${skippedNames.join(', ')}. ${one(result.linksSkipped, 'That household has', 'Those households have')} the link the other one made. If nobody has that link, use New link beside ${one(result.linksSkipped, 'it', 'each of them')} on the guest list below.`);
+  return result;
 }
 
+/** A new link for one household. The old one stops working, and "Personal link opened" starts over. */
 export async function newLink(householdId: string, origin: string): Promise<string | null> {
   const code = randomToken(16);
-  const res = await db().prepare("UPDATE households SET code_hash = ? WHERE id = ? AND status = 'invited'").bind(await sha256(`link:${code}`), householdId).run();
+  const res = await db().prepare("UPDATE households SET code_hash = ?, opened_at = NULL, link_batch = NULL WHERE id = ? AND status = 'invited'").bind(await sha256(`link:${code}`), householdId).run();
   return res.meta.changes ? `${origin}/invitation/${code}` : null;
 }
 
-export async function deleteHousehold(id: string) {
+/**
+ * New links for every invited household that hasn't opened its link, for a links file that was lost or a
+ * mail merge that sent the wrong links. With `preview`, it only lists them. A household that opens its link
+ * meanwhile is skipped, so a link someone is using never stops working.
+ * With `unshown`, only the households whose links an Apply saved but never showed, because it stopped first.
+ * Links already sent that nobody has opened yet are left alone then.
+ */
+export async function newLinksForUnopened(origin: string, opts: { preview?: boolean; unshown?: boolean } = {}) {
   const d = db();
-  await d.batch([
+  // An invited household with no link at all is always offered, because an Apply that stopped before saving
+  // its link leaves nothing anyone could have been sent.
+  const only = opts.unshown ? ` AND link_batch IN (SELECT substr(key, ${UNSHOWN.length + 1}) FROM settings WHERE key LIKE '${UNSHOWN}%')` : '';
+  const { results } = await d.prepare(`SELECT id, name, email, phone, code_hash FROM households WHERE status = 'invited' AND (code_hash IS NULL OR opened_at IS NULL${only}) ORDER BY name`)
+    .all<{ id: string; name: string; email: string | null; phone: string | null; code_hash: string | null }>();
+  const links: ImportResult['links'] = [];
+  let skipped = 0;
+  if (opts.preview) return { households: results.map((h) => ({ id: h.id, name: h.name })), links, skipped };
+  for (let i = 0; i < results.length; i += BATCH_LIMIT) {
+    const part = await Promise.all(results.slice(i, i + BATCH_LIMIT).map(async (h) => {
+      const code = randomToken(16);
+      return {
+        stmt: d.prepare("UPDATE households SET code_hash = ?, opened_at = NULL, link_batch = NULL WHERE id = ? AND status = 'invited' AND (code_hash IS NULL OR opened_at IS NULL) AND code_hash IS ?").bind(await sha256(`link:${code}`), h.id, h.code_hash),
+        link: { id: h.id, name: h.name, email: h.email ?? '', phone: h.phone ?? '', url: `${origin}/invitation/${code}` },
+      };
+    }));
+    const done = await d.batch(part.map((x) => x.stmt));
+    part.forEach((x, j) => (done[j]?.meta.changes ? links.push(x.link) : skipped++));
+  }
+  // Every household those Applies left without a shown link has one now, so the marks have done their job.
+  if (opts.unshown) await d.prepare(`DELETE FROM settings WHERE key LIKE '${UNSHOWN}%'`).run();
+  return { households: results.map((h) => ({ id: h.id, name: h.name })), links, skipped };
+}
+
+type Contact = { name: string; email: string | null; phone: string | null };
+/**
+ * Finds the household with the same email or phone as a shared-password reply, by the same rules that say two
+ * replies are one guest's. Households are grouped by email and by the end of their phone number once, so a long
+ * guest list and many replies stay quick to compare.
+ */
+function contactMatcher<H extends Contact>(households: H[]): (x: Contact) => H | null {
+  const byEmail = new Map<string, H>();
+  const byPhone = new Map<string, H[]>();
+  for (const h of households) {
+    if (normEmail(h.email)) byEmail.set(normEmail(h.email), h);
+    const end = phoneDigits(h.phone).slice(-7);
+    if (end) byPhone.set(end, [...(byPhone.get(end) ?? []), h]);
+  }
+  return (x) => (normEmail(x.email) ? byEmail.get(normEmail(x.email)) : undefined)
+    ?? byPhone.get(phoneDigits(x.phone).slice(-7))?.find((h) => samePhone(h, x)) ?? null;
+}
+
+/**
+ * The shared-password replies with the same email or phone as a household, the ones the Replies page shows as
+ * "same email or phone as" it, so Erase can offer to delete them too. They hold the guest's name, contacts and
+ * any accommodations they gave.
+ */
+export async function openRepliesOf(id: string): Promise<{ id: string; name: string; created_at: string }[]> {
+  const d = db();
+  const [h, o] = await d.batch([
+    d.prepare('SELECT name, email, phone FROM households WHERE id = ?').bind(id),
+    d.prepare('SELECT id, name, email, phone, created_at FROM open_replies ORDER BY created_at, rowid'),
+  ]);
+  const household = (h.results as Contact[])[0];
+  if (!household) return [];
+  const mine = contactMatcher([household]);
+  return (o.results as (Contact & { id: string; created_at: string })[]).filter((x) => mine(x)).map((x) => ({ id: x.id, name: x.name, created_at: x.created_at }));
+}
+
+/**
+ * Erases one household for good: its people, the guests they named, their answers, its note and contacts.
+ * `openReplies` names shared-password replies to delete with it, from openRepliesOf.
+ */
+export async function deleteHousehold(id: string, openReplies: string[] = []) {
+  const d = db();
+  const replyParts: D1PreparedStatement[] = [];
+  // D1 takes at most 100 values per statement.
+  for (let i = 0; i < openReplies.length; i += 90) {
+    const part = openReplies.slice(i, i + 90);
+    replyParts.push(d.prepare(`DELETE FROM open_replies WHERE id IN (${part.map(() => '?').join(', ')}) RETURNING created_at`).bind(...part));
+  }
+  const done = await d.batch([
+    ...replyParts,
+    // An import that stopped partway keeps the names of households that lost someone, for the next run to show,
+    // with who left each one. Someone who left another household for this one is named there, so they go too.
+    d.prepare(`UPDATE settings SET value = (SELECT json_group_array(json_object('id', json_extract(j.value, '$.id'), 'name', json_extract(j.value, '$.name'),
+        'who', json((SELECT json_group_array(json_extract(j.value, '$.who[' || k.key || ']')) FROM json_each(j.value, '$.ids') k WHERE k.value NOT IN (SELECT id FROM people WHERE household_id = ?))),
+        'ids', json((SELECT json_group_array(k.value) FROM json_each(j.value, '$.ids') k WHERE k.value NOT IN (SELECT id FROM people WHERE household_id = ?)))))
+      FROM json_each(settings.value) j WHERE json_extract(j.value, '$.id') IS NOT ?)
+      WHERE key = '${PENDING_LOST}'`).bind(id, id, id),
     d.prepare('DELETE FROM replies WHERE person_id IN (SELECT id FROM people WHERE household_id = ?)').bind(id),
     d.prepare('DELETE FROM invitations WHERE person_id IN (SELECT id FROM people WHERE household_id = ?)').bind(id),
     d.prepare('DELETE FROM people WHERE household_id = ?').bind(id),
     d.prepare('DELETE FROM households WHERE id = ?').bind(id),
   ]);
+  // Their places go back to the counts across everyone, as when the host removes replies on the Replies page.
+  const sentAt = done.slice(0, replyParts.length).flatMap((r) => (r.results as { created_at: string }[]).map((x) => x.created_at));
+  if (sentAt.length) await giveBackOpenReplies(sentAt);
 }
 
 /**
@@ -153,15 +1019,103 @@ export async function deleteEverything() {
   await d.batch([
     d.prepare('DELETE FROM replies'), d.prepare('DELETE FROM invitations'), d.prepare('DELETE FROM people'),
     d.prepare('DELETE FROM households'), d.prepare('DELETE FROM open_replies'), d.prepare('DELETE FROM attempts'),
-    d.prepare("DELETE FROM settings WHERE key LIKE 'address:%' OR key = 'signing_key'"),
+    d.prepare("DELETE FROM settings WHERE key LIKE 'address:%'"),
+    // An import that stopped partway can leave guests' names here.
+    d.prepare(`DELETE FROM settings WHERE key IN ('${PENDING_LOST}', 'import_applied') OR key LIKE '${UNSHOWN}%'`),
+    // How guests reach the hosts, typed on the Settings page, which may name a host's own phone or email.
+    d.prepare("DELETE FROM settings WHERE key = 'contact'"),
+    // Replies close, so the shared-password form can't start saving new names and emails afterwards.
+    d.prepare("INSERT INTO settings (key, value) VALUES ('rsvp_closed', '1') ON CONFLICT(key) DO UPDATE SET value = excluded.value"),
+    d.prepare(`INSERT INTO settings (key, value) VALUES ('${DELETED}', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).bind(randomToken(9)),
   ]);
+
+  await replaceSigningKey();
+}
+
+/**
+ * A new signing key ends every sign-in at once on the copy of the site that handled this, and
+ * within a minute on any other running copy. Anyone who signs straight back in stays signed in.
+ */
+export async function signEveryoneOut() {
+  await replaceSigningKey();
+}
+
+/**
+ * A day and time typed in the event's time zone, such as 2027-04-02T18:00 from a date and time box, as the
+ * database writes times (UTC, "2027-04-02 23:00:00"). Null when it isn't a day and time.
+ */
+export function utcFromLocal(local: string, timeZone: string = site.timeZone): string | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(local.trim());
+  if (!m) return null;
+  const wall = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] ?? 0));
+  if (Number.isNaN(wall)) return null;
+  const offset = (t: number) => {
+    const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' })
+      .formatToParts(t).map((x) => [x.type, x.value]));
+    return Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second) - t;
+  };
+  // The offset is read at the guess, then again at the corrected time, which settles it across a clock change.
+  const t = wall - offset(wall - offset(wall));
+  return new Date(t).toISOString().slice(0, 19).replace('T', ' ');
+}
+
+/** Shared-password replies sent from `since` on, oldest first, for removing a flood of made-up replies in one go. */
+export async function openRepliesSince(since: string) {
+  const { results } = await db().prepare('SELECT id, name, created_at FROM open_replies WHERE created_at >= ? ORDER BY created_at, rowid')
+    .bind(since).all<{ id: string; name: string; created_at: string }>();
+  return results;
+}
+/**
+ * Removes the replies the host was shown, by their ids. Times are kept to the second, so a reply sent in the
+ * same second as the last one shown would match a time limit, and it stays this way. The removed replies'
+ * places go back to the counts across everyone, so a flood of junk doesn't keep real guests from replying.
+ */
+export async function removeOpenReplies(since: string, ids: string[]): Promise<number> {
+  const d = db();
+  const parts: D1PreparedStatement[] = [];
+  // D1 takes at most 100 values per statement.
+  for (let i = 0; i < ids.length; i += 90) {
+    const part = ids.slice(i, i + 90);
+    parts.push(d.prepare(`DELETE FROM open_replies WHERE created_at >= ? AND id IN (${part.map(() => '?').join(', ')}) RETURNING created_at`).bind(since, ...part));
+  }
+  const sentAt: string[] = [];
+  for (let i = 0; i < parts.length; i += BATCH_LIMIT) {
+    for (const r of await d.batch(parts.slice(i, i + BATCH_LIMIT))) sentAt.push(...(r.results as { created_at: string }[]).map((x) => x.created_at));
+  }
+  await giveBackOpenReplies(sentAt);
+  return sentAt.length;
 }
 
 export interface OpenReply {
   id: string; name: string; email: string | null; phone: string | null; attending: number; adults: number; children: number;
   access_note: string | null; note: string | null; created_at: string; latest: number;
+  /** A fingerprint of the sign-in the reply came from, so a guest who sends the form again from it is counted once. */
+  sign_in?: string | null;
+  /** The newer reply with the same email or phone that counts instead of this one. */
+  replacedBy: Omit<OpenReply, 'latest' | 'replacedBy' | 'onList'> | null;
+  /**
+   * The invited household with the same email or phone, when there is one. Someone who forgot their personal
+   * link may reply with the shared password too, and would then be counted twice.
+   */
+  onList: string | null;
 }
-export interface EventCount { slug: string; invited: number; yesAdults: number; yesKids: number; no: number; waiting: number }
+/**
+ * `yesPlaces` counts the yes answers from families listed by size that give one number for the whole family,
+ * so the site can't say which of them are adults or children. A family whose places include both adults and
+ * children is asked for each, so its yes places count in `yesAdults` and `yesKids`.
+ */
+export interface EventCount { slug: string; invited: number; yesAdults: number; yesKids: number; yesPlaces: number; no: number; waiting: number }
+
+/**
+ * Who in the household last answered, for the admin pages: the first name, or the full name when someone else
+ * in the household has the same first name. A reply saved without the answerer's id shows the first name it kept.
+ */
+export function answererName(h: Pick<Household, 'changed_by' | 'changed_by_id'>, people: Person[]): string {
+  const p = h.changed_by_id ? people.find((x) => x.id === h.changed_by_id) : undefined;
+  if (!p) return h.changed_by ?? '';
+  const twin = people.some((x) => x.id !== p.id && !x.plus_one_of && x.household_id === p.household_id && normName(x.first) === normName(p.first));
+  return twin ? fullName(p) : p.first;
+}
 
 export async function summary() {
   const d = db();
@@ -175,18 +1129,40 @@ export async function summary() {
   ]);
   const people = p.results as Person[];
   const households = h.results as Household[];
-  const open = markLatest(o.results as Omit<OpenReply, 'latest'>[]);
+  const onList = contactMatcher(households);
+  const listedAs = (x: Contact) => onList(x)?.name ?? null;
+  const open: OpenReply[] = markLatest(o.results as Omit<OpenReply, 'latest' | 'replacedBy' | 'onList'>[]).map((x) => ({ ...x, onList: listedAs(x) }));
+
   const invited = new Set((i.results as { person_id: string; event: string }[]).map((x) => `${x.person_id}:${x.event}`));
-  const isInvited = (person: Person, slug: string) => invited.has(`${person.plus_one_of ?? person.id}:${slug}`);
   const reply = new Map((r.results as { person_id: string; event: string; attending: number }[]).map((x) => [`${x.person_id}:${x.event}`, x.attending]));
+  // A guest someone brings is asked about only for the events that person said yes to, so they count
+  // nowhere else, even where a "no" was saved for them.
+  const isInvited = (person: Person, slug: string) => person.plus_one_of
+    ? invited.has(`${person.plus_one_of}:${slug}`) && reply.get(`${person.plus_one_of}:${slug}`) === 1
+    : invited.has(`${person.id}:${slug}`);
+  const counted = new Set(households.filter((x) => x.headcount).map((x) => x.id));
+  // A family listed by size is asked for adults and children apart when its places for an event hold both,
+  // the same rule the RSVP form follows, so those answers say who is an adult and who is a child.
+  const kinds = new Map<string, Set<number>>();
+  for (const x of people) {
+    if (x.plus_one_of || !counted.has(x.household_id)) continue;
+    for (const slug of SLUGS) {
+      if (!invited.has(`${x.id}:${slug}`)) continue;
+      const k = `${x.household_id}:${slug}`;
+      kinds.set(k, (kinds.get(k) ?? new Set<number>()).add(x.is_child ? 1 : 0));
+    }
+  }
+  /** Whether a yes from this person says if they are an adult or a child. */
+  const ageKnown = (person: Person, slug: string) => !counted.has(person.household_id) || (kinds.get(`${person.household_id}:${slug}`)?.size ?? 0) > 1;
   const counts: EventCount[] = SLUGS.map((slug) => {
     const list = people.filter((person) => isInvited(person, slug));
     const ans = (person: Person) => reply.get(`${person.id}:${slug}`);
     return {
       slug,
       invited: list.length,
-      yesAdults: list.filter((x) => ans(x) === 1 && !x.is_child).length,
-      yesKids: list.filter((x) => ans(x) === 1 && x.is_child).length,
+      yesAdults: list.filter((x) => ans(x) === 1 && !x.is_child && ageKnown(x, slug)).length,
+      yesKids: list.filter((x) => ans(x) === 1 && x.is_child && ageKnown(x, slug)).length,
+      yesPlaces: list.filter((x) => ans(x) === 1 && !ageKnown(x, slug)).length,
       no: list.filter((x) => ans(x) === 0).length,
       waiting: list.filter((x) => ans(x) === undefined && !x.plus_one_of).length,
     };
@@ -194,6 +1170,36 @@ export async function summary() {
   const current = open.filter((x) => x.latest);
   const openYes = current.filter((x) => x.attending);
   const openCount = { replies: current.length, yesAdults: openYes.reduce((n, x) => n + x.adults, 0), yesKids: openYes.reduce((n, x) => n + x.children, 0), no: current.filter((x) => !x.attending).length };
-  const publicSlugs = publicEvents.map((e) => e.slug);
-  return { people, replies: reply, households, open, counts, openCount, publicSlugs, isInvited };
+  return { people, replies: reply, households, open, counts, openCount, openSlug: openRsvpEvent?.slug, isInvited, ageKnown };
+}
+
+export type ReplyStatus = 'Coming' | 'Partly' | 'Not coming' | 'No reply' | 'Needs to finish';
+
+/**
+ * Where each household's reply stands. It is Partly when some answers are yes and some are no, across its
+ * people and events. It is Needs to finish when it replied but its form still has a question open, the same
+ * test its own page uses to ask it to finish: someone added or invited to another event since, numbers a
+ * guest list change cleared, or a note it's asked to give again. People are grouped by household first, so a
+ * long guest list stays quick to show.
+ */
+export function householdStatuses(s: Pick<Awaited<ReturnType<typeof summary>>, 'people' | 'households' | 'replies' | 'isInvited'>): Map<string, ReplyStatus> {
+  const answers = new Map<string, number[]>();
+  const open = new Set<string>();
+  for (const p of s.people) {
+    if (p.plus_one_of) continue;
+    const list = answers.get(p.household_id) ?? [];
+    for (const e of SLUGS) {
+      if (!s.isInvited(p, e)) continue;
+      const a = s.replies.get(`${p.id}:${e}`);
+      if (a !== undefined) list.push(a);
+      else open.add(p.household_id);
+    }
+    answers.set(p.household_id, list);
+  }
+  return new Map(s.households.map((h) => {
+    const a = answers.get(h.id) ?? [];
+    const status: ReplyStatus = !a.length ? 'No reply' : open.has(h.id) || h.needs_reconfirm ? 'Needs to finish'
+      : a.every((x) => x === 0) ? 'Not coming' : a.every((x) => x === 1) ? 'Coming' : 'Partly';
+    return [h.id, status];
+  }));
 }

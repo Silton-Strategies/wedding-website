@@ -2,64 +2,105 @@
 /** Replies at a glance: counts per event, who hasn't answered, and the replies from the shared password. */
 import Site from '../../layouts/Site.astro';
 import SectionHeading from '../../components/SectionHeading.astro';
-import { summary } from '../../lib/admin';
-import { db } from '../../lib/db';
-import { site, SLUGS, eventBySlug, publicEvents } from '../../lib/config';
+import { summary, householdStatuses, answererName, utcFromLocal, openRepliesSince, removeOpenReplies } from '../../lib/admin';
+import type { Person } from '../../lib/db';
+import { site, eventBySlug, openRsvpEvent } from '../../lib/config';
 import { isDemo } from '../../lib/env';
+import { theEvent } from '../../components/event-title';
 
+let message = '';
+/** Shared-password replies about to be removed together, shown for a yes before anything changes. */
+let sinceCheck: { since: string; local: string; replies: { id: string; name: string; created_at: string }[] } | null = null;
 if (Astro.request.method === 'POST') {
   const form = await Astro.request.formData();
-  const id = String(form.get('open_id') ?? '');
-  if (id && !isDemo()) await db().prepare('DELETE FROM open_replies WHERE id = ?').bind(id).run();
-  return Astro.redirect('/admin/');
+  const action = String(form.get('action') ?? '');
+  if (action === 'open-since-check' || action === 'open-since') {
+    const local = String(form.get('since') ?? '');
+    const since = utcFromLocal(local);
+    if (!since) message = 'Choose the day and time to remove replies from.';
+    else if (isDemo()) message = 'This is the demo, so replies can’t be removed.';
+    else if (action === 'open-since-check') {
+      const replies = await openRepliesSince(since);
+      if (!replies.length) message = 'No shared-password replies were sent since then.';
+      else sinceCheck = { since, local, replies };
+    } else {
+      const ids = String(form.get('ids') ?? '').split(',').filter(Boolean);
+      const removed = await removeOpenReplies(since, ids);
+      return Astro.redirect(`/admin/?removed=${removed}`);
+    }
+  } else {
+    const id = String(form.get('open_id') ?? '');
+    if (isDemo()) message = 'This is the demo, so replies can’t be removed.';
+    else {
+      // Removed the same way as many at once, from any time, so the reply's room under the caps on new replies comes back.
+      // The count goes back in the address, so the host hears that it worked and focus lands on that message.
+      const removed = id ? await removeOpenReplies('0000-01-01 00:00:00', [id]) : 0;
+      return Astro.redirect(`/admin/?removed=${removed}`);
+    }
+  }
 }
+const removedNow = Number(Astro.url.searchParams.get('removed'));
+if (!message && Number.isInteger(removedNow) && Astro.url.searchParams.has('removed')) message = `Removed ${removedNow} shared-password ${removedNow === 1 ? 'reply' : 'replies'}.`;
 const s = await summary();
+// Each household's people, to name who last answered in full when two of them share a first name.
+const peopleOf = new Map<string, Person[]>();
+for (const p of s.people) peopleOf.set(p.household_id, [...(peopleOf.get(p.household_id) ?? []), p]);
 const title = (slug: string) => eventBySlug(slug)?.title ?? slug;
-// A household is Partly coming when some answers are yes and some are no, across its people and events.
-const statusOf = (hid: string) => {
-  const answers = s.people.filter((p) => p.household_id === hid && !p.plus_one_of)
-    .flatMap((p) => SLUGS.filter((e) => s.isInvited(p, e)).map((e) => s.replies.get(`${p.id}:${e}`)))
-    .filter((a) => a !== undefined);
-  if (!answers.length) return 'No reply';
-  if (answers.every((a) => a === 0)) return 'Not coming';
-  return answers.every((a) => a === 1) ? 'Coming' : 'Partly';
-};
-const statuses = s.households.map((h) => statusOf(h.id));
+const byHousehold = householdStatuses(s);
+const statuses = s.households.map((h) => byHousehold.get(h.id)!);
 const tally = (word: string) => statuses.filter((x) => x === word).length;
 const n = (count: number, word: string, many = `${word}s`) => `${count} ${count === 1 ? word : many}`;
 const fmt = (t: string | null) => (t ? new Date(`${t}Z`).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: site.timeZone }) : '');
-const publicNames = publicEvents.map((e) => e.title).join(' and ');
+// Shared password replies can come from anyone who has the password, so they sit beside the guest list totals and never inside them.
+const showOpen = Boolean(openRsvpEvent) || s.open.length > 0;
+const listOf = (names: string[]) => (names.length > 20 ? `${names.slice(0, 20).join(', ')} and ${names.length - 20} more` : names.join(', '));
 ---
 <Site title="Replies · Admin" admin current="/admin/">
   <section class="container block">
     <SectionHeading label="Admin" title="Replies" level="h1" />
+    {message && <p class="message" role="status" id="page-message" tabindex="-1">{message}</p>}
+    {sinceCheck && (
+      <div class="panel" id="since-check" tabindex="-1">
+        <h2 class="heading">Remove {sinceCheck.replies.length} shared-password {sinceCheck.replies.length === 1 ? 'reply' : 'replies'} sent since {fmt(sinceCheck.since)}?</h2>
+        <p>{listOf(sinceCheck.replies.map((o) => o.name))}. This can’t be undone. A reply sent after you opened this check stays.</p>
+        <form method="post">
+          <input type="hidden" name="action" value="open-since" /><input type="hidden" name="since" value={sinceCheck.local} /><input type="hidden" name="ids" value={sinceCheck.replies.map((o) => o.id).join(',')} />
+          <div class="actions"><button class="mini" type="submit">Remove {sinceCheck.replies.length === 1 ? 'it' : 'them'}</button><a class="mini" href="/admin/">Cancel</a></div>
+        </form>
+      </div>
+    )}
     <div class="counts">
       {s.counts.map((c) => (
         <article class="count">
           <h2 class="heading">{title(c.slug)}</h2>
-          <p class="big">{c.yesAdults + c.yesKids + (s.publicSlugs.includes(c.slug) ? s.openCount.yesAdults + s.openCount.yesKids : 0)}</p>
-          <p class="note">coming: {n(c.yesAdults, 'adult')} and {n(c.yesKids, 'child', 'children')} from the guest list{s.publicSlugs.includes(c.slug) && `, plus ${n(s.openCount.yesAdults, 'adult')} and ${n(s.openCount.yesKids, 'child', 'children')} from shared password replies`}</p>
+          <p class="big">{c.yesAdults + c.yesKids + c.yesPlaces}</p>
+          <p class="note">coming from the guest list: {c.yesPlaces
+            ? `${n(c.yesAdults, 'adult')}, ${n(c.yesKids, 'child', 'children')} and ${n(c.yesPlaces, 'person', 'people')} from families listed by size, who give one number for the whole family`
+            : `${n(c.yesAdults, 'adult')} and ${n(c.yesKids, 'child', 'children')}`}</p>
+          {s.openSlug === c.slug && <p class="note">Also {n(s.openCount.yesAdults, 'adult')} and {n(s.openCount.yesKids, 'child', 'children')} said yes with the shared password. Those aren’t checked against your guest list, so they’re counted separately.</p>}
           <p class="note">{c.no} not coming, {c.waiting} no reply yet, {c.invited} invited</p>
-          <p class="note"><a href={`/admin/export/${c.slug}.csv`}>Download this list</a></p>
+          <p class="note"><a href={`/admin/export/${c.slug}.csv`}>Download the {title(c.slug)} list</a></p>
         </article>
       ))}
     </div>
 
     <h2 class="heading">Households</h2>
-    {s.households.length > 0 && <p>{tally('Coming')} coming, {tally('Partly')} partly, {tally('Not coming')} not coming, {tally('No reply')} no reply yet</p>}
-    <p class="note"><a href="/admin/export/households.csv">Download all households</a> · <a href="/admin/guest-list/">Import or update the guest list</a></p>
+    {s.households.length > 0 && <p>{tally('Coming')} coming, {tally('Partly')} partly, {tally('Not coming')} not coming, {tally('Needs to finish')} still need to finish, {tally('No reply')} no reply yet</p>}
+    <p class="note">Times are {site.timeZone} time. <a href="/admin/export/households.csv">Download all households</a> · <a href="/admin/guest-list/">Import or update the guest list</a></p>
     {/* The phone layout turns these tables into cards with display: block, which drops table meaning in some browsers. The roles keep it. */}
     <div class="table-wrap">
       <table role="table">
-        <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Household</th><th role="columnheader" scope="col">Personal link opened</th><th role="columnheader" scope="col">Reply</th><th role="columnheader" scope="col">Last change</th><th role="columnheader" scope="col">Email</th><th role="columnheader" scope="col">Phone</th></tr></thead>
+        <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Household</th><th role="columnheader" scope="col">Personal link opened</th><th role="columnheader" scope="col">Reply</th><th role="columnheader" scope="col">Last change</th><th role="columnheader" scope="col">Accommodations</th><th role="columnheader" scope="col">Note</th><th role="columnheader" scope="col">Email</th><th role="columnheader" scope="col">Phone</th></tr></thead>
         <tbody role="rowgroup">
-          {s.households.length === 0 && <tr role="row"><td role="cell" colspan="6">Your guest list is empty. <a href="/admin/guest-list/">Import your sheet on the Guest list page.</a></td></tr>}
+          {s.households.length === 0 && <tr role="row"><td role="cell" colspan="8">Your guest list is empty. <a href="/admin/guest-list/">Import your sheet on the Guest list page.</a></td></tr>}
           {s.households.map((h, i) => (
             <tr role="row">
               <th role="rowheader" scope="row">{h.name}{h.is_test ? ' (test)' : ''}</th>
               <td role="cell" data-label="Personal link opened">{h.opened_at ? fmt(h.opened_at) : 'Not yet'}</td>
-              <td role="cell" data-label="Reply">{statuses[i]}</td>
-              <td role="cell" data-label="Last change">{h.changed_at ? `${h.changed_by ?? ''} ${fmt(h.changed_at)}` : ''}</td>
+              <td role="cell" data-label="Reply">{statuses[i]}{h.needs_reconfirm ? ', asked again for its note and accommodations' : ''}</td>
+              <td role="cell" data-label="Last change">{h.changed_at ? `${answererName(h, peopleOf.get(h.id) ?? [])} ${fmt(h.changed_at)}`.trim() : ''}</td>
+              <td role="cell" data-label="Accommodations">{h.access_note}</td>
+              <td role="cell" data-label="Note" class="pre">{h.note}</td>
               <td role="cell" data-label="Email">{h.email}</td><td role="cell" data-label="Phone">{h.phone}</td>
             </tr>
           ))}
@@ -67,46 +108,94 @@ const publicNames = publicEvents.map((e) => e.title).join(' and ');
       </table>
     </div>
 
-    {publicEvents.length > 0 && <h2 class="heading">Replies from the shared password</h2>}
-    {publicEvents.length > 0 && <p class="note">For the {publicNames}, from guests who signed in with the shared password. If someone replies twice with the same email or phone, only the newer reply counts. <a href="/admin/export/open.csv">Download</a></p>}
-    {publicEvents.length > 0 && <div class="table-wrap">
+    {showOpen && <h2 class="heading">Replies from the shared password</h2>}
+    {showOpen && <p class="note">{openRsvpEvent ? `For ${theEvent(openRsvpEvent.title)}, from` : 'From'} people who signed in with the shared password. Anyone with the password can reply here, so check names you don’t recognize. If someone replies again with the same email or phone, only the newer reply counts, even when it gives another name. The older one stays here, marked with the name on the reply that replaced it, so you can spot a mix-up or a prank. Times are {site.timeZone} time. <a href="/admin/export/open.csv">Download the shared-password replies</a></p>}
+    {showOpen && <div class="table-wrap">
       <table role="table">
         <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Name</th><th role="columnheader" scope="col">Reply</th><th role="columnheader" scope="col">Adults</th><th role="columnheader" scope="col">Children</th><th role="columnheader" scope="col">Accommodations</th><th role="columnheader" scope="col">Contact</th><th role="columnheader" scope="col">Note</th><th role="columnheader" scope="col"><span class="visually-hidden">Actions</span></th></tr></thead>
         <tbody role="rowgroup">
           {s.open.length === 0 && <tr role="row"><td role="cell" colspan="8">No replies yet. They’ll show here as they come in.</td></tr>}
           {s.open.map((o) => (
             <tr role="row">
-              <th role="rowheader" scope="row">{o.name}{!o.latest && <span class="note"> (replaced by a newer reply)</span>}</th><td role="cell" data-label="Reply">{o.attending ? 'Coming' : 'Not coming'}</td><td role="cell" data-label="Adults">{o.adults}</td><td role="cell" data-label="Children">{o.children}</td><td role="cell" data-label="Accommodations">{o.access_note}</td>
-              <td role="cell" data-label="Contact">{[o.email, o.phone].filter(Boolean).join(', ')}</td><td role="cell" data-label="Note">{o.note}</td>
+              <th role="rowheader" scope="row">{o.name}{o.replacedBy && <span class="note"> (replaced by the newer reply from {o.replacedBy.name}, {fmt(o.replacedBy.created_at)})</span>}{o.onList && <span class="note on-list">Same email or phone as {o.onList} on the guest list, so check it isn’t counted twice.</span>}</th><td role="cell" data-label="Reply">{o.attending ? 'Coming' : 'Not coming'}</td><td role="cell" data-label="Adults">{o.adults}</td><td role="cell" data-label="Children">{o.children}</td><td role="cell" data-label="Accommodations">{o.access_note}</td>
+              <td role="cell" data-label="Contact">{o.email}{o.email && o.phone ? ', ' : ''}{o.phone && <span class="phone">{o.phone}</span>}</td><td role="cell" data-label="Note">{o.note}</td>
               <td role="cell"><form method="post" data-confirm={`Remove ${o.name}’s reply? This can’t be undone.`}><input type="hidden" name="open_id" value={o.id} /><button class="mini" type="submit">Remove<span class="visually-hidden"> {o.name}’s reply</span></button></form></td>
             </tr>
           ))}
         </tbody>
       </table>
     </div>}
+    {s.open.length > 1 && (
+      <form method="post" class="panel">
+        <input type="hidden" name="action" value="open-since-check" />
+        <h3 class="heading">Remove many replies at once</h3>
+        <p class="note">For a flood of made-up replies. You’ll see which replies first. Times are {site.timeZone} time.</p>
+        <label class="field__label" for="since">Remove every shared-password reply sent since</label>
+        <input id="since" name="since" type="datetime-local" required />
+        <div><button class="mini" type="submit">Check which replies</button></div>
+      </form>
+    )}
   </section>
 </Site>
+<script>
+  // The check, or a message about what just happened, replaces the top of the page, so focus moves to it
+  // and keyboard and screen reader users start there.
+  (document.getElementById('since-check') ?? document.getElementById('page-message'))?.focus();
+</script>
 <style is:global>
-  .block { padding-block: var(--space-5) var(--space-6); display: grid; gap: var(--space-4); }
+  /* One column that may shrink below its widest content, so at large text on a phone a card or a table
+     wraps inside the screen instead of widening the page. */
+  .block { padding-block: var(--space-5) var(--space-6); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
   .counts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr)); gap: var(--space-3); }
-  .count { border: 1px solid color-mix(in srgb, var(--ornament) 60%, transparent); padding: var(--space-4); display: grid; gap: var(--space-2); }
+  .count { border: 1px solid color-mix(in srgb, var(--ornament) 60%, transparent); padding: var(--space-4); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); overflow-wrap: anywhere; }
   .big { font-family: var(--font-display); font-size: 2.6rem; line-height: 1; font-variant-numeric: lining-nums; }
   .table-wrap { overflow-x: auto; }
   table { border-collapse: collapse; width: 100%; font-size: .95rem; }
   th, td { text-align: left; padding: .5rem .6rem; border-bottom: 1px solid color-mix(in srgb, var(--ornament) 50%, transparent); vertical-align: top; }
   th { font-weight: var(--text-strong); }
+  .message { border-left: 3px solid var(--edge); padding-left: var(--space-3); }
+  .panel { border: 1px solid color-mix(in srgb, var(--ornament) 60%, transparent); padding: var(--space-4); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); overflow-wrap: anywhere; }
+  .actions { display: flex; gap: var(--space-2); flex-wrap: wrap; align-items: center; }
+  .pre { white-space: pre-line; }
+  /* Its own line under the name, so the warning isn't read as part of the name. */
+  .on-list { display: block; font-weight: var(--text-weight); }
+  .field__label { font-weight: var(--text-strong); }
+  input[type='datetime-local'] { font: inherit; border: 1px solid var(--edge); border-radius: var(--radius); padding: .5rem; background: var(--background); color: var(--text); min-height: 2.75rem; max-width: 100%; }
+  a.mini { display: inline-flex; align-items: center; text-decoration: none; }
   .mini { font: inherit; font-size: .85rem; background: none; border: 1px solid var(--edge); border-radius: var(--radius); padding: .35rem .7rem; cursor: pointer; color: inherit; min-height: 2.75rem; }
   /* On a phone each row becomes a small card, with the column name beside each value. */
   @media (max-width: 40rem) {
-    .table-wrap thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+    /* The cards name each value, so the header row is kept only for screen readers. As a block it stays 1px
+       wide. Left as a table's header group, its cells would still widen the page. */
+    .table-wrap thead, .table-wrap thead tr, .table-wrap thead th { display: block; }
+    .table-wrap thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
     .table-wrap table, .table-wrap tbody, .table-wrap tr, .table-wrap td, .table-wrap tbody th { display: block; width: 100%; }
     .table-wrap tr { border: 1px solid color-mix(in srgb, var(--ornament) 60%, transparent); padding: var(--space-2) var(--space-3); margin-bottom: var(--space-3); }
-    .table-wrap td { border: 0; padding: .25rem 0; display: grid; grid-template-columns: 7.5rem 1fr; gap: var(--space-2); }
+    /* The name column is wide enough for "Accommodations" and never more than about half the card, so the value still has room and wraps. */
+    .table-wrap td { border: 0; padding: .25rem 0; display: grid; grid-template-columns: minmax(0, min(8.5rem, 45%)) minmax(0, 1fr); gap: var(--space-2); overflow-wrap: anywhere; }
+    /* An email or phone may break anywhere, but a column name breaks only between words. */
+    .table-wrap td::before { overflow-wrap: break-word; }
     .table-wrap td:empty { display: none; }
     .table-wrap td::before { content: attr(data-label); font-weight: var(--text-strong); }
     .table-wrap td:not([data-label])::before, .table-wrap td[data-label='']::before { content: none; }
     .table-wrap td:not([data-label]), .table-wrap td[colspan] { display: block; }
-    .table-wrap tbody th { border: 0; padding: .25rem 0; }
+    .table-wrap tbody th { border: 0; padding: .25rem 0; overflow-wrap: anywhere; }
     .table-wrap td:first-child, .table-wrap tbody th { font-weight: var(--text-strong); font-size: 1.05rem; }
+  }
+  /* On a very narrow screen, or with large text, each column name sits above its value, so a name like
+     "Accommodations" stays whole. */
+  @media (max-width: 24rem) {
+    .table-wrap td { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  }
+  /* Paper doesn't scroll sideways, so the tables print whole, in smaller type, with long values wrapping. */
+  @media print {
+    .table-wrap { overflow: visible; }
+    .table-wrap table { font-size: .75rem; }
+    .table-wrap th, .table-wrap td { overflow-wrap: anywhere; padding: .3rem .35rem; }
+    /* A phone number split at its dash, or an email cut a letter short of its end, is easy to copy down wrong.
+       An email still breaks if it's longer than its column. */
+    .table-wrap td[data-label='Phone'], .table-wrap .phone { white-space: nowrap; }
+    .table-wrap td[data-label='Email'], .table-wrap td[data-label='Contact'] { overflow-wrap: break-word; }
+    .panel, form { display: none; }
   }
 </style>

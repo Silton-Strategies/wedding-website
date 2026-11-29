@@ -1,40 +1,79 @@
 ---
-/** The front door used by every sign-in step: the frame, the site's name, then the form. */
+/**
+ * The front door used by every sign-in step. Anyone with the address sees it, and so does any app
+ * that makes a link preview, so it names no person, date or place unless the hosts turn that on.
+ */
 import Base from '../layouts/Base.astro';
 import Frame from './Frame.astro';
 import Rule from './Rule.astro';
 import DemoBanner from './DemoBanner.astro';
 import { site } from '../lib/config';
-interface Props { title?: string; label?: string; heading?: string; }
-const { title, label = site.doorLabel ?? 'Welcome', heading } = Astro.props;
-const [main, sub] = site.siteNameLines ?? [site.siteName, ''];
+/**
+ * `labelIsHeading` makes the small label the page's heading, for a page whose real subject is the
+ * label ("Lost your link?", "Admin sign-in"), so a screen reader's list of headings names it.
+ * `name` takes the place of the big words, for a page like an error that isn't an invitation.
+ */
+interface Props { title?: string; label?: string; heading?: string; labelIsHeading?: boolean; name?: string }
+const { title, label = site.doorLabel ?? 'Welcome', heading, labelIsHeading = false, name } = Astro.props;
+const [main, sub] = name ? [name, ''] : site.showNameOnDoor ? site.siteNameLines ?? [site.siteName, ''] : [site.doorTitle ?? 'You’re invited', ''];
+const tabName = site.showNameOnDoor ? site.siteName : 'Private event';
+// A small label that says the same as the heading is left out, so nobody reads or hears it twice.
+const same = (a: string, b: string) => a.normalize('NFKC').replace(/[’']/g, "'").trim().toLowerCase() === b.normalize('NFKC').replace(/[’']/g, "'").trim().toLowerCase();
+const echo = same(label, `${main}${sub ? ` ${sub}` : ''}`);
 ---
-<Base title={title ? `${title} · ${site.siteName}` : site.siteName} theme="dark" bodyClass="door-page">
+<Base title={title ? `${title} · ${tabName}` : tabName} theme="dark" bodyClass="door-page" previewName={tabName}>
   <DemoBanner />
   <main class="door" id="main">
     <Frame variant="border" size="lg" class="door-frame">
       <div class="door-inner center">
-        <p class="label">{label}</p>
-        <h1 class="name">{main}{sub && <>{' '}<span class="sub">{sub}</span></>}</h1>
+        {labelIsHeading ? (
+          <>
+            <h1 class="label">{label}</h1>
+            <p class="name">{main}{sub && <>{' '}<span class="sub">{sub}</span></>}</p>
+          </>
+        ) : (
+          <>
+            {!echo && <p class="label">{label}</p>}
+            <h1 class="name">{main}{sub && <>{' '}<span class="sub">{sub}</span></>}</h1>
+          </>
+        )}
         <Rule />
         {heading && <p class="intro">{heading}</p>}
         <slot />
       </div>
     </Frame>
   </main>
+  {/* A message that is already there when the page opens isn't read out by many screen readers, so focus
+      starts on it. A field with autofocus, like the password after a wrong one, keeps focus instead, and its
+      message is read with it. The script holds no words, since a page's text is what tests and readers check. */}
+  <script is:inline>
+    (() => {
+      if (document.querySelector('.door-inner [autofocus]')) return;
+      const m = document.querySelector('.door-inner .message[role=alert], .door-inner .message[role=status]');
+      if (!m) return;
+      m.tabIndex = -1;
+      m.focus();
+    })();
+  </script>
 </Base>
 <style>
   :global(body.door-page) { min-height: 100svh; display: grid; place-items: center; align-content: center; gap: var(--space-3); padding: var(--space-3); }
   .door { width: min(100%, 34rem); }
   .door-inner { display: grid; gap: var(--space-4); justify-items: center; padding-block: var(--space-3); }
-  .name { font-size: clamp(2.4rem, 11vw, 4.25rem); overflow-wrap: anywhere; hyphens: auto; }
+  /* The smallest size is held to the screen's width as well, so at large text sizes "invited" or a name
+     still fits on its line. A word breaks only when it can't fit at all. */
+  .name { font-size: clamp(min(2.4rem, 14vw), 11vw, 4.25rem); overflow-wrap: break-word; }
   .sub { display: block; }
   .door-inner :global(.rule) { margin-block: 0; }
   .door-inner :global(form) { width: 100%; display: grid; gap: var(--space-3); text-align: left; }
   .door-inner :global(.btn) { width: 100%; }
+  .door-inner :global(.message:focus) { outline: none; }
   .door-inner :global(.message) { border-left: 3px solid var(--edge); padding-left: var(--space-3); text-align: left; width: 100%; }
   @media (max-width: 30rem) {
-    .door :global(.door-frame) { --frame-corner: 4.25rem; }
+    .door :global(.door-frame) { --frame-corner: min(4.25rem, 68px); }
     :global(body.door-page) { padding: var(--space-2); }
+    /* On a phone zoomed in, a spaced-out capital word like "INVITATION" is wider than the frame, so the
+       button's letters and sides close up. */
+    .door-inner :global(.btn) { padding-inline: .6em; letter-spacing: .02em; }
   }
 </style>

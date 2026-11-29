@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security problem privately (mitzvah kit)
+    url: https://github.com/Silton-Strategies/brit-mitzvah-website/security/policy
+    about: Please don't open a public issue for a security problem. Follow the security policy instead.
+  - name: Report a security problem privately (wedding kit)
+    url: https://github.com/Silton-Strategies/wedding-website/security/policy
+    about: Please don't open a public issue for a security problem. Follow the security policy instead.

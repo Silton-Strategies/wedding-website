@@ -7,23 +7,22 @@
   "license": "MIT",
   "scripts": {
     "dev": "astro dev",
-    "build": "node scripts/check-config.mjs && astro build && node scripts/check-private.mjs",
+    "build": "node scripts/check-config.mjs && node scripts/check-contrast.mjs && astro build && node scripts/check-private.mjs",
     "preview": "npm run build && wrangler dev",
-    "check": "node scripts/check-config.mjs && node scripts/check-private.mjs && node scripts/check-contrast.mjs && node --test test/*.test.mjs",
+    "check": "node scripts/check-config.mjs && node scripts/check-private.mjs && node scripts/check-contrast.mjs && npm test && node scripts/check-config.mjs --summary",
     "check:private": "node scripts/check-private.mjs",
     "check:contrast": "node scripts/check-contrast.mjs",
+    "check:dev": "node scripts/check-dev.mjs",
     "smoke": "node scripts/smoke.mjs",
-    "deploy": "node scripts/check-config.mjs --deploy && npm run build && wrangler deploy",
+    "deploy": "node scripts/check-config.mjs --deploy && npm run build && npm test && wrangler deploy",
     "check:config": "node scripts/check-config.mjs",
-    "test": "node --test test/*.test.mjs"
+    "test": "node --disable-warning=ExperimentalWarning --import ./test/support/register.mjs --test test/*.test.mjs && node scripts/record-tests.mjs"
   },
   "dependencies": {
     "@astrojs/cloudflare": "^14.4.9",
     "@fontsource-variable/bricolage-grotesque": "^5.2.0",
-    "@fontsource-variable/cormorant-garamond": "^5.3.0",
     "@fontsource-variable/fraunces": "^5.2.0",
     "@fontsource-variable/inter": "^5.2.0",
-    "@fontsource-variable/lexend": "^5.3.0",
     "@fontsource-variable/source-sans-3": "^5.2.0",
     "@fontsource/frank-ruhl-libre": "^5.3.0",
     "astro": "^7.4.13"

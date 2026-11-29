@@ -1,0 +1,184 @@
+// A host's own copy has its own Worker name, its own events and none of the sample's text, and it is
+// published on any day, before or after its reply-by date and its event. GitHub's check runs `npm run check`
+// on every push of that copy and every deploy runs `npm test`, so this fails if any check or test there could
+// only pass on the kit's untouched sample or on today's date, which would stop every host's deploys with
+// nothing they can fix.
+//
+// It runs the whole suite again in each copy, which doubles the time `npm test` takes, and what it guards is
+// the kit's own tests. So it runs in the kit's own repositories and the maintainers' workspace, and skips
+// once a host has made the copy their own (support/sample-shape.mjs).
+import { describe, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn, execFileSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { githubStub } from './support/github-stub.mjs';
+import { copySite, cleanEnv } from './support/site-copy.mjs';
+import { kitCopy } from './support/sample-shape.mjs';
+import { withOpenRsvp } from './support/config-shapes.mjs';
+
+const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const load = async (file) => import(pathToFileURL(file).href);
+const byDate = (a, b) => a.date.localeCompare(b.date) || a.time.padStart(5, '0').localeCompare(b.time.padStart(5, '0'));
+const noon = (day, days = 0) => new Date(Date.parse(`${day}T12:00:00Z`) + days * 86400_000);
+const dayAfter = (day) => noon(day, 1).toISOString().slice(0, 10);
+
+/**
+ * Each way a host's copy may look, all of them valid. "renamed" keeps the sample's pages but renames the
+ * first event, adds one the morning after the last and deletes every note to the hosts, as an assistant
+ * asked to rewrite each page usually does. The other shapes start from the sample's events:
+ * - minimal: a single event of the kind "other", with no pages, no photos, no guide button and no
+ *   .github/ISSUE_TEMPLATE, which START-HERE says a host may delete;
+ * - punctuated: titles a host may well write, each starting with "The" and holding a curly apostrophe and
+ *   & ( ) +, and a photo but no pages folder, so a test that builds a pattern from a raw title fails here;
+ * - reversed: the events typed last day first, which the site puts back in date order;
+ * - one-day: every event on the same day, typed evening first;
+ * - open-rsvp: every optional setting left out, rsvp included, so there is no note box, no question about
+ *   children and no event note, and one public event takes replies from the shared password;
+ * - late-replies and after-event: "renamed" with the tests' clock moved past the reply-by date, and a
+ *   month past the last event, when hosts still publish fixes.
+ */
+const SHAPES = {
+  renamed: 'with the sample\'s pages rewritten, one event renamed, one added and no notes to the hosts left',
+  minimal: 'with one event, no pages, no photos and no issue forms',
+  punctuated: 'with titles that start with "The" and hold ’ & ( ) +, a photo and no pages folder',
+  reversed: 'with the events typed last day first',
+  'one-day': 'with every event on one day, typed evening first',
+  'open-rsvp': 'with every optional setting left out and the shared password taking replies for one event',
+  'late-replies': 'run the day after its reply-by date',
+  'after-event': 'run a month after its last event',
+};
+
+/** Rewrites the copy the way a host does in START-HERE steps 3 to 6, with made-up words of their own, and says when its tests run. */
+async function personalize(dir, shape) {
+  const wrangler = join(dir, 'wrangler.jsonc');
+  writeFileSync(wrangler, readFileSync(wrangler, 'utf8').replace(/"my-event-site"/g, '"spring-celebration"'));
+  const { SAMPLE_WORDS = [], SAMPLE_FILES = [], HOST_NOTE = '(Hosts:' } = await load(join(dir, 'scripts/sample-check.mjs'));
+  const own = (text) => {
+    for (const word of SAMPLE_WORDS) text = text.replace(new RegExp(`(?<![\\p{L}\\p{N}])${escape(word)}(?![\\p{L}\\p{N}])`, 'giu'), 'Lakeside');
+    return text.split(HOST_NOTE).join('(Note:');
+  };
+
+  // The config is written back as plain data, as a host's assistant may do, so its comments go too.
+  let config = structuredClone((await load(join(dir, 'event.config.ts'))).default);
+  delete config.sample;
+  const sorted = [...config.events].sort(byDate);
+  const [first] = sorted;
+  const last = sorted.at(-1);
+  const asRenamed = ['renamed', 'late-replies', 'after-event'].includes(shape);
+  const renamed = asRenamed ? { [first.slug]: 'host-welcome-supper' } : {};
+  if (shape === 'minimal') {
+    Object.assign(config, { kind: 'other', siteName: 'Our Garden Party', siteNameLines: ['Our Garden', 'Party'], rsvp: {} });
+    config.hero = { before: 'Please join us for', name: 'Our Garden Party', after: 'in the park' };
+    config.events = [{ slug: 'garden-party', title: 'Garden Party', label: 'Saturday afternoon', date: first.date, time: '14:00', endTime: '17:00', place: 'Lakeside Park', address: ['1 Example Way', 'Lakeside'] }];
+    delete config.guide;
+  } else if (shape === 'punctuated') {
+    const titles = ['The Riley’s Supper & Songs (+ Dessert)', 'The Morning Service (Shacharit) & Riley’s Kiddush', 'The Dance Party + Riley’s Dessert (Late)'];
+    config.events.forEach((e, i) => (e.title = titles[i % titles.length]));
+    delete config.guide;
+  } else if (shape === 'reversed') {
+    config.events = sorted.reverse();
+  } else if (shape === 'one-day') {
+    sorted.forEach((e, i) => Object.assign(e, { date: first.date, time: `${11 + 3 * i}:00`, endTime: `${13 + 3 * i}:00` }));
+    config.events = sorted.reverse();
+  } else if (shape === 'open-rsvp') {
+    config = withOpenRsvp({ ...config, rsvp: {} });
+    for (const key of ['doorTitle', 'doorLabel', 'showNameOnDoor', 'lang']) delete config[key];
+    delete config.hero.hebrewName;
+    delete config.hero.otherName;
+    for (const e of config.events) for (const key of ['note', 'maps', 'livestream']) delete e[key];
+    // One choice a host may make the other way: no map links for an event.
+    config.events.at(-1).maps = false;
+  } else {
+    first.slug = renamed[first.slug];
+    // It sorts last, so the site's first event is still the renamed one.
+    config.events.push({ slug: 'lakeside-coffee', title: 'Lakeside Coffee', label: 'The next morning', date: dayAfter(last.date), time: '09:30', endTime: '11:30', place: 'Lakeside Cafe', address: ['1 Example Way', 'Lakeside'], note: 'Coffee and bagels before everyone heads home.' });
+  }
+  const strings = (v) => (typeof v === 'string' ? own(v) : Array.isArray(v) ? v.map(strings) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, strings(x)])) : v);
+  const pageNames = Object.fromEntries(SAMPLE_FILES.map((f) => [f.replace(/\.md$/, ''), `our-${f.replace(/\.md$/, '')}`]));
+  if (config.guide?.page in pageNames) config.guide.page = pageNames[config.guide.page];
+  writeFileSync(join(dir, 'event.config.ts'), `export default ${JSON.stringify(strings(config), null, 2)};\n`);
+  const now = shape === 'late-replies' ? noon(config.rsvpBy, 1) : shape === 'after-event' ? noon(last.date, 30) : null;
+
+  const pages = join(dir, 'content/pages');
+  const photo = join(dir, 'content/photos/placeholder.png');
+  if (shape === 'punctuated' && existsSync(photo)) renameSync(photo, join(dir, 'content/photos/our-garden.png'));
+  rmSync(photo, { force: true });
+  if (shape === 'minimal') {
+    // GitHub drops a folder once its last file is gone, so a site with no pages or photos has no content folder.
+    rmSync(join(dir, 'content'), { recursive: true, force: true });
+    rmSync(join(dir, '.github/ISSUE_TEMPLATE'), { recursive: true, force: true });
+    return { now };
+  }
+  if (shape === 'punctuated') {
+    rmSync(pages, { recursive: true, force: true });
+    return { now };
+  }
+  if (!existsSync(pages)) return { now };
+  for (const f of SAMPLE_FILES) if (existsSync(join(pages, f))) renameSync(join(pages, f), join(pages, `our-${f}`));
+  for (const f of readdirSync(pages)) {
+    let text = readFileSync(join(pages, f), 'utf8');
+    // Lines that show the sample photo go, as step 6 asks.
+    text = text.split('\n').filter((line) => !line.includes('placeholder.png')).join('\n');
+    text = text.replace(/^[ \t]*sample[ \t]*:[ \t]*true[ \t]*(#.*)?\r?\n/gm, '');
+    // Every note to the hosts goes, hidden or not.
+    text = own(text.replace(/<!--[\s\S]*?-->\s*/g, ''));
+    for (const [from, to] of Object.entries(renamed)) text = text.replace(/^for:.*$/m, (line) => line.replace(new RegExp(`(?<![\\w-])${escape(from)}(?![\\w-])`, 'g'), to));
+    for (const [from, to] of Object.entries(pageNames)) text = text.replace(new RegExp(`(?<![\\w-])${escape(from)}(?![\\w-])`, 'g'), to);
+    writeFileSync(join(pages, f), text);
+  }
+  return { now };
+}
+
+function run(cmd, args, { cwd, env }) {
+  const child = spawn(cmd, args, { cwd, env });
+  let out = '';
+  child.stdout.on('data', (d) => (out += d));
+  child.stderr.on('data', (d) => (out += d));
+  return new Promise((done) => child.on('close', (code) => done({ code, out })));
+}
+
+async function checkCopy(shape) {
+  const repo = `example-family/${shape}-celebration`;
+  const home = mkdtempSync(join(tmpdir(), 'host-copy-'));
+  const dir = copySite(join(home, 'site'));
+  const github = await githubStub();
+  try {
+    const { now } = await personalize(dir, shape);
+    // A private copy on GitHub, cloned onto the host's computer and on main, as START-HERE step 8B has it.
+    const remote = join(home, 'github.com', `${repo}.git`);
+    mkdirSync(remote, { recursive: true });
+    const git = (...a) => execFileSync('git', ['-C', dir, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...a], { stdio: 'ignore' });
+    execFileSync('git', ['init', '-q', '--bare', '-b', 'main', remote]);
+    execFileSync('git', ['init', '-q', '-b', 'main', dir]);
+    git('add', '-A');
+    git('commit', '-q', '-m', 'our event');
+    git('remote', 'add', 'origin', remote);
+    git('push', '-q', 'origin', 'main');
+
+    const env = cleanEnv(github.env);
+    for (const script of ['check-config.mjs', 'check-private.mjs', 'check-contrast.mjs']) {
+      const r = await run(process.execPath, [join('scripts', script)], { cwd: dir, env });
+      assert.equal(r.code, 0, `${shape}, ${script}:\n${r.out}`);
+      assert.doesNotMatch(r.out, /Not ready to publish yet/, `${shape}, ${script}`);
+    }
+    const deploy = await run(process.execPath, ['scripts/check-config.mjs', '--deploy'], { cwd: dir, env });
+    assert.equal(deploy.code, 0, `${shape}:\n${deploy.out}`);
+
+    // The tests themselves, as `npm test` runs them, all but this one.
+    const tests = readdirSync(join(dir, 'test')).filter((f) => f.endsWith('.test.mjs') && f !== 'host-copy.test.mjs').map((f) => `test/${f}`);
+    const suite = await run(process.execPath, ['--disable-warning=ExperimentalWarning', '--import', './test/support/register.mjs', '--test', '--test-reporter=dot', ...tests], { cwd: dir, env: now ? { ...env, TEST_NOW: now.toISOString() } : env });
+    // The names of the failed tests come first, since the dot reporter's details can run long.
+    const failed = [...new Set(suite.out.split('\n').filter((l) => l.includes('✖')).map((l) => l.trim()))].join('\n');
+    assert.equal(suite.code, 0, `${shape}${now ? ` on ${now.toISOString()}` : ''}, failed:\n${failed}\n\n${suite.out.slice(-6000)}`);
+  } finally {
+    github.close();
+    rmSync(home, { recursive: true, force: true });
+  }
+}
+
+describe('a host\'s own copy passes npm run check and the deploy check', { concurrency: 2, skip: !kitCopy && 'this copy is a host\'s own, and these check the kit\'s tests' }, () => {
+  for (const [shape, name] of Object.entries(SHAPES)) test(name, { timeout: 600_000 }, () => checkCopy(shape));
+});

@@ -1,9 +1,10 @@
 // A full check of a running site: the locked door, the shared guest password, a test household
 // with a personal link, the reply, and the admin counts. It removes everything it made.
-// Run it against your own computer or your live site:
+// It runs against the site on your own computer, because the test API it uses answers only there:
 //   BASE=http://localhost:8787 GUEST_PASSWORD=… ADMIN_PASSWORD=… npm run smoke
 // KEEP_TEST=1 leaves the test household in place and prints its link, so you can try it by hand.
 import config from '../event.config.ts';
+import { CookieJar } from './cookie-jar.mjs';
 
 const { BASE: base, GUEST_PASSWORD, ADMIN_PASSWORD, KEEP_TEST } = process.env;
 if (!base || !GUEST_PASSWORD || !ADMIN_PASSWORD) {
@@ -13,6 +14,7 @@ if (!base || !GUEST_PASSWORD || !ADMIN_PASSWORD) {
 const BASE = base.replace(/\/$/, '');
 const events = config.events;
 const pub = events.filter((e) => e.public);
+const openEvent = pub.find((e) => e.openRsvp);
 const invite = events.filter((e) => !e.public);
 const col = (slug) => slug.replace(/-/g, '_');
 
@@ -20,7 +22,10 @@ let failures = 0;
 const ok = (cond, what) => { console.log(`${cond ? 'ok  ' : 'FAIL'} ${what}`); if (!cond) failures++; };
 
 class Visitor {
-  cookie = '';
+  jar = new CookieJar();
+  get cookie() {
+    return this.jar.header;
+  }
   async go(path, { method = 'GET', form, json } = {}) {
     const headers = { Origin: BASE, 'User-Agent': 'event-site-smoke-test' };
     if (this.cookie) headers.Cookie = this.cookie;
@@ -28,10 +33,7 @@ class Visitor {
     if (form) { body = new URLSearchParams(form); headers['Content-Type'] = 'application/x-www-form-urlencoded'; }
     if (json) { body = JSON.stringify(json); headers['Content-Type'] = 'application/json'; }
     const res = await fetch(BASE + path, { method, headers, body, redirect: 'manual' });
-    for (const c of res.headers.getSetCookie?.() ?? []) {
-      const pair = c.split(';')[0];
-      this.cookie = /=$/.test(pair) || /expires=Thu, 01 Jan 1970/i.test(c) ? '' : pair;
-    }
+    this.jar.take(res.headers.getSetCookie?.() ?? []);
     return { status: res.status, location: res.headers.get('location') ?? '', text: await res.text(), headers: res.headers };
   }
 }
@@ -45,18 +47,30 @@ for (const p of ['/', '/rsvp/', '/no-such-page/', ...events.map((e) => `/calenda
   const r = await stranger.go(p);
   const leaks = events.some((e) => has(r.text, e.title)) || r.text.includes('BEGIN:VCALENDAR');
   ok(r.status === 200 && r.text.includes('name="password"') && !leaks, `${p} shows a stranger only the sign-in form`);
+  // The sign-in page is also what a link preview sees, so it names nobody and no date unless the host chose that.
+  const named = !config.showNameOnDoor && [config.siteName, config.hero.name, ...events.map((e) => e.date)].some((x) => x && has(r.text, x));
+  ok(!named, `${p} shows a stranger no names or dates`);
 }
+// The lost-link page is open to anyone, so it names no host and no event unless the hosts chose that.
+const lost = await stranger.go('/lost-link/');
+const lostNamed = !config.showNameOnDoor && [config.contact, ...events.map((e) => e.title)].some((x) => x && has(lost.text, x));
+ok(lost.status === 200 && !lostNamed, '/lost-link/ names no host and no event to a stranger');
+const crossSite = await fetch(`${BASE}/sign-in/`, { method: 'POST', headers: { Origin: 'https://elsewhere.example', 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'password=x&to=%2F', redirect: 'manual' });
+ok(crossSite.status === 403, 'a form sent from another website is refused');
 const admin0 = await stranger.go('/admin/');
 ok(admin0.text.includes('name="password"') && !admin0.text.includes('Guest list'), '/admin/ shows a stranger only the admin sign-in');
 ok((admin0.headers.get('cache-control') ?? '').includes('no-store'), 'pages are marked no-store');
-const wrong = await stranger.go('/', { method: 'POST', form: { password: 'not-the-password' } });
+// Every door's form posts to its own sign-in address, with the page to return to in a hidden field.
+const wrong = await stranger.go('/sign-in/', { method: 'POST', form: { password: 'not-the-password', to: '/' } });
 ok(wrong.status === 401 && !stranger.cookie, 'a wrong password is turned away');
-const adminAtDoor = await stranger.go('/', { method: 'POST', form: { password: ADMIN_PASSWORD } });
+const adminAtDoor = await stranger.go('/sign-in/', { method: 'POST', form: { password: ADMIN_PASSWORD, to: '/' } });
 ok(adminAtDoor.status === 401 && !stranger.cookie, 'the admin password does not open the guest door');
+const elsewhere = await stranger.go('/rsvp/', { method: 'POST', form: { password: GUEST_PASSWORD } });
+ok(elsewhere.status === 400 && !stranger.cookie, 'a password sent to any address but the sign-in page is not checked');
 
 // 2. The shared password opens the public events only.
 const guest = new Visitor();
-const g = await guest.go('/rsvp/', { method: 'POST', form: { password: GUEST_PASSWORD } });
+const g = await guest.go('/sign-in/', { method: 'POST', form: { password: GUEST_PASSWORD, to: '/rsvp/' } });
 ok(g.status === 302 && g.location.endsWith('/rsvp/') && !!guest.cookie, 'the guest password signs in and stays on the same page');
 const home = await guest.go('/');
 for (const e of pub) ok(has(home.text, e.title), `guest sees ${e.title}`);
@@ -66,8 +80,8 @@ for (const e of invite) {
 }
 const smokeEmail = `smoke-${Date.now()}@example.com`;
 let openRowId;
-if (pub.length) {
-  let open = await guest.go('/rsvp/', { method: 'POST', form: { name: 'Smoke Test Guest', email: smokeEmail, attending: 'yes', adults: '2', children: '1', access: 'Food allergy or special accommodations' } });
+if (openEvent) {
+  let open = await guest.go('/rsvp/', { method: 'POST', form: { name: 'Smoke Test Guest', email: smokeEmail, attending: 'yes', adults: '2', children: '1', access: 'Dietary or accessibility need' } });
   // The site may answer on the same page or send the guest on to a thank-you page.
   if (open.status === 303 || open.status === 302) open = await guest.go(new URL(open.location, BASE).pathname + new URL(open.location, BASE).search);
   ok(open.status === 200 && /Thank you|We have your reply/.test(open.text), 'the shared-password reply is saved');
@@ -77,10 +91,10 @@ ok(!guestAdmin.text.includes('"counts"'), 'a guest cannot reach the admin page')
 
 // 3. The admin signs in and adds a test household invited to everything.
 const admin = new Visitor();
-const a = await admin.go('/admin/sign-in/', { method: 'POST', form: { password: ADMIN_PASSWORD } });
-ok(a.status === 302 && !!admin.cookie, 'the admin password signs in at /admin/');
+const a = await admin.go('/admin/sign-in/', { method: 'POST', form: { password: ADMIN_PASSWORD, to: '/admin/settings/' } });
+ok(a.status === 302 && a.location.endsWith('/admin/settings/') && !!admin.cookie, 'the admin password signs in at /admin/ and returns to the page asked for');
 const before = JSON.parse((await admin.go('/admin/api/summary')).text);
-if (pub.length) {
+if (openEvent) {
   openRowId = before.open.find((o) => o.email === smokeEmail)?.id;
   ok(!!openRowId, 'the admin sees the shared-password reply');
 }
@@ -91,7 +105,11 @@ for (const e of events.filter((x) => x.privateAddress)) {
   const typed = settings.match(new RegExp(`name="address:${e.slug}"[^>]*>([^<]*)</textarea>`))?.[1] ?? '';
   const lines = typed.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&')
     .split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-  ok(!guestPages.some((t) => lines.some((l) => has(t, l))), `a shared-password guest never sees the private address for ${e.title}${lines.length ? '' : ' (no address is set yet)'}`);
+  // The town line usually matches the public place line or a public event's address, which guests may
+  // see, so only the street line and any line that isn't public already count as the private address.
+  const shown = [config.placeLine, ...pub.flatMap((x) => [x.place, ...(x.address ?? [])])].filter(Boolean);
+  const telling = lines.filter((l, i) => i === 0 || !shown.includes(l));
+  ok(!guestPages.some((t) => telling.some((l) => has(t, l))), `a shared-password guest never sees the private address for ${e.title}${lines.length ? '' : ' (no address is set yet)'}`);
   if (!e.public) ok(!guestPages.some((t) => has(t, e.title)), `a shared-password guest never sees the title ${e.title}`);
 }
 
@@ -111,14 +129,16 @@ ok(link.includes('/invitation/'), 'the test household gets a personal link');
 const family = new Visitor();
 const code = link.split('/invitation/')[1]?.replace(/\/$/, '');
 const preview = await family.go(`/invitation/${code}/`);
-ok(preview.status === 200 && preview.text.includes('Open your invitation') && !preview.text.includes('Tester'), 'the link preview shows a button and no names');
-const opened = await family.go(`/invitation/${code}/`, { method: 'POST', form: {} });
+const previewNamed = !config.showNameOnDoor && [config.siteName, config.hero.name].some((x) => x && has(preview.text, x));
+ok(preview.status === 200 && preview.text.includes('Open your invitation') && !preview.text.includes('Tester') && !previewNamed, 'the link preview shows a button and no names');
+ok(preview.text.includes('action="/invitation/open/"') && preview.text.includes(`value="${code}"`), 'the button sends the code from the form, not the address');
+const opened = await family.go('/invitation/open/', { method: 'POST', form: { code } });
 ok(opened.status === 302 && !!family.cookie, 'the button signs the household in');
 const fhome = await family.go('/');
 // A small household is greeted by first names and a bigger one by its household name.
 const greeted = (t) => !t.includes('name="password"') && (has(t, 'Test household (deploy check)') || has(t, 'Pat'));
 ok(greeted(fhome.text) && events.every((e) => has(fhome.text, e.title)), 'the household sees all its events');
-const form = { by: `${hid}-1`, access: 'Food allergy or special accommodations', note: 'Hello from the test' };
+const form = { by: `${hid}-1`, access: 'Dietary or accessibility need', note: 'Hello from the test' };
 // The yes answers for each event, counted as they are given, so the checks below hold for any list of events.
 const expectYes = Object.fromEntries(events.map((e) => [e.slug, 0]));
 for (const e of events) {
@@ -132,13 +152,17 @@ for (const e of events) {
   }
 }
 const reply = await family.go('/rsvp/', { method: 'POST', form });
-ok(reply.status === 302 && reply.location.includes('saved=1'), 'the household reply is saved');
+ok([302, 303].includes(reply.status) && reply.location.includes('saved=1'), 'the household reply is saved');
+// The thank-you shows once, on the first page after the save, so it's checked before anything else is sent.
 const thanks = await family.go('/rsvp/?saved=1');
 ok(thanks.text.includes('Thank you') && thanks.text.includes('Pat'), 'the confirmation lists who is coming');
+// A second form opened before that save still carries the old version, so it must not replace the reply.
+const stale = await family.go('/rsvp/', { method: 'POST', form: { ...form, rev: '', [`a:${hid}-1:${events[0].slug}`]: 'no' } });
+ok(stale.location.includes('changed=1'), 'a reply from a form opened before the last save is not saved over it');
 
 // 5. The admin counts include the reply.
 const after = JSON.parse((await admin.go('/admin/api/summary')).text);
-const yes = (s, slug) => { const c = s.counts.find((x) => x.slug === slug); return c.yesAdults + c.yesKids; };
+const yes = (s, slug) => { const c = s.counts.find((x) => x.slug === slug); return c.yesAdults + c.yesKids + (c.yesPlaces ?? 0); };
 for (const e of events) ok(yes(after, e.slug) === yes(before, e.slug) + expectYes[e.slug], `the admin count for ${e.title} includes the reply (${expectYes[e.slug]} more yes)`);
 const csvOut = await admin.go(`/admin/export/${events[events.length - 1].slug}.csv`);
 ok(csvOut.text.includes('Tester'), 'the download for the last event includes the reply');
@@ -169,7 +193,7 @@ if (KEEP_TEST !== '1') {
   ok(!final.households.some((h) => h.id === hid), 'the test household is gone from the guest list');
   ok(final.counts.every((c) => {
     const b = before.counts.find((x) => x.slug === c.slug);
-    return c.invited === b.invited && c.yesAdults === b.yesAdults && c.yesKids === b.yesKids && c.no === b.no;
+    return c.invited === b.invited && c.yesAdults === b.yesAdults && c.yesKids === b.yesKids && c.yesPlaces === b.yesPlaces && c.no === b.no;
   }), 'every event count is back to where it was before the test');
   if (openRowId) ok(final.openCount.replies === before.openCount.replies - 1, 'the shared-password count is back to where it was before the test');
 }

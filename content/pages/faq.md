@@ -1,23 +1,37 @@
 ---
+sample: true  # The kit's sample page. Read it through, make every word yours, then delete this line.
 title: Questions
 label: Good to know
 menu: Questions
 order: 50
-livestream: true
 ---
+
+<!-- Hosts: these answers are samples. Replace each one with yours. Every signed-in guest reads this page, including guests invited only to the ceremony, guests invited only to the reception and anyone with the shared password. So the answers here name no single event. If you'll stream the ceremony, set livestream: true on the ceremony in event.config.ts, so the home page shows the link beside it to the guests who see the ceremony. Leave livestream off at the top of this page, because it would show the link to every guest, and rewrite the online answer to say the home page has the link. This note doesn't show on the page. -->
 
 ## Can I bring a guest?
 
-Your personal link shows everyone we invited. If you can bring a guest, there's a place to add their name on the RSVP.
+Your personal link shows everyone we invited. If you can bring a guest, the RSVP asks whether you're bringing one. Add their name if you know it, or leave it blank for now.
+
+## What should I wear?
+
+<!-- Hosts: the dress code and the weather are samples. Every signed-in guest reads this page, including guests invited only to the ceremony, guests invited only to the reception and anyone with the shared password. So give a dress code for the whole day and name no single event. Put what only ceremony guests need, like coming early for a seat, in the ceremony's note in event.config.ts. Put the reception's details on schedule.md, which only reception guests see. schedule.md gives the reception's own dress code too, so keep the two the same. This note doesn't show on the page. -->
+
+Garden formal. Parts of the day are on grass, so pick shoes that won't sink in. It can be breezy outdoors, so bring a layer.
 
 ## Are kids welcome?
 
-We love your kids. This celebration is for adults, except for children in the wedding party.
+<!-- Hosts: the sample wedding is for adults only. Write your own children policy here, and keep it the same as the people you invite on your guest list. This note doesn't show on the page. -->
+
+Our wedding is for adults only. If you have little ones, please plan for a sitter.
 
 ## Is the venue accessible?
 
-Yes. The garden has a paved path, and the barn is step-free with accessible restrooms. Check the accessibility box on your RSVP and we'll save you a seat that works.
+If you use a wheelchair, walker or cane, or need anything else to be comfortable, please tell us. With your personal link, check the dietary or accessibility box on your RSVP and say what you need. Otherwise, get in touch with Jamie or Morgan. The [Lost your link](/lost-link/) page has our email or phone number. We'll let you know what's possible, or how we can help.
+
+<!-- Hosts: guests with only the shared password have no RSVP form, so this answer also gives them a way to ask. Type your email or phone number in admin Settings, under "How guests can reach you", so the Lost your link page shows it. A page can't hold it, because the privacy check stops a deploy that has one in your files. This note doesn't show on the page. -->
+
+<!-- Hosts: once your venue has confirmed it, add a sentence here about the way in, the ground at the ceremony, the seating and the restrooms, like "The barn is step-free with accessible restrooms, and the ceremony is on grass." Leave it out until then, so no guest counts on a route nobody checked. This note doesn't show on the page. -->
 
 ## Can I watch online?
 
-Yes. The ceremony will be streamed. The link appears here before the day.
+We're not streaming the wedding, but we'll share photos soon after.

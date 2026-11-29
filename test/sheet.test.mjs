@@ -76,11 +76,16 @@ test('a new blank id never takes a number a typed id uses later in the sheet', (
   assert.deepEqual(ids(households[0]), ['H1-2:Ann', 'H1-1:Bo']);
 });
 
-test('a duplicate person_id is reported by row and the second row is skipped', () => {
-  const { households, problems } = plan('household_id,person_id,first\nH1,P1,Ann\n\nH1,P1,Bo\nH1,P2,Cy\n');
-  assert.deepEqual(ids(households[0]), ['P1:Ann', 'P2:Cy']);
-  assert.equal(problems.length, 1);
-  assert.match(problems[0], /Rows 2 and 4 both use the person_id P1, so row 4 was skipped/);
+test('a person_id on two rows for the same person skips the copy, and for two people stops the import', () => {
+  const copy = plan('household_id,person_id,first\nH1,P1,Ann\n\nH1,P1,Ann\nH1,P2,Cy\n');
+  assert.deepEqual(ids(copy.households[0]), ['P1:Ann', 'P2:Cy']);
+  assert.deepEqual(copy.blockers, []);
+  assert.equal(copy.problems.length, 1);
+  assert.match(copy.problems[0], /Rows 2 and 4 both list Ann with the person_id P1, so row 4 was skipped as a copy/);
+  // A row copied for a new baby whose person_id wasn't changed would otherwise take over Ann's answers.
+  const two = plan('household_id,person_id,first\nH1,P1,Cy\nH1,P1,Ann\n', [{ id: 'P1', household_id: 'H1', first: 'Ann', last: '', plus_one_of: null, status: 'invited' }]);
+  assert.equal(two.blockers.length, 1);
+  assert.match(two.blockers[0], /Rows 2 and 3 both use the person_id P1, for Cy in household H1 and for Ann in household H1/);
 });
 
 test('people no longer in the sheet are dropped, including headcount places above a smaller family_size', () => {
@@ -106,13 +111,81 @@ test('phones are compared by their digits alone', () => {
   assert.equal(normPhone('(555) 010-0100'), '5550100100');
 });
 
-test('a shared-password reply replaces an older one only when the name and contact both match', () => {
+test('a newer shared-password reply with the same email or phone counts in place of the older one, and names itself on it', () => {
+  // Newest first, the way the admin page reads them.
   const rows = [
-    { name: 'ann  lee', email: 'ANN@x.com', phone: null },
-    { name: 'Bo Park', email: 'ann@x.com', phone: null },
-    { name: 'Ann Lee', email: 'ann@x.com', phone: null },
-    { name: 'Cy', email: null, phone: '555-0100' },
-    { name: 'cy', email: null, phone: '(555) 0100' },
+    { name: 'Pat and Sam Lee', email: 'PAT@example.com', phone: null },
+    { name: 'Pat Lee', email: 'pat@example.com', phone: '404-555-0101' },
+    { name: 'Pat', email: null, phone: '(404) 555-0101' },
+    { name: 'Cy', email: null, phone: '404-555-0100' },
+    { name: 'Dee', email: 'dee@example.com', phone: null },
   ];
-  assert.deepEqual(markLatest(rows).map((r) => r.latest), [1, 1, 0, 1, 0]);
+  const out = markLatest(rows);
+  assert.deepEqual(out.map((r) => r.latest), [1, 0, 0, 1, 1]);
+  // Even a reply reached only through the older one's phone points at the reply that counts now.
+  assert.deepEqual(out.map((r) => r.replacedBy?.name ?? null), [null, 'Pat and Sam Lee', 'Pat and Sam Lee', null, null]);
+});
+
+test('cells pasted from a spreadsheet are read as tab-separated columns', () => {
+  const { columns, rows } = readSheet('household_id\tfirst\tlast\nH1\tAnn\tLee, Jr.\n');
+  assert.deepEqual(columns, ['household_id', 'first', 'last']);
+  assert.deepEqual(rows[0].cells, { household_id: 'H1', first: 'Ann', last: 'Lee, Jr.' });
+});
+
+test('a family row whose numbered places belong to someone in another household stops the import', () => {
+  // Bo was listed in X1 as X1-2, then moved to X2 under the same id.
+  const existing = [
+    { id: 'X1-1', household_id: 'X1', first: 'Ann', last: 'Lee', plus_one_of: null, status: 'invited' },
+    { id: 'X1-2', household_id: 'X2', first: 'Bo', last: 'Lee', plus_one_of: null, status: 'invited' },
+  ];
+  const r = plan('household_id,first,last,family_size\nX1,,Lee,3\n', existing);
+  assert.equal(r.blockers.length, 1);
+  assert.match(r.blockers[0], /X1-2 is already Bo Lee in household X2/);
+  assert.equal(r.households.length, 0);
+});
+
+test('a person_id that looks like a named guest’s id stops the import', () => {
+  const r = plan('household_id,person_id,first\nH2,H2-1,Ann\nH2,H2-1-g1,Bo\n');
+  assert.equal(r.blockers.length, 1);
+  assert.match(r.blockers[0], /Row 3 uses the person_id H2-1-g1/);
+});
+
+test('two people with the same name and no person_id in one household stop the import', () => {
+  const r = plan('household_id,person_id,first,last,adult_or_child\nH1,,John,Smith,adult\nH1,,john,smith,child\nH2,,John,Smith,adult\n');
+  assert.equal(r.blockers.length, 1);
+  assert.match(r.blockers[0], /Rows 2 and 3 both list John Smith in household H1/);
+  // With their own ids they import, and the same name in another household is fine.
+  assert.deepEqual(plan('household_id,person_id,first,last\nH1,H1-1,John,Smith\nH1,H1-2,John,Smith\n').blockers, []);
+});
+
+test('a family_size above 20 is reported, not cut quietly', () => {
+  const r = plan('household_id,last,family_size\nH9,Okafor,30\n');
+  assert.equal(r.households[0].people.length, 20);
+  assert.equal(r.households[0].headcount, 20);
+  assert.match(r.problems.join(' '), /family_size of 30.*at most 20/);
+});
+
+test('a person_id moved to another household under the same name is a move', () => {
+  const existing = [{ id: 'H001-1', household_id: 'H001', first: 'Sam', last: 'Rivera', plus_one_of: null, status: 'invited' }];
+  const r = plan('household_id,person_id,first,last\nH002,H001-1,Sam,Rivera\n', existing);
+  assert.deepEqual(r.blockers, []);
+  assert.deepEqual(r.moves, [{ id: 'H001-1', name: 'Sam Rivera', from: 'H001', to: 'H002' }]);
+});
+
+test('a person_id given to someone else in another household stops the import', () => {
+  const existing = [{ id: 'H001-1', household_id: 'H001', first: 'Sam', last: 'Rivera', plus_one_of: null, status: 'invited' }];
+  const r = plan('household_id,person_id,first,last\nH002,H001-1,Pat,Lee\n', existing);
+  assert.equal(r.blockers.length, 1);
+  assert.match(r.blockers[0], /Row 2/);
+});
+
+test('a new name on the same person_id in the same household is a rename that keeps answers', () => {
+  const existing = [{ id: 'H001-1', household_id: 'H001', first: 'Sam', last: 'Rivera', plus_one_of: null, status: 'invited' }];
+  const r = plan('household_id,person_id,first,last\nH001,H001-1,Samantha,Rivera\n', existing);
+  assert.deepEqual(r.renames, [{ id: 'H001-1', from: 'Sam Rivera', to: 'Samantha Rivera' }]);
+});
+
+test('a person_id that belongs to a named guest stops the import', () => {
+  const existing = [{ id: 'H001-1-g1', household_id: 'H001', first: 'Jo', last: 'Park', plus_one_of: 'H001-1', status: 'invited' }];
+  assert.equal(plan('household_id,person_id,first,last\nH001,H001-1-g1,Jo,Park\n', existing).blockers.length, 1);
 });

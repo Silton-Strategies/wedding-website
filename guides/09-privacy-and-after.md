@@ -12,11 +12,12 @@ This guide explains what your site keeps about your guests and who can see it, a
 Your guest list and replies are kept in **Cloudflare D1**, the small database that comes with your Worker, in your own Cloudflare account. It holds:
 
 - **Households and people:** names, adult or child, how many guests each may bring, the email and phone from your sheet, your group labels, and which events each person is invited to.
-- **Replies:** each person's yes or no for each event, guests' names, whether the accommodations box was ticked, the note, who in the household answered, and when.
-- **Shared-password replies:** the name, email or phone, how many are coming, and the note.
+- **Replies:** each person's yes or no for each event, guests' names, any dietary or accessibility need they described, the note, who in the household answered, and when.
+- **Shared-password replies:** the name, email or phone, how many are coming, any dietary or accessibility need, and the note.
 - **When each household first opened its link.**
-- **Your settings:** private addresses and whether replies are closed.
-- **Counts of wrong password tries,** kept with a scrambled form of the visitor's internet address and cleared after a few days.
+- **Your settings:** private addresses, how guests can reach you, and whether replies are closed. The email or phone number under **How guests can reach you** shows only to signed-in guests.
+- **Sign-ins:** the key that signs each visitor's cookie, so the site can end every session within about a minute. Because the key is in the database, a copy of the database is enough to sign in as a guest (see below). Each browser where the admin password worked also keeps a host device mark, a cookie that opens nothing by itself. It only lets that browser's admin tries be counted on their own, so a stranger can't lock you out. It lasts until about two weeks after the last event, or 30 days if that's later, and changing `ADMIN_PASSWORD` voids every mark.
+- **Counts of wrong password tries,** kept with a scrambled form of the visitor's internet address. Counts more than three days old are cleared within a day or so of the next counted sign-in attempt, counted shared-password reply or opened personal link. A try that is refused, or one from a browser that's already signed in, isn't counted, so it clears nothing. Opening a real personal link also clears that visitor's wrong-link counts from earlier days at once. If nobody visits, old counts stay until you use **Delete everything**.
 
 Your site's files on GitHub hold your event details, pages and photos, but never a guest's details.
 
@@ -24,22 +25,25 @@ Your site's files on GitHub hold your event details, pages and photos, but never
 
 - **Guests** see only their own household and the events they're invited to. A guest with the shared password sees only your public events.
 - **You** see everything at `/admin/`, behind your admin password. An admin sign-in lasts 12 hours.
-- **Anyone else** sees only the sign-in page. Search engines are told not to list the site, and link previews show only your site's name.
+- **Anyone else** sees only the sign-in page, which says "You're invited" and shows no event name, date or place, in the page, the browser tab or link previews. Search engines may read the sign-in page, and every page tells them not to list it. If you turn on `showNameOnDoor`, your event's name shows there to anyone with the address.
 
 ## How the site protects it
 
-- **Personal links are stored as hashes.** A hash is a scrambled fingerprint of the link's code. The site can check a link but can't show it again, so even someone who saw the database couldn't open an invitation.
+- **Personal links are stored as hashes.** A hash is a scrambled fingerprint of the link's code. The site can check a link but can't show it again, and a copy of the database can't be turned back into the links. The same copy also holds the key that signs sign-ins, though, so someone who has it could make their own sign-in and act as any household, including changing its reply. Treat a database export, and anyone with access to your Cloudflare account, like the passwords.
 - **Sign-ins can't be faked.** Each signed-in visitor holds a signed cookie, a small note the browser keeps, that page scripts can't read.
-- **Visit logs are off.** Cloudflare can log every visit to a Worker. The kit turns that off, because a personal link carries a private code in its address.
+- **Visit logs are off, and error logs stay short.** Cloudflare can log every visit to a Worker. The kit turns that off, because a personal link carries a private code in its address. Errors are still logged, so you can find out what went wrong. A page that fails gives two lines: Astro's own error with the list of code it went through, and the site's own line with the page's address and the error's message. On Cloudflare, both have any personal link's code taken out of addresses, and email addresses and long codes (16 or more letters, numbers, `-` or `_` in a row) blanked out of the message. The list of code keeps the site's own function and file names. Lines on your own computer during a build are kept whole, because only you see them there. When an import stops partway, its log line leaves out guests' emails, codes and sheet values. The first step of a personal link, the page with the **Open your invitation** button, writes no log line at all, even when the database fails, and the button sends the code in the form, not in the address. A setup problem, like a password that breaks a rule, is logged in the site's own words. Cloudflare keeps these logs for a few days, and you read them under your Worker's **Logs** in the dashboard. Its live view, which only people with access to your Cloudflare account can open, shows each visit's address while it's open.
 - **Wrong passwords are capped** each day, so no one can guess their way in.
-- **A check runs before every deploy.** It stops the deploy if a file in `public` would be open to everyone, if your site's files hold a real email address or phone number, or if the photos are too big.
+- **Photos stay on a device for about an hour.** A signed-in browser keeps the photos it loaded for about an hour, so pages open quickly. **Sign out** asks the browser to forget the photos. A session that ends another way (it runs out, **Sign everyone out**, **New link**, **Remove**) can't reach the browser, so photos it loaded may stay there for up to an hour.
+- **Checks run before every deploy and on GitHub.** They stop when a file in `public` would be open to everyone, when any file in the repository is a spreadsheet, a document or a zip file, like a PDF or a Word file, or holds a real email address, a US phone number (with or without dashes or spaces) or a number with a `+` country code, when a photo still holds hidden details like its location, when the photos are too big, when the repository is public, or when the sample's made-up names are still there ([guide 1](01-setup.md#what-every-deploy-checks-first)). They're a safety net, not a guarantee. They don't catch names or home addresses, what's already in your Git history, or links pasted somewhere else.
 
 ## What you should do
 
 1. **Never put the guest list in your repo.** Keep it in Google Sheets or Excel and import it on the admin page. See [guide 2](02-guest-list.md).
-2. **Keep the links file private.** Store it somewhere only you can open, and don't paste it into a shared document.
-3. **Keep the admin password to the hosts.** Change it in Cloudflare if it gets out. Everyone signed in with the old one is signed out.
-4. **Be careful with what your AI assistant sees.** Paste only what a task needs. For most help, a few made-up rows work as well as your real list.
+2. **Keep the links file private.** Store it somewhere only you can open, and don't paste it into a shared document. Each link works like a key.
+3. **Keep the admin password to the hosts.** Change it in Cloudflare if it gets out. To end every guest and admin session, use **Sign everyone out** on the admin **Settings** page. It takes up to a minute to reach every device, because each running copy of the site checks for the new key once a minute. It doesn't change any count of wrong password tries. If you're locked out of the admin page, change `ADMIN_PASSWORD` in Cloudflare, which starts a fresh count at once, or wait until the daily count starts fresh at midnight UTC. Signing out on one device clears only that browser, and photos a device already loaded may stay on it for up to an hour.
+4. **Share the smallest file you can.** Give the caterer one event's list, not every household's details. Delete downloads once you're done with them.
+5. **Keep children's details off pages anyone with the shared password can read.** That password may reach people you never invited personally. Leave out a child's school, grade, teams and regular places, or keep the page to invited households with `for:` ([guide 7](07-pages.md#things-to-leave-out)).
+6. **Be careful with what your AI assistant sees.** Never paste your real guest list or links file into an AI chat. For most help, a few made-up rows work as well as your real list.
 
 **Paste this to your AI assistant:**
 
@@ -54,31 +58,35 @@ there. Explain anything you find and how to remove it.
 
 Demo mode fills the site with made-up guests, shows its demo passwords right on the page and saves nothing. It's for showing the kit to others. It's turned on with `"DEMO_MODE": "true"` in `wrangler.jsonc`.
 
-Never turn it on for your real site. Anyone could get in with the published demo passwords. To guard against that mistake, demo mode only starts on an empty database or one that holds only demo guests. It refuses to start on a real guest list. Run a demo as its own Worker with its own database.
+Never turn it on for your real site. A demo needs its own Worker, with `demo` as one part of its name, like `kit-demo`, and its own database. The first time a database is used, the site marks it as a demo database or a real one. Demo mode refuses to run on a real database, and a real site refuses to run on a demo database. A real site never accepts the demo's published passwords.
 
 ## After the event
 
-Guests stay signed in until two weeks after your last event, so they can come back for photos and thank-yous. Then close the site in this order.
+Guests stay signed in until about two weeks after your last event, so they can come back for photos and thank-yous. Then close the site in this order.
 
-1. **Download what you want to keep.** On the admin **Replies** page, use **Download this list** for each event, **Download all households**, and the download of shared-password replies. Save the files somewhere private.
+1. **Download what you want to keep.** On the admin **Replies** page, use the **Download the (event) list** link in each event's box, **Download all households**, and **Download the shared-password replies**. Save the files somewhere private.
+
+   Keep these files out of any AI chat, because they hold your guests' names, emails, phones, notes and accommodations. Your assistant can still help: give it only the column names from the first row of a file, and it can show you the steps with made-up rows.
 
    **Paste this to your AI assistant:**
 
    ```
-   Here are the CSV files I downloaded from my event site. Help me make
-   a thank-you list in a spreadsheet with each household's name, who came,
-   and a column for the gift or kind words, so I can check off notes as
-   I write them.
+   I downloaded CSV files from my event site. I won't share them, because
+   they hold my guests' details. The columns are: (paste only the first
+   row of each file, the column names). Using a few made-up rows, show me
+   how to turn them into a thank-you list in my spreadsheet, with each
+   household's name, who came, and a column for the gift or kind words,
+   so I can check off notes as I write them.
    ```
 
-2. **Delete every guest and reply.** On the admin **Settings** page, under **After the event**, type `DELETE` in capital letters and choose **Delete everything**. This removes every guest, reply, private address and password-try count, and signs everyone out. You can't undo it from the site. Cloudflare still keeps a copy it can restore for 30 days, a feature called Time Travel, until you delete the database in step 3.
+2. **Delete every guest and reply.** On the admin **Settings** page, under **After the event**, type `DELETE` in capital letters and choose **Delete everything**. This clears the site's guests and their contact details, replies, private addresses, how guests can reach you, anything left by an import that didn't finish, password-try counts and sign-ins. It signs everyone out, you too, and closes replies, so nobody can send one afterward, not even with the shared password. To open replies again, sign in and uncheck **Close replies** on the same page. Like **Sign everyone out**, it takes up to a minute to sign out every device. You can't undo it from the site. It doesn't delete CSV files you downloaded, your photos or other files in your GitHub copy. Cloudflare also keeps its own history of the database, a feature called Time Travel, for 7 days on the Free plan and 30 days on paid plans, and deleting the database in step 3 is the last step for that history too.
 
 3. **Take the site down.** In Cloudflare:
    - Go to **Workers & Pages**, choose your Worker, then **Settings**, and delete the Worker at the bottom of the page. This also removes your passwords and livestream link.
-   - Go to **Storage & databases**, then **D1 SQL database**, choose your site's database, and delete it in its **Settings**. This also removes Cloudflare's 30-day copy, so nothing about your guests is left.
+   - Go to **Storage & databases**, then **D1 SQL database**, choose your site's database, and delete it in its **Settings**. That removes the database itself. Cloudflare's documents don't say whether its Time Travel history goes at that same moment, so count on that history lasting up to its 7 or 30 days.
    - If you used your own web address, you can keep the name for later or let it expire.
 
-4. **Decide about your repo.** It holds no guest details, so you can keep it as a memory or delete it on GitHub under **Settings**.
+4. **Decide about your repo.** It holds no guest details, but it does hold your event details, pages and photos, in its history too. Keep it private as a memory, or delete it on GitHub under **Settings**.
 
 5. **Tidy your own files.** When the thank-you notes are done, delete the guest list, the links file and the downloads you no longer need.
 
@@ -87,4 +95,4 @@ Guests stay signed in until two weeks after your last event, so they can come ba
 - **"Nothing was deleted. Type DELETE in capital letters to confirm."** Type exactly `DELETE`, with no spaces.
 - **A guest can still open the site after you deleted everything.** Personal links stop working right away. The shared password still works until you delete the Worker or change `GUEST_PASSWORD`.
 - **You can't find the database in Cloudflare.** Its name is in `wrangler.jsonc`, next to `database_name`.
-- **You deleted everything too early.** If you haven't deleted the database, Cloudflare can restore it to a moment before, for up to 30 days. Ask your AI assistant to help you use D1 Time Travel, and do it soon. Otherwise, import your guest list again to start over, and send new links.
+- **You deleted everything too early.** If you haven't deleted the database, Cloudflare can restore it to a moment before, for up to 7 days on the Free plan or 30 days on paid plans. Ask your AI assistant to help you use D1 Time Travel, and do it soon. Otherwise, import your guest list again to start over, open replies again on the **Settings** page, and send new links.

@@ -2,9 +2,12 @@
 /**
  * The frame around the hero, cards and sign-in. Its look comes from the theme:
  *  deco    art deco corners, and with variant border, corners joined by a double line
+ *  arch    a thin double line with a rounded top, like a doorway, and a small diamond at its peak
  *  simple  one thin line set inside the edge
  *  none    just the space, no lines
- * Sizes: sm, md, lg.
+ * Sizes: sm, md, lg. Each grows with the text up to the px size it has at the browser's default text
+ * size and no further, because the padding comes from the corner size, and corners that grew with
+ * large text would squeeze the words inside on a phone.
  */
 import Corner from './Corner.astro';
 import { theme } from '../tokens';
@@ -14,6 +17,7 @@ const style = theme.ornament;
 ---
 <div class:list={['frame', `frame--${variant}`, `frame--${size}`, `frame--${style}`, cls]}>
   {style === 'simple' && <div class="frame__line" aria-hidden="true" />}
+  {style === 'arch' && <div class="frame__arch" aria-hidden="true" />}
   {style === 'deco' && <div class="frame__art" aria-hidden="true">
     {(['tl', 'tr', 'br', 'bl'] as const).map((p) => <Corner position={p} size="var(--corner)" class={`frame__c frame__c--${p}`} />)}
     {variant === 'border' && (
@@ -29,9 +33,9 @@ const style = theme.ornament;
 </div>
 <style>
   .frame { position: relative; isolation: isolate; }
-  .frame--sm { --corner: var(--frame-corner, 3.25rem); }
-  .frame--md { --corner: var(--frame-corner, 5rem); }
-  .frame--lg { --corner: var(--frame-corner, 7.5rem); }
+  .frame--sm { --corner: var(--frame-corner, min(3.25rem, 52px)); }
+  .frame--md { --corner: var(--frame-corner, min(5rem, 80px)); }
+  .frame--lg { --corner: var(--frame-corner, min(7.5rem, 120px)); }
   .frame { --inset: var(--frame-inset, calc(var(--corner) * 0.2)); }
   .frame__art { position: absolute; inset: var(--inset); pointer-events: none; z-index: -1; }
   :global(.frame__c) { position: absolute; }
@@ -41,6 +45,11 @@ const style = theme.ornament;
   :global(.frame__c--bl) { bottom: 0; left: 0; }
   .frame__body { position: relative; padding: calc(var(--inset) + var(--corner) * 0.8) calc(var(--inset) + var(--corner) * 0.5); }
   .frame--simple .frame__body, .frame--none .frame__body { padding: calc(var(--corner) * 0.6) calc(var(--corner) * 0.45); }
+  /* The top is kept clear of the curve, so words never run into it. */
+  .frame--arch .frame__body { padding: calc(var(--corner) * 0.95) calc(var(--corner) * 0.5) calc(var(--corner) * 0.6); }
+  .frame__arch { --peak: calc(var(--corner) * 1.1); position: absolute; inset: calc(var(--corner) * 0.15); border: var(--line) solid var(--ornament); border-radius: 50% 50% var(--radius) var(--radius) / var(--peak) var(--peak) var(--radius) var(--radius); pointer-events: none; z-index: -1; }
+  .frame__arch::before { content: ''; position: absolute; inset: calc(var(--corner) * 0.07); border: var(--line) solid var(--ornament); border-radius: inherit; opacity: .55; }
+  .frame__arch::after { content: ''; position: absolute; top: 0; left: 50%; width: calc(var(--corner) * 0.12); height: calc(var(--corner) * 0.12); translate: -50% -50%; rotate: 45deg; background: var(--ornament); }
   .frame__line { position: absolute; inset: calc(var(--corner) * 0.15); border: var(--line) solid var(--ornament); border-radius: var(--radius); pointer-events: none; z-index: -1; }
 
   /* Double line: the same offsets as the corner's outer and middle lines */

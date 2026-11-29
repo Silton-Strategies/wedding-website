@@ -3,7 +3,12 @@
  * One form question. Text fields get a plain label above.
  * Give `choices` for a set of radio buttons. `value` fills in an earlier answer.
  * `ask` names the question in an error message ("Sam for the Ceremony"), so the page can list what is still open.
- * `invalid` and `describedBy` tie a text field to an error shown above it.
+ * `error` is this question's own short message, shown under its label and read out with the question.
+ * `invalid` and `describedBy` tie a text field to an error shown elsewhere.
+ * `labelExtra` is read out after the label but not shown, for a question whose label only makes sense
+ * beside its heading, like "Will you be there?" under an event's name. Some screen readers skip the
+ * name of the group around it.
+ * `maxlength` should match what the server keeps for the field, so nothing typed is cut off unseen.
  */
 interface Choice { value: string; label: string }
 interface Props {
@@ -11,18 +16,25 @@ interface Props {
   type?: 'text' | 'number' | 'email' | 'tel' | 'password' | 'textarea';
   choices?: Choice[]; value?: string | number | null; hint?: string; required?: boolean;
   autocomplete?: string; id?: string; min?: number; max?: number; class?: string; legendClass?: string;
-  ask?: string; invalid?: boolean; describedBy?: string; autofocus?: boolean;
+  ask?: string; invalid?: boolean; describedBy?: string; autofocus?: boolean; labelExtra?: string; maxlength?: number; error?: string;
 }
-const { label, name, type = 'text', choices, value, hint, required = false, autocomplete, min, max, class: cls = '', legendClass = '', ask, invalid = false, describedBy, autofocus = false } = Astro.props;
-const id = Astro.props.id ?? `f-${name.replace(/[^a-z0-9]+/gi, '-')}`;
+const { label, name, type = 'text', choices, value, hint, required = false, autocomplete, min, max, class: cls = '', legendClass = '', ask, describedBy, autofocus = false, labelExtra, maxlength, error } = Astro.props;
+const invalid = Astro.props.invalid || !!error;
+// The same rule as fieldId in src/pages/rsvp.astro, which links its list of open questions to these ids.
+const fieldId = (n: string) => `f-${n.replace(/[^a-z0-9]+/gi, '-')}`;
+const id = Astro.props.id ?? fieldId(name);
 const hintId = hint ? `${id}-hint` : undefined;
-const describe = [describedBy, hintId].filter(Boolean).join(' ') || undefined;
+const errorId = error ? `${id}-error` : undefined;
+const describe = [errorId, describedBy, hintId].filter(Boolean).join(' ') || undefined;
 const v = value === null || value === undefined ? undefined : String(value);
+// With labelExtra, the label shows as usual and is read out once, whole, from a hidden copy. A hidden part
+// in its own box would be read with a stray space before it ("Pat Marlow , Dinner").
 ---
 {choices ? (
-  <fieldset class:list={['field', cls]} aria-describedby={hintId} data-ask={ask}>
+  <fieldset class:list={['field', cls, error && 'field--missing']} id={id} tabindex={error ? '-1' : undefined} aria-describedby={[errorId, hintId].filter(Boolean).join(' ') || undefined} data-ask={ask}>
     {/* The page's script shows the flag when the question is left open, so a screen reader hears it with the question. */}
-    <legend class:list={['field__label', legendClass]}>{label}<span class="visually-hidden" data-flag hidden> (needs an answer)</span></legend>
+    <legend class:list={['field__label', legendClass]}>{labelExtra ? <><span aria-hidden="true">{label}</span><span class="visually-hidden">{label}{labelExtra}</span></> : label}<span class="visually-hidden" data-flag hidden={!error}> (needs an answer)</span></legend>
+    {error && <p class="field__error" id={errorId} data-error>{error}</p>}
     {hint && <p class="note field__hint" id={hintId}>{hint}</p>}
     <div class="choices">
       {choices.map((c, i) => (
@@ -32,12 +44,13 @@ const v = value === null || value === undefined ? undefined : String(value);
   </fieldset>
 ) : (
   <div class:list={['field', cls]} data-ask={ask}>
-    <label class="field__label" for={id}>{label}</label>
+    <label class="field__label" for={id}>{labelExtra ? <><span aria-hidden="true">{label}</span><span class="visually-hidden">{label}{labelExtra}</span></> : label}</label>
+    {error && <p class="field__error" id={errorId} data-error>{error}</p>}
     {hint && <p class="note field__hint" id={hintId}>{hint}</p>}
     {type === 'textarea'
-      ? <textarea id={id} name={name} rows="3" required={required} aria-describedby={describe} aria-invalid={invalid ? 'true' : undefined} autofocus={autofocus} maxlength="1000">{v}</textarea>
+      ? <textarea id={id} name={name} rows="3" required={required} aria-describedby={describe} aria-invalid={invalid ? 'true' : undefined} autofocus={autofocus} maxlength={maxlength ?? 1000}>{v}</textarea>
       : <input id={id} name={name} type={type} value={v} required={required} autocomplete={autocomplete} aria-describedby={describe} aria-invalid={invalid ? 'true' : undefined} autofocus={autofocus}
-          {...(type === 'number' ? { min: min ?? 0, max: max ?? 20, inputmode: 'numeric' } : { maxlength: 200 })}
+          {...(type === 'number' ? { min: min ?? 0, max: max ?? 20, inputmode: 'numeric' } : { maxlength: maxlength ?? 200 })}
           {...(type === 'password' ? { autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false' } : {})} />}
   </div>
 )}
@@ -47,6 +60,8 @@ const v = value === null || value === undefined ? undefined : String(value);
   /* A floated legend lays out like a label, so it stays inside a marked question's panel. */
   legend.field__label { float: left; width: 100%; }
   .field__hint { margin-top: -0.25em; }
+  .field__error { margin: 0; font-weight: var(--text-strong); color: var(--text); }
+  .field__error[hidden] { display: none; }
   fieldset.field .field__hint { margin: 0.15em 0 0.35em; }
   /* A question left open after sending: a tinted panel with a bar, easy to spot while scrolling a phone. */
   .field:global(.field--missing) { box-shadow: inset 5px 0 0 var(--focus); background: color-mix(in srgb, var(--ornament) 22%, transparent); padding: .6em .9em .4em 1.1em; }

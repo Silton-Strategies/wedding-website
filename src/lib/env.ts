@@ -8,7 +8,7 @@ export interface SiteEnv {
   DB: D1Database;
   /** The one password guests type at the front door. Keep it short and easy to type on a phone. */
   GUEST_PASSWORD?: string;
-  /** The hosts' own password for the admin pages. At least 12 characters. Never the same as the guest password. */
+  /** The hosts' own password for the admin pages. At least 16 characters. Never the same as the guest password. */
   ADMIN_PASSWORD?: string;
   /** A livestream link (Zoom, YouTube or similar), shown only to signed-in guests. Must start with https://. */
   LIVESTREAM_LINK?: string;
@@ -36,9 +36,36 @@ export const isDemo = () => env.DEMO_MODE === 'true';
 
 /**
  * The demo uses its own published passwords, never the Worker's secrets, so turning demo mode on
- * by mistake can't show a real password on the page. It also refuses to start on a database that
- * already holds guests (see demo/seed.ts), because these passwords open the admin pages.
+ * by mistake can't show a real password on the page. A real site refuses to run on a demo
+ * database and the demo on a real one (db.ts), because these passwords open the admin pages.
  */
 export const DEMO_PASSWORDS = { guest: 'welcome', admin: 'demo-admin-password' } as const;
-export const guestPassword = () => (isDemo() ? DEMO_PASSWORDS.guest : env.GUEST_PASSWORD);
-export const adminPassword = () => (isDemo() ? DEMO_PASSWORDS.admin : env.ADMIN_PASSWORD);
+/** The sample values in .dev.vars.example. They are printed in the kit's public repositories too. */
+export const EXAMPLE_PASSWORDS = { guest: 'pick-a-guest-password', admin: 'pick-a-long-admin-password' } as const;
+const PUBLISHED = [...Object.values(DEMO_PASSWORDS), ...Object.values(EXAMPLE_PASSWORDS)];
+const told = new Set<string>();
+
+/**
+ * Phones capitalize the first letter and turn hyphens into dashes and apostrophes into curly ones,
+ * so a password is compared without case, with every kind of dash as a hyphen, every kind of
+ * apostrophe as a straight one, and with spaces dropped.
+ */
+export function normalizePassword(s: string): string {
+  return s.normalize('NFKC').toLowerCase().replace(/[\u2010-\u2015\u2212]/g, '-').replace(/[\u2018\u2019\u02bc\u2032]/g, "'").replace(/\s+/g, '');
+}
+
+/**
+ * Everyone can read the demo's and the example file's passwords, so a real site treats them as not set.
+ * They are compared the way the guest door compares a typed password, so a sample pasted with a phone's
+ * dashes in place of its hyphens is still caught, since the door would let in anyone typing the hyphens.
+ */
+const notPublished = (name: string, pw: string | undefined) => {
+  if (!pw || !PUBLISHED.includes(normalizePassword(pw))) return pw;
+  if (!told.has(name)) {
+    told.add(name);
+    console.error(`${name} is a sample password from the kit (the demo's, or the one in .dev.vars.example), and anyone can read those, so the site treats it as not set. Set ${name} to a password of your own (guides/01-setup.md).`);
+  }
+  return undefined;
+};
+export const guestPassword = () => (isDemo() ? DEMO_PASSWORDS.guest : notPublished('GUEST_PASSWORD', env.GUEST_PASSWORD));
+export const adminPassword = () => (isDemo() ? DEMO_PASSWORDS.admin : notPublished('ADMIN_PASSWORD', env.ADMIN_PASSWORD));

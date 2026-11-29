@@ -1,22 +1,25 @@
 ---
 /**
- * The bar at the top of every signed-in page: the site's name and its pages.
+ * The bar at the top of every signed-in page: the site's name, its pages and Sign out.
  * On phones the name sits on its own line above the links, and the links wrap onto a second row
  * when there are more than fit. When the page scrolls, the name slides away and the links stay pinned.
  */
-import { site } from '../lib/config';
+import { site, openRsvpEvent } from '../lib/config';
 import { pages, pageVisible } from '../lib/pages';
 import { visibleFor } from '../lib/events';
 interface Props { current?: string; admin?: boolean; }
 const { current = '', admin = false } = Astro.props;
 const isAdmin = Astro.locals.session?.r === 'admin';
-const { events } = await visibleFor(Astro.locals);
+const { events, household } = await visibleFor(Astro.locals);
+// Someone who came in with the shared password has nothing to reply to unless one event takes replies
+// that way, so the menu doesn't offer them an RSVP that only says to use a personal link.
+const hasForm = !!household || isAdmin || !!openRsvpEvent;
 const shown = events.map((e) => e.slug);
 const links = admin
   ? [{ href: '/admin/', label: 'Replies' }, { href: '/admin/guest-list/', label: 'Guest list' }, { href: '/admin/settings/', label: 'Settings' }, { href: '/', label: 'View site' }]
   : [
       { href: '/', label: 'Home' },
-      { href: '/rsvp/', label: 'RSVP' },
+      ...(hasForm ? [{ href: '/rsvp/', label: 'RSVP' }] : []),
       ...pages.filter((p) => p.meta.menu && pageVisible(p, shown, isAdmin)).map((p) => ({ href: `/${p.slug}/`, label: p.meta.menu! })),
     ];
 ---
@@ -25,6 +28,7 @@ const links = admin
     <a class="mark" href={admin ? '/admin/' : '/'}>{site.siteName}{admin && <span class="role">Admin</span>}</a>
     <nav aria-label="Main">
       {links.map((l) => <a class:list={['link', { here: current === l.href }]} href={l.href} aria-current={current === l.href ? 'page' : undefined}>{l.label}</a>)}
+      {Astro.locals.session && <form class="out" method="post" action="/sign-out/"><button class="link" type="submit">Sign out</button></form>}
     </nav>
   </div>
 </header>
@@ -37,15 +41,20 @@ const links = admin
   .link { display: inline-flex; align-items: center; min-height: 2.75rem; text-decoration: none; white-space: nowrap; }
   .link:hover, .link.here { text-decoration: underline; text-decoration-color: var(--ornament); }
   .link.here { color: var(--title); }
+  /* A little smaller than the pages, so it doesn't read as one of them, and takes little room on a phone. */
+  .out { display: contents; }
+  .out .link { font: inherit; font-size: .875em; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
 
   /* Phones and narrow tablets: the name on top, the links in one row under it. */
   @media (max-width: 47.99rem) {
     .site-header { --mark-row: 2.75rem; }
     .bar { flex-direction: column; align-items: stretch; gap: 0; min-height: 0; }
-    .mark { justify-content: center; height: var(--mark-row); min-height: 0; padding-top: .35rem; font-size: 1.4rem; overflow: hidden; text-overflow: ellipsis; }
+    /* The header doesn't stay put on phones, so a long name or large text can wrap onto a second line. */
+    .mark { justify-content: center; text-align: center; min-height: var(--mark-row); padding-top: .35rem; font-size: 1.4rem; white-space: normal; overflow-wrap: break-word; }
     nav { gap: 0 var(--space-3); font-size: .95rem; justify-content: center; }
     .link { padding-inline: .15rem; }
   }
-  @media (max-width: 22.5rem) { nav { font-size: .875rem; } }
+  /* On a phone, or zoomed in on a short screen, a header that stays put would hide too much of the page and of a focused field. */
+  @media (max-width: 47.99rem), (max-height: 32rem) { .site-header { position: static; } }
   @media print { .site-header { display: none; } }
 </style>

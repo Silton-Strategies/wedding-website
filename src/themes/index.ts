@@ -7,6 +7,7 @@ import artDeco from './art-deco';
 import classicGarden from './classic-garden';
 import modernMinimal from './modern-minimal';
 import boldCelebration from './bold-celebration';
+import seaGlass from './sea-glass';
 
 /** The color jobs on one background. Components only ever use these names. */
 export interface Ground {
@@ -35,8 +36,8 @@ export interface Theme {
   /** light is the page, dark is the hero and bands, deep is the footer. */
   grounds: { light: Ground; dark: Ground; deep: Ground };
   fonts: { display: string; text: string; displayWeight: number; textWeight: number; strongWeight: number };
-  /** deco draws art deco corners, simple draws one thin inset line, none draws nothing. */
-  ornament: 'deco' | 'simple' | 'none';
+  /** deco draws art deco corners, arch draws a thin line with a rounded top, simple draws one thin inset line, none draws nothing. */
+  ornament: 'deco' | 'arch' | 'simple' | 'none';
   radius: string;
   /** The browser bar color on phones. */
   themeColor: string;
@@ -47,4 +48,5 @@ export const themes: Record<string, Theme> = {
   'classic-garden': classicGarden,
   'modern-minimal': modernMinimal,
   'bold-celebration': boldCelebration,
+  'sea-glass': seaGlass,
 };

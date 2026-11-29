@@ -2,8 +2,6 @@
  * Every theme's fonts. A browser only downloads the ones the chosen theme uses.
  * All of them are free under the SIL Open Font License.
  */
-@import '@fontsource-variable/cormorant-garamond/index.css';
-@import '@fontsource-variable/lexend/index.css';
 @import '@fontsource-variable/fraunces/index.css';
 @import '@fontsource-variable/source-sans-3/index.css';
 @import '@fontsource-variable/inter/index.css';
@@ -40,22 +38,32 @@ p { text-wrap: pretty; }
   text-wrap: balance;
   /* Garamond-style figures dip below the line, and a 0 reads as an O. Titles and counts use lining figures. */
   font-variant-numeric: lining-nums;
+  /* At large text sizes a long word like "celebration" may not fit a phone's line, so it breaks instead of
+     pushing the page sideways, with a hyphen where the browser knows the word. "anywhere" also lets a
+     centered heading's box shrink to the screen. */
+  overflow-wrap: anywhere;
+  hyphens: auto;
 }
 .name { font-size: var(--name-size); line-height: var(--name-leading); letter-spacing: var(--name-tracking); }
-.title { font-size: var(--title-size); line-height: var(--title-leading); letter-spacing: var(--title-tracking); }
-.heading { font-size: var(--heading-size); line-height: var(--heading-leading); letter-spacing: var(--heading-tracking); }
+/* Titles and headings grow with the guest's text size until they meet the screen's width, so on a phone with
+   large text a word like "Ceremony" stays whole. They never get smaller than the text around them. */
+.title { font-size: max(1em, min(var(--title-size), 11vw)); line-height: var(--title-leading); letter-spacing: var(--title-tracking); }
+.heading { font-size: max(1em, min(var(--heading-size), 9vw)); line-height: var(--heading-leading); letter-spacing: var(--heading-tracking); }
 .label { font-size: var(--label-size); line-height: var(--label-leading); letter-spacing: var(--label-tracking); text-transform: uppercase; font-weight: var(--text-weight); color: var(--label); }
 .intro { font-size: var(--intro-size); line-height: var(--intro-leading); text-wrap: balance; }
 .text { font-size: 1em; line-height: var(--text-leading); }
 .date { font-size: var(--date-size); line-height: var(--date-leading); font-weight: var(--date-weight); }
 .note { font-size: var(--note-size); line-height: var(--note-leading); }
 .hebrew { font-family: var(--font-hebrew); font-weight: 400; font-size: 1.5em; line-height: 1.5; letter-spacing: 0; }
+/* Spacing between letters would pull apart the joined letters of Arabic and similar scripts. */
+.other-name { font-weight: 400; font-size: 1.5em; line-height: 1.5; letter-spacing: 0; }
 b, strong { font-weight: var(--text-strong); }
 
 /* Layout helpers */
 .center { text-align: center; }
-.container { width: min(100% - 2rem, 70rem); margin-inline: auto; }
-.narrow { width: min(100% - 2rem, 38rem); margin-inline: auto; }
+/* The side gutters stop growing at 20px, so large text on a phone keeps its width for words. */
+.container { width: min(100% - min(2rem, 40px), 70rem); margin-inline: auto; }
+.narrow { width: min(100% - min(2rem, 40px), 38rem); margin-inline: auto; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .skip { position: absolute; left: 1rem; top: -4rem; z-index: 10; padding: .75rem 1rem; background: var(--button); color: var(--button-text); }
 .skip:focus { top: 1rem; }

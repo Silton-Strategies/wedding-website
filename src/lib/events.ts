@@ -46,7 +46,8 @@ export function mapLinks(e: ShownEvent): { google?: string; apple?: string } | u
   if (e.maps === false) return undefined;
   if (e.maps) return e.maps;
   if (!e.address.length) return undefined;
-  const q = encodeURIComponent([e.place, ...e.address].join(', '));
+  // A private address goes with a label like "At our home", which would only confuse a map search.
+  const q = encodeURIComponent((e.privateAddress ? e.address : [e.place, ...e.address]).join(', '));
   return { google: `https://www.google.com/maps/search/?api=1&query=${q}`, apple: `https://maps.apple.com/?q=${q}` };
 }
 

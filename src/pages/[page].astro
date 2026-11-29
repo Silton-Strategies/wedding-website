@@ -9,34 +9,45 @@ import Button from '../components/Button.astro';
 import { pages, pageVisible } from '../lib/pages';
 import { visibleFor } from '../lib/events';
 import { livestreamLink, env } from '../lib/env';
-import { rsvpOpen } from '../lib/rsvp';
+import { rsvpOpen, householdAnswered } from '../lib/rsvp';
+import { openRsvpEvent } from '../lib/config';
 
 const page = pages.find((p) => p.slug === Astro.params.page);
-const { events } = await visibleFor(Astro.locals);
+const view = await visibleFor(Astro.locals);
+const { events, household } = view;
 if (!page || !pageVisible(page, events.map((e) => e.slug), Astro.locals.session?.r === 'admin')) {
   return Astro.rewrite('/404/');
 }
 const { Content, meta } = page;
 const stream = meta.livestream ? livestreamLink() : undefined;
 const open = await rsvpOpen();
+// The same button as on the home page: only for someone who has a form to fill in, and worded for a
+// household that has already replied, or that replied and still has questions to answer.
+const role = Astro.locals.session?.r;
+const answered = householdAnswered(view);
+const rsvpLabel = !open ? ''
+  : household ? (view.people.some((p) => !p.plus_one_of) ? (answered ? 'Change your reply' : household.coming !== null ? 'Finish your reply' : 'RSVP') : '')
+  : role === 'guest' && openRsvpEvent ? 'RSVP' : '';
 ---
 <Site title={meta.title} current={`/${page.slug}/`}>
   <article class="narrow block">
     <SectionHeading label={meta.label} title={meta.title} level="h1" />
     <div class="prose"><Content /></div>
-    {meta.livestream && (
+    {/* Shows only once a real link is set, so a page never promises a stream that may not happen. */}
+    {stream && (
       <section class="stream">
         <h2 class="heading">Watching from home</h2>
-        {stream
-          ? <p><a href={stream} rel="noopener">Join online</a>{env.LIVESTREAM_NOTE && <> · {env.LIVESTREAM_NOTE}</>}</p>
-          : <p>We’ll post the link right here before the day.</p>}
+        <p><a href={stream} rel="noopener">Join online</a>{env.LIVESTREAM_NOTE && <> · {env.LIVESTREAM_NOTE}</>}</p>
       </section>
     )}
-    {open && <div class="center next"><Button href="/rsvp/">RSVP</Button></div>}
+    {rsvpLabel && <div class="center next"><Button href="/rsvp/">{rsvpLabel}</Button></div>}
   </article>
 </Site>
 <style>
-  .block { padding-block: var(--space-6); display: grid; gap: var(--space-5); }
+  /* One column that may shrink below its widest line, so the page never widens past a phone's screen. */
+  .block { padding-block: var(--space-6); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-5); }
   .stream { display: grid; gap: var(--space-2); padding: var(--space-4); border: 1px solid color-mix(in srgb, var(--ornament) 60%, transparent); border-radius: var(--radius); }
   @media (max-width: 30rem) { .next :global(.btn) { width: 100%; } }
+  /* Printers leave out the button's color, so it would print as faint words that do nothing on paper. */
+  @media print { .next { display: none; } }
 </style>

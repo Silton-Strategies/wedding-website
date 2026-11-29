@@ -18,17 +18,17 @@ Your sheet's first row holds these column names. The admin page builds them from
 | Column | What goes in it |
 | --- | --- |
 | `household_id` | A short id for the household, like `H001`. Every person in the household has the same one. |
-| `person_id` | A short id for the person, like `H001-1`. Never change it once you've imported. |
-| `household_name` | How the household is greeted, like `The Rivera family` or `Dana and Chris`. Put it on the first row of the household. Leave it out and the site uses "The (last name) family." |
-| `first`, `last` | The person's name as it should show on the RSVP page. |
+| `person_id` | A short id for the person, like `H001-1`. Never change it once you've imported. Keep a letter at the start of every id, like the `H` in `H001-1`, so a spreadsheet can't turn `1-1` into a date or `001` into `1`. The preview warns about a new household whose id is only digits, like `7`, so you can put a letter at the start, like `H7`, before you send any links. |
+| `household_name` | How the household is greeted, like `The Rivera family` or `Dana and Chris`. Put it on the first row of the household. Leave it out and the site names the household from its people: one person by full name, two like "Sam and Lee Rivera," and three or more as "The Rivera family," or "The Park and Ellis families" when their last names differ. Without a `household_name`, the home page greets a household of one or two people by first name, like "Welcome, Sam and Lee". Any other household is greeted with "Welcome," and its name, leaving off a leading "The", so `The Rivera family` reads "Welcome, Rivera family". A name that ends in "household" keeps it, in lower case, so `The Park household` reads "Welcome, the Park household". Set it yourself for any household where those greetings won't fit: a family whose members don't share a last name, or anyone you'd greet by a title or by who they are to you, like `Rabbi Levi` or `Grandma Ruth`. |
+| `first`, `last` | The person's name as it should show on the RSVP page. The site always shows `first` before `last`. For a name written family name first, like many Korean, Chinese, Japanese, Vietnamese or Hungarian names, you can type the whole name in `first`, in the person's own order, like `Kim Min-jun`, and leave `last` empty. Then set `household_name` for that household too, because the site builds a family's name from `last`. |
 | `adult_or_child` | `adult` or `child`. The counts on the admin page keep them apart. |
 | One column for each event | `Y` if the person is invited, `N` if not. |
-| `plus_ones_allowed` | How many guests this person may bring, from 0 to 3. They type the guest's name when they reply. |
+| `plus_ones_allowed` | How many guests this person may bring, from 0 to 3. When they reply, they say whether they're bringing a guest and can give the name, or leave it blank if they don't know it yet. Either way the guest is counted at each event that person says yes to. |
 | `family_size` | For a family you'd rather not list by name. See below. |
-| `children` | Optional, only on a `family_size` row: how many in that family are children. |
-| `email`, `phone` | Where you'll send the link. Only you see these. |
+| `children` | Optional, only on a `family_size` row: how many in that family are children. A sheet without this column, or a family row that leaves it empty, keeps the children already saved for that family, and the preview says so. Put `0` to clear them. |
+| `email`, `phone` | Where you'll send the link. Only you see these. If you import a sheet without one of these columns, or without `group`, what's saved for it stays as it is, and the preview says so. A sheet without a `household_name` column keeps the names an earlier sheet gave, and names the site made itself change with the people. The preview lists each household whose name, email, phone or group changes under **Household details that change**. |
 | `group` | Any label that helps you sort, like `Family`, `School friends` or `Work`. |
-| `status` | `invited`, or `uninvited` to take someone off the list. Blank means invited. |
+| `status` | `invited`, or `uninvited` to take someone off the list. Blank means invited. Anything else, like `declined`, counts as uninvited, and the preview warns you. |
 
 You can keep a `notes` column for yourself. The site skips it and never saves it.
 
@@ -36,34 +36,38 @@ You can keep a `notes` column for yourself. The site skips it and never saves it
 
 A personal link shows only the events marked `Y` for that household. So mark `Y` for public events too, like the service, for everyone who should see them.
 
-**A family without names.** Some families are easier to invite as "the Okafors, four of them." Use one row. Fill in `household_id`, `household_name` (or `last`), the event columns and `family_size` (like `4`, up to 20), and leave `first` empty. They'll answer with a number for each event instead of a name. Plus-ones don't apply to these rows. To count children apart from adults, add a `children` column with how many of the family are children, like `2`.
+**A family without names.** Some families are easier to invite as "the Okafors, four of them." Use one row. Fill in `household_id`, `household_name` (or `last`), the event columns and `family_size` (like `4`, up to 20), and leave `first` empty. They'll answer with how many are coming to each event instead of giving names. Plus-ones don't apply to these rows. To count children apart from adults, add a `children` column with how many of the family are children, like `2`. When that number is more than 0 and less than the family's size, the family answers with two numbers for each event, adults and children, and you see that split on the **Replies** page and in each event's list. Without a `children` column, or with `0` or the whole family in it, the family gives one number for each event, and the **Replies** page counts it apart from adults and children, as people from families listed by size. If you need to know exactly who is coming, for place cards or a seating plan, list each person by name instead.
+
+**Turning a counted family into named people.** A family row numbers its places from its `household_id`, like `H3-1`, `H3-2`. The adults come first and the children last, so a family of 4 with `children` set to `2` has the adults at `H3-1` and `H3-2` and the children at `H3-3` and `H3-4`. When you list the family by name later, give each person one of those ids as their `person_id`, adults the first ones and children the last, like `H3-1` for the first adult and `H3-4` for the second child. The preview then shows renames, and the family keeps its link. Its numbers carry over to the named people only where they say the same for each person, like "2 of 2 children coming" or nobody coming. Any other event is cleared and the family is asked to reply again, and the preview says so under "had replied before its places changed". If you leave `person_id` blank, the site sees new people, so the household starts over with a new link and the link the family has stops working. Going the other way, from named people to a `family_size` row, turns each named person into a numbered place like "Guest 1." Their answers carry over as how many are coming, where those still fit the new places. Numbers that no longer fit are cleared and the family is asked again, and the preview lists who becomes a place.
 
 ## Steps
 
 1. **Get the template.** Sign in at `/admin/`, open **Guest list**, and choose **Download the sheet template**. It has your event columns and four made-up example rows.
 
-2. **Fill it in.** Open the template in Google Sheets or Excel. Replace the examples with your guests. Your AI assistant can help turn a rough list into rows.
+2. **Fill it in.** Open the template in Google Sheets or Excel. Replace the examples with your guests. Your AI assistant can show you how, using made-up rows. Never paste your real guest list into an AI chat.
 
    **Paste this to your AI assistant:**
 
    ```
-   Here is my rough guest list, copied from my notes. Turn it into rows for
-   my event site's guest list sheet with these columns:
+   My guest list sheet has these columns:
    [paste the first row of the template]
+   Using made-up names only, show me how to fill in a family of four, a
+   couple, a single guest with a plus-one, and a family listed by size.
    Give each household an id like H001 and each person an id like H001-1.
-   Ask me about anyone whose events or adult or child status isn't clear.
-   [paste your list]
+   Don't ask me for my real list.
    ```
 
-   Paste the rows it gives you into your own sheet, not into your site's files.
+   Then type your real guests into your own sheet, not into your site's files.
 
 3. **Save it as CSV.** CSV is a plain spreadsheet file that any program can read.
    - Google Sheets: **File**, then **Download**, then **Comma-separated values (.csv)**.
    - Excel: **File**, then **Save As**, then **CSV UTF-8**.
 
-4. **Import it.** On the admin **Guest list** page, choose the file under **Import the sheet**, then **Import**. You can also open **Or paste the CSV** and paste it instead. The page says how many households and people came in and lists any rows it skipped. If you plan to use your own web address, set it up first and import while you're on it, because each new link starts with the address you're using ([guide 1](01-setup.md#optional-your-own-web-address)).
+   Every CSV the site gives you, like the template, starts with an invisible mark that tells Excel the file is UTF-8, so names with accents open correctly. A file saved with that mark imports fine. If a file wasn't saved as CSV UTF-8, the site reads it the way Excel on Windows saves it in English, and the preview opens with a warning: "This file wasn't saved as CSV UTF-8, so it was read as Western European text, the way Excel on Windows saves it in English. Names in another alphabet, or with letters like ł, ğ or ő, may have come out garbled." It shows one row as an example. If any name looks wrong, save the sheet again as **CSV UTF-8** and import that file.
 
-5. **Save the links.** New households get a personal link, shown only once. Choose **Download the links as a CSV** right away and keep that file somewhere private. [Guide 3](03-invitation-links.md) covers sending them.
+4. **Import it.** On the admin **Guest list** page, choose the file under **Import the sheet**, then **Import**. You can also open **Or paste the sheet** and paste the CSV, or cells copied straight from your spreadsheet, header row included. The page shows a preview of what will change: households and people added, removed, moved between households or renamed, and each person who gains or loses an event, marked when they already answered it. Nothing changes until you select **Apply**. If you plan to use your own web address, set it up first and import while you're on it, because each new link starts with the address you're using ([guide 1](01-setup.md#optional-your-own-web-address)).
+
+5. **Save the links.** New households get a personal link, shown only once. Choose **Download the personal links as a CSV** right away and keep that file somewhere private. [Guide 3](03-invitation-links.md) covers sending them.
 
 ## Changing the list later
 
@@ -76,18 +80,27 @@ Keep one sheet and import it again whenever it changes. The site matches househo
 
 A few rules keep this safe:
 
-- **Never change or reuse an id.** If a `person_id` changes, the site treats it as a new person.
+- **Read the preview before you select Apply.** It's the moment to catch a mistake.
+- **Never change or reuse an id.** If a `person_id` changes, the site treats it as a new person. A `household_id` that comes back with none of the same people starts over as a new household, with a new link and none of the old reply or note, and the preview says so. Any earlier answers of the people listed in it are cleared too, so they're asked again.
 - **Fill in every `person_id` if you can.** Matching by name works, but a fixed spelling or a new nickname then counts as a new person.
-- **A household missing from the sheet is left alone.** To take a whole household off, select **Remove** next to it on the admin **Guest list** page, which also stops its link. You can also set every one of its rows to `uninvited` and import again.
+- **Moving a person to another household.** Keep their `person_id` and name the same. The move is allowed, and their old answers are cleared so the new household can answer for them. A `person_id` that moves under a different name is refused, because it's probably a mistake.
+- **Every event needs its column.** A sheet missing an event's column stops the import, and so does an event column left blank for everyone. Add the column, even if it's all `N`.
+- **Two people with the same name in one household need their own `person_id`s.** Without them the site can't tell them apart, so the import stops. The **Download** link in each event's box on the **Replies** page gives a list that shows which `person_id` is whose.
+- **Two different people can't share a `person_id`.** If two rows have the same `person_id` and different names, like a copied row whose id wasn't changed, the import stops. Two rows with the same id and the same name are a copy, so the second one is skipped and the preview says so.
+- **If most households would start over, the import stops.** That usually means a spreadsheet changed the ids. Use the ids from your last import. To get them back, choose **Download the guest list sheet** on the **Guest list** page (`/admin/export/guest-list.csv`). It holds every `household_id` and `person_id` as they're saved now. Its `household_name` is blank where the site made the name from the people, so the greeting keeps following them if you rename someone. A phone number that starts with `+` carries an apostrophe mark in front in every download, like `'+1 555-0100`, so a spreadsheet doesn't read it as a formula. The mark comes off when you import the sheet again.
+- **A cell the site doesn't understand is read its own way, and the preview says so.** For example, `maybe` in an event column counts as not invited, `2 guests` in `plus_ones_allowed` counts as 0, `5` is lowered to 3, and `toddler` in `adult_or_child` counts as an adult. The preview names each row, what it holds and how it was read.
+- **Lowering `plus_ones_allowed` takes off a guest someone already added** above the new number. The preview lists each one, and names everyone whose `plus_ones_allowed` goes up or down.
+- **Switching someone between `adult` and `child`** changes how their yes is counted. The preview names each one, like "Now listed as a child: …", and says when they already said yes, so a shifted column can't change the counts unnoticed.
+- **The preview names everyone it takes off, everyone it adds to a household, and every new household,** so you can spot a mistake even when the totals look the same. Its line about people marked uninvited names each household and says whether it had already replied.
+- **When someone leaves a household, they still have its link.** That's true whether they move to another household or you take them off. They can still open it and change the reply for the people left. The preview names each household that lost someone, with a box to give it a new link in the same Apply. Check that box, then send the new link to the people still in it. If the person who left wrote the household's last reply, its note and accommodations are cleared, so the people still there don't see them. The preview shows what they said, so you can copy it first, and the household is asked to finish its reply again, which brings back any need that still applies.
+- **A household that comes back after Remove is named in the preview,** with its earlier reply and note. If you meant to keep it off, mark its rows `uninvited`.
+- **A person you add back to the list keeps their earlier answers,** and the preview shows them. To have them asked again, give them a new `person_id`.
+- **A family listed by size whose `household_id` lost its zeros,** like `007` turned into `7` by a spreadsheet, is renamed, not added a second time, when its last name or `household_name` and its size are the same, and it keeps its link and reply. When the site can't be sure, the preview warns about a new household that has the same name as one missing from the sheet. If they're one household, give it the old `household_id`.
+- **Changing a counted family's `family_size` or `children` after it replied,** or bringing it back after **Remove** or `uninvited` with a new size, keeps its numbers where they still fit. Numbers that no longer fit are cleared, so the family is asked again, and it's asked about any new places. The preview shows what was kept and what was cleared.
+- **The preview has to match what Apply does.** If the guest list changes between your preview and Apply, like another import in a second tab, Apply changes nothing and says "The guest list changed since your preview. Check again." Import the sheet again to see the new preview. A refresh or a second press of Apply changes nothing either, and the page says the import was already applied.
+- **A household missing from the sheet is left alone,** unless everyone in it moved to other households. Then it's marked uninvited and its link stops working, and the preview says so. To take a whole household off, select **Remove** next to it on the admin **Guest list** page, which also stops its link. Remove keeps the household's name, contact details, people and replies saved, marked uninvited, so they no longer count. A household that comes back after being removed shows as having replied again, because its earlier answers count once more. You can also set every one of its rows to `uninvited` and import again.
+- **Erase one household for good when a guest asks you to delete their details.** Select **Erase** next to it on the **Guest list** page, or under **Removed households** for one you already removed, and confirm. That deletes the household, its people, the guests they named, their answers, its note, accommodations and contact details. When replies sent with the shared password have the same email or phone as the household, older replaced ones included, the confirmation offers a box, checked already, to delete those too, with the names they give. They hold a name, contact details and any accommodations given. A shared-password reply with other contact details isn't found this way, so look for it on the **Replies** page and select **Remove** next to it. Erase can't be undone from the site. Two copies stay: Cloudflare keeps a history of the database, called Time Travel, for 7 days on the Free plan and 30 days on paid plans, and any list you downloaded still holds the household, so delete or edit those files too. Take it out of your sheet too, or the next import adds it again as a new household. **Delete everything** on the **Settings** page erases the whole guest list after the event.
 - **If you use Remove, take the household out of your sheet or mark it `uninvited`.** Otherwise the next import brings it back with a new link.
-
-**Paste this to your AI assistant:**
-
-```
-Here are two versions of my guest list CSV, the old one and the new one.
-Tell me which households and people were added, removed or changed,
-and check that no household_id or person_id changed by mistake.
-```
 
 ## Why the sheet never goes in your repo
 
@@ -95,8 +108,18 @@ Your repo is your site's files on GitHub. Even a private repo gets copied to com
 
 ## If something goes wrong
 
-- **"These columns aren't used and were skipped."** A column name doesn't match. Event columns must match the slugs in `event.config.ts`, with underscores. Download a fresh template and compare.
+- **The import stops on a column that holds Y or N and is named almost like an event.** It's probably a misspelled event column. Event columns must match the slugs in `event.config.ts`, with underscores. Download a fresh template and compare. A Y or N column of your own, like `thank_you_sent`, is fine as long as its name isn't close to an event's.
+- **The import stops because an event's column is missing.** Add that column. A column of all `N` is fine.
+- **The import refuses a person who moved households.** Their `person_id` moved under a different name. Check that the id belongs to the right person.
+- **"These columns aren't used and were skipped."** A column that isn't a Y or N event column was skipped. That's fine for your own notes.
 - **"Row 12 needs a household_id and a first name (or a family_size)."** That row is missing one. Fix it and import again.
-- **A household shows as "The Guest 1 family."** That's a `family_size` row with no `household_name` and no `last`. Add a `household_name` and import again.
+- **The import says a column is missing, like `household_id` or `first`.** The sheet's first row has no column by that name, so every row would fail. Check the spelling in the first row, or download a fresh template. A sheet of families listed only by size can leave out `first` if it has `family_size`.
+- **The import stops on a column name that appears twice.** Two columns with a name the site reads, like two `email` columns, leave it unsure which one to use. Delete or rename one and import again. A repeated column the site doesn't read only gets a note.
+- **The import stops on a family whose numbered places are already someone else's.** A `family_size` row numbers its places from its `household_id`, like `H7-1`, `H7-2`. If one of those ids belongs to a person who moved to another household, give the family a `household_id` nobody has used.
+- **The import stops on a `person_id` ending in `-g1`.** Ids ending in `-g` and a number are kept for guests people name in their replies. Give that person another id.
+- **A household's greeting is only "Welcome", or the admin page lists it by its id, like "Household H003".** That's a `family_size` row with no `household_name`, no `first` and no `last`, so the site has no name to greet it by. Add a `household_name` and import again.
 - **Someone sees an event they shouldn't, or misses one.** Check that person's `Y` and `N` columns and import again.
-- **The whole import failed.** Nothing changed. The site saves all of it or none of it. Paste the message to your AI assistant.
+- **Apply stopped partway, showed an error like Cloudflare's "Error 1102", or the page closed before you saved the links.** Each household is saved whole or not at all, so nobody's answers are lost halfway. First import the same sheet again and apply it, which finishes the job. Then, if the **Guest list** page shows **An import didn't finish**, select **New links for the import that didn't finish**. It replaces only the links that Apply saved but never showed you, so you see each one once and can download them. It also makes a first link for every invited household that has none at all, like one that came back after being removed. **New links for households that haven't opened theirs** also replaces links you already sent that nobody has opened yet, so use it only as a last resort. For a very long list, importing the sheet in parts, a few dozen households at a time, keeps each import small. Households missing from a part are left alone.
+- **"Delete everything was used on the Settings page while this import was saving, so the rest of it wasn’t saved, and the guest list stays empty."** Delete everything stops an import that is still saving, and no links from it are saved. If you want the guest list back, import the sheet again.
+- **"… is new to the guest list, but household … has the same name, is still invited and isn’t in this sheet."** If they're one household, give it the `household_id` the message names. Otherwise it's added a second time, with its own link, and both count.
+- **Anything else.** Paste the message to your AI assistant, without your guests' details.

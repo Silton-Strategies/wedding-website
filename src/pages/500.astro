@@ -5,14 +5,48 @@
  */
 import Door from '../components/Door.astro';
 import Button from '../components/Button.astro';
+import { blankPrivate, hideLinkCodes } from '../lib/log';
 interface Props { error?: unknown }
 const { error } = Astro.props;
+// A setup mistake, like demo mode on a real event's database, gets its own plain sentence, so the host
+// knows it isn't a passing outage. The sentence names no site or guest, because any visitor can see it.
+const setup = [error, (error as { cause?: unknown } | undefined)?.cause]
+  .find((e): e is Error & { shown: string } => e instanceof Error && e.name === 'SiteSetupError' && typeof (e as { shown?: unknown }).shown === 'string');
+// When the account has used up D1's free daily reads or writes, every query fails until the count starts
+// fresh at midnight UTC, which is hours away on an event day, so "try again in a few minutes" would be wrong.
+const dailyLimit = !setup && [error, (error as { cause?: unknown } | undefined)?.cause]
+  .some((e) => e instanceof Error && /exceeded D1.s free tier daily|free tier daily row/i.test(e.message));
+// The count starts fresh at midnight UTC. Guests may be anywhere, so the page says how long that is from
+// now, in whole hours, rather than naming a clock time in one zone.
+const hoursLeft = Math.ceil((86_400_000 - (Date.now() % 86_400_000)) / 3_600_000);
+const reopens = hoursLeft <= 1 ? 'less than an hour' : `about ${hoursLeft} hours`;
+// On the hosts' own computer the reason is printed in the terminal, not in Cloudflare's logs.
+const local = ['localhost', '127.0.0.1', '[::1]'].includes(Astro.url.hostname);
 // A personal link's code is left out of the log, because anyone who can read the logs could use it.
-const page = Astro.url.pathname.replace(/^\/invitation\/[^/]+/, '/invitation/…');
-console.error(JSON.stringify({ page, error: error instanceof Error ? error.message : String(error) }));
+const page = hideLinkCodes(Astro.url.pathname);
+// An error message can quote what was being saved, so long codes and email addresses are blanked first.
+// A setup message is the site's own words with the Worker names the host needs, so it is logged whole.
+const said = setup
+  ? `${setup.name}: ${setup.message}`
+  : blankPrivate(hideLinkCodes((error instanceof Error ? `${error.name}: ${error.message}` : String(error)).slice(0, 300)));
+console.error(JSON.stringify({ page, error: dailyLimit ? `D1 daily limit: ${said}` : said }));
 Astro.response.status = 500;
 ---
-<Door title="Something went wrong" label="Sorry">
-  <p>Something went wrong on our side. Please try again in a minute.</p>
-  <Button href="/" variant="outline">Back to the home page</Button>
-</Door>
+{setup ? (
+  <Door title="This site isn't ready yet" label="Sorry" name="This site isn't ready yet">
+    <p>{setup.shown}</p>
+    {local
+      ? <p>If you're the host, the terminal where the site is running says what to change. On your own computer, deleting the <code>.wrangler/state</code> folder starts the local site over with an empty test database. Nothing was shown or saved.</p>
+      : <p>If you're the host, the Worker's logs in the Cloudflare dashboard say what to change: open Workers &amp; Pages, then this site's Worker, then Logs. Nothing was shown or saved.</p>}
+  </Door>
+) : dailyLimit ? (
+  <Door title="The site is paused for today" label="Sorry" name="The site is paused for today">
+    <p>The site has used up its free daily allowance from Cloudflare, the service it runs on, so it can't open again until that count starts fresh at midnight UTC, {reopens} from now. Anything you just sent may not have been saved. Please try again after then.</p>
+    <p>If you're the host, switching the Cloudflare account to Workers Paid brings it back right away (guides/01-setup.md, "The free plan and its limits").</p>
+  </Door>
+) : (
+  <Door title="Something went wrong" label="Sorry" name="Something went wrong">
+    <p>Something went wrong on our side, so anything you just sent may not have been saved. Please try again in a few minutes.</p>
+    <Button href="/" variant="outline">Back to the home page</Button>
+  </Door>
+)}

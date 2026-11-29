@@ -3,7 +3,10 @@ D01,D01-1,The Example family,Lane,Example,adult,Y,Y,Y,Y,0,,lane.example@example.
 D01,D01-2,,Riley,Example,adult,Y,Y,Y,Y,0,,,,Family,invited,,
 D02,D02-1,,Sam,Sample,adult,N,Y,Y,N,1,,sam@example.com,,Friends,invited,,A friend who may bring a guest
 D03,D03-1,,Taylor,Demo,adult,Y,Y,Y,Y,0,,taylor@example.com,,Wedding party,invited,yes,Someone in the wedding party who replied
-D04,D04-1,The Placeholder family,,Placeholder,adult,N,Y,Y,N,0,4,placeholder@example.org,,Neighbors,invited,,A family that answers with a count
+D04,D04-1,The Placeholder family,,Placeholder,adult,N,Y,Y,N,0,2,placeholder@example.org,,Neighbors,invited,,Neighbors who answer with a count
 D05,D05-1,,Quinn,Testcase,adult,N,Y,Y,N,0,,,555-0142,Work,invited,no,
 D06,D06-1,,Pat,Fictional,adult,N,Y,Y,Y,0,,pat@example.net,,Family,invited,yes,
 D06,D06-2,,Drew,Fictional,adult,N,Y,Y,Y,0,,,,Family,invited,yes,
+D07,D07-1,Rowan and Jules,Rowan,Invented,adult,N,Y,N,N,0,,rowan@example.com,,Work,invited,,A couple invited to the ceremony only
+D07,D07-2,,Jules,Invented,adult,N,Y,N,N,0,,,555-0167,Work,invited,,
+D08,D08-1,,Kai,Madeup,adult,N,N,Y,N,0,,kai@example.com,,Friends,invited,,A friend invited to the reception only

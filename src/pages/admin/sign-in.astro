@@ -3,43 +3,61 @@
 import Door from '../../components/Door.astro';
 import Field from '../../components/Field.astro';
 import Button from '../../components/Button.astro';
-import { ADMIN_ALL_BUCKET, ADMIN_MIN_LENGTH, adminTriesLeft, clientBucket, countTry, passwordMatches, startSession } from '../../lib/auth';
+import { ADMIN_MIN_LENGTH, IN_PLACE, adminSignedIn, adminTry, normalizePassword, passwordMatches, safeReturnPath, sentToDoor, setHostMark, startSession, tooManyTries } from '../../lib/auth';
 import { adminPassword, guestPassword, isDemo } from '../../lib/env';
 
-const returnTo = Astro.locals.returnTo?.startsWith('/admin/') && !Astro.locals.returnTo.startsWith('/admin/sign-in') ? Astro.locals.returnTo : '/admin/';
 const secret = adminPassword();
+// As on the guest door, a password is only checked when it is sent to this page's own address (see IN_PLACE and sentToDoor).
+const inPlace = Astro.url.searchParams.has(IN_PLACE);
 
 if (Astro.locals.session?.r === 'admin' && Astro.request.method === 'GET') return Astro.redirect('/admin/');
 let message = '';
-// Anyone can open this page, so it never says what is wrong with the admin password. The reason goes to the logs.
+// Anyone can open this page, so it names the rule the admin password breaks, never the password itself.
 const setupProblem = !secret
-  ? 'ADMIN_PASSWORD is not set.'
-  : !isDemo() && secret.length < ADMIN_MIN_LENGTH
-    ? `ADMIN_PASSWORD is shorter than ${ADMIN_MIN_LENGTH} characters.`
-    : !isDemo() && secret === guestPassword()
-      ? 'ADMIN_PASSWORD is the same as GUEST_PASSWORD.'
+  ? 'ADMIN_PASSWORD isn’t set in Cloudflare, or it’s one of the kit’s published sample passwords (the demo’s or the one in .dev.vars.example).'
+  : !isDemo() && secret.normalize('NFKC').length < ADMIN_MIN_LENGTH
+    ? `ADMIN_PASSWORD must be at least ${ADMIN_MIN_LENGTH} characters.`
+    // The guest password forgives case and spaces, so "Mazel Tov" and "mazeltov" count as the same password.
+    : !isDemo() && normalizePassword(secret) === normalizePassword(guestPassword() ?? '')
+      ? 'ADMIN_PASSWORD must be different from the guest password.'
       : '';
 const posted = Astro.request.method === 'POST' ? await Astro.request.formData().catch(() => null) : null;
+const asked = safeReturnPath(String((inPlace ? Astro.locals.returnTo : posted?.get('to')) ?? ''));
+const returnTo = asked.startsWith('/admin/') && !asked.startsWith('/admin/sign-in') ? asked : '/admin/';
 // An admin whose visit ran out can send a settings or guest list form and land here. That isn't a password try.
-if (posted?.has('password')) {
+const signedOutPost = !!posted && !posted.has('password');
+if (signedOutPost) Astro.response.status = 401;
+if (posted?.has('password') && (inPlace || !sentToDoor(Astro.request, '/admin/sign-in/'))) {
+  message = 'Please enter the admin password once more.';
+  Astro.response.status = 400;
+} else if (posted?.has('password')) {
   const typed = String(posted.get('password') ?? '');
-  const adminBucket = await clientBucket(Astro.request, 'admin-pw');
   if (setupProblem) {
     console.error(`Admin sign-in is switched off: ${setupProblem} See guides/01-setup.md.`);
-    message = 'The admin sign-in isn’t set up yet. See guides/01-setup.md.';
-  } else if (!(await adminTriesLeft(adminBucket))) message = 'Too many tries today. Please try again tomorrow.';
-  else if (await passwordMatches(typed, secret!, 'admin')) {
-    await startSession(Astro.cookies, Astro.url, 'admin');
-    return Astro.redirect(returnTo);
+    message = `The admin sign-in is switched off: ${setupProblem} See guides/01-setup.md.`;
   } else {
-    await countTry(adminBucket, ADMIN_ALL_BUCKET);
-    message = 'That password didn’t work.';
-    Astro.response.status = 401;
+    const attempt = await adminTry(Astro.request);
+    if (!attempt.allowed) {
+      message = tooManyTries('admin', attempt);
+      Astro.response.status = 429;
+    }
+    else if (await passwordMatches(typed, secret!, 'admin')) {
+      await attempt.giveBack();
+      await adminSignedIn(Astro.request);
+      await startSession(Astro.cookies, Astro.url, 'admin');
+      await setHostMark(Astro.cookies, Astro.url);
+      return Astro.redirect(returnTo);
+    } else {
+      message = 'That password didn’t work.';
+      Astro.response.status = 401;
+    }
   }
 }
 ---
-<Door title="Admin" label="Admin">
-  <form method="post" action={returnTo}>
+<Door title="Admin" label="Admin sign-in" labelIsHeading name="Admin">
+  {signedOutPost && <p class="message note" role="alert">You were signed out, so what you sent wasn’t saved. Please sign in again and send it once more.</p>}
+  <form method="post" action="/admin/sign-in/">
+    <input type="hidden" name="to" value={returnTo} />
     {message && <p class="message note" id="password-error" role="alert">{message}</p>}
     <Field label="Admin password" name="password" type="password" autocomplete="current-password" required
       invalid={!!message} describedBy={message ? 'password-error' : undefined} autofocus={!!message} />

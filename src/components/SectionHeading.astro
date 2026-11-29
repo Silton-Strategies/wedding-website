@@ -1,13 +1,24 @@
 ---
-/** A label over a heading. The one way every section and card opens. */
-interface Props { label?: string; title: string; level?: 'h1' | 'h2' | 'h3' | 'h4'; size?: 'title' | 'heading'; id?: string; }
-const { label, title, level = 'h2', size = 'title', id } = Astro.props;
-const H = level;
+/**
+ * The small capital label and the heading under it, which open every page, section and card.
+ * hgroup tells screen readers the label belongs to the heading, so it isn't read as a loose line.
+ */
+interface Props {
+  title: string;
+  label?: string;
+  /** h1 once per page, for the page's own name. Sections under it use h2. */
+  level?: 'h1' | 'h2' | 'h3' | 'h4';
+  /** title for a page or section, heading for a smaller block like a card. */
+  size?: 'title' | 'heading';
+  /** Lets a section point at its heading with aria-labelledby. */
+  id?: string;
+}
+const { label, title, level: Tag = 'h2', size = 'title', id } = Astro.props;
 ---
-<header class="section-heading">
-  {label && <p class="label">{label}</p>}
-  <H class={size} id={id}>{title}</H>
-</header>
+<hgroup class="kicker">
+  {label ? <p class="label">{label}</p> : null}
+  <Tag class={size} id={id}>{title}</Tag>
+</hgroup>
 <style>
-  .section-heading { display: grid; gap: var(--space-2); justify-items: center; text-align: center; }
+  .kicker { display: flex; flex-direction: column; align-items: center; row-gap: var(--space-2); margin: 0; text-align: center; }
 </style>

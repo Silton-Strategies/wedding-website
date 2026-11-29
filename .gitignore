@@ -8,12 +8,17 @@ dist/
 .dev.vars
 .dev.vars.*
 !.dev.vars.example
+# The same file saved without its leading dot, as a Mac's Finder may do.
+dev.vars*
 .env*
 # Guest lists and database copies never go in the code. Import guests on the admin page instead.
 *.csv
 !src/demo/guests.csv
+*.tsv
 *.xlsx
+*.xlsm
 *.xls
+*.ods
 *.numbers
 *.sql
 *.sqlite*
@@ -21,3 +26,18 @@ dist/
 /guest-list*
 /guests*
 /personal-links*
+# Documents, zip files and other archives, which can hold a guest list the privacy check can't read inside.
+*.pdf
+*.doc
+*.docx
+*.pages
+*.odt
+*.rtf
+*.zip
+*.7z
+*.rar
+*.gz
+*.tgz
+*.tar
+*.bz2
+*.xz

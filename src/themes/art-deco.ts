@@ -1,24 +1,24 @@
 import type { Theme } from './index';
 
-const navy = '#072E4D', tan = '#C8B396', cream = '#F9F8F3', deepNavy = '#041F36', darkTan = '#6E5638', mist = '#C4CDD2';
+const onyx = '#1A1A1F', deepOnyx = '#0F0F13', gold = '#CFAE6B', ivory = '#FCF9F1', bronze = '#76571F', pearl = '#E7E1D3';
 
-const dark = { background: navy, text: mist, title: tan, label: tan, ornament: tan, edge: tan, focus: tan, button: tan, buttonText: deepNavy, accent: tan };
+const dark = { background: onyx, text: pearl, title: gold, label: gold, ornament: gold, edge: gold, focus: gold, button: gold, buttonText: deepOnyx, accent: gold };
 
 const theme: Theme = {
   name: 'Art deco',
-  description: 'Navy, warm tan and cream, with fine deco corners. Formal and timeless.',
+  description: 'Onyx, champagne gold and ivory, with fine deco corners. Glamorous and formal.',
   grounds: {
-    light: { background: cream, text: navy, title: navy, label: navy, ornament: tan, edge: darkTan, focus: navy, button: navy, buttonText: cream, accent: navy },
+    light: { background: ivory, text: onyx, title: onyx, label: bronze, ornament: gold, edge: bronze, focus: onyx, button: onyx, buttonText: ivory, accent: bronze },
     dark,
-    deep: { ...dark, background: deepNavy },
+    deep: { ...dark, background: deepOnyx },
   },
   fonts: {
-    display: "'Cormorant Garamond Variable', Georgia, serif",
-    text: "'Lexend Variable', system-ui, sans-serif",
-    displayWeight: 450, textWeight: 400, strongWeight: 500,
+    display: "'Fraunces Variable', Georgia, serif",
+    text: "'Inter Variable', system-ui, sans-serif",
+    displayWeight: 350, textWeight: 400, strongWeight: 600,
   },
   ornament: 'deco',
   radius: '2px',
-  themeColor: navy,
+  themeColor: onyx,
 };
 export default theme;

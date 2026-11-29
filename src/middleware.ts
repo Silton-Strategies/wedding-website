@@ -1,48 +1,92 @@
 import { defineMiddleware } from 'astro:middleware';
 import { ensureSchema } from './lib/db';
-import { readSession, safeReturnPath } from './lib/auth';
+import { IN_PLACE, isAdminPath, isForeignPost, readSession, safeReturnPath, type Session } from './lib/auth';
 
-/** Pages anyone can reach: the sign-in door, a personal link's "Open your invitation" step, and lost link help. */
-const OPEN = [/^\/sign-in\/?$/, /^\/invitation\/[^/]+\/?$/, /^\/lost-link\/?$/, /^\/admin\/sign-in\/?$/];
+/** Addresses of the computer the site is being tried out on, where there is no https. */
+const LOCAL = ['localhost', '127.0.0.1', '[::1]'];
+
+/** A personal link's "Open your invitation" step, whose address holds the link's code. */
+const LINK_STEP = /^\/invitation\/[^/]+\/?$/;
+/** Pages anyone can reach: the sign-in doors, a personal link's "Open your invitation" step, lost link help and robots.txt. */
+const OPEN = [/^\/sign-in\/?$/, LINK_STEP, /^\/lost-link\/?$/, /^\/admin\/sign-in\/?$/, /^\/robots\.txt$/];
 
 /**
  * Every page goes through here before anything is shown. Without a valid sign-in, any address
  * answers with only the sign-in form, so no schedule, place or name reaches a browser that hasn't
- * been let in. Signing in there reloads the same address, which then shows the real page.
+ * been let in. Signing in there goes back to the same address, which then shows the real page.
  */
 export const onRequest = defineMiddleware(async (ctx, next) => {
   const url = ctx.url;
-  if (url.hostname.startsWith('www.')) {
-    return ctx.redirect(`${url.protocol}//${url.hostname.slice(4)}${url.pathname}${url.search}`, 301);
+  // Answers made here carry the same headers as every page, so a browser keeps none of them, not even a
+  // redirect. 308 keeps a form's method, where 301 would turn a sent form into a plain visit.
+  // Over plain http a password, a personal link's code and the sign-in cookie would cross the network
+  // unprotected, where anyone on the same Wi-Fi could read them, so every address goes to https first.
+  // On the host's own domain, Cloudflare passes plain http visits through unless "Always Use HTTPS" is on.
+  const protocol = LOCAL.includes(url.hostname) ? url.protocol : 'https:';
+  const host = url.hostname.startsWith('www.') ? url.hostname.slice(4) : url.hostname;
+  if (protocol !== url.protocol || host !== url.hostname) {
+    return withHeaders(moved(`${protocol}//${host}${url.pathname}${url.search}`, 308), false);
   }
 
-  await ensureSchema();
-  const session = await readSession(ctx.cookies, url);
+  // A form sent from another website (a trick page that posts to this one) is refused before it is read.
+  if (isForeignPost(ctx.request, url)) return withHeaders(new Response('This form can only be sent from this website.', { status: 403 }), false);
+
+  let session: Session | null;
+  try {
+    await ensureSchema();
+    session = await readSession(ctx.cookies, url);
+  } catch (err) {
+    // A personal link's address holds its code, and Cloudflare may store the address of a request with
+    // each log line it writes. Its first step only shows a button and needs no data, so it still shows
+    // when the database fails, and writes no log line. The button sends the code in the form, to an
+    // address without it, and a failure there is logged as usual.
+    if (LINK_STEP.test(url.pathname) && (ctx.request.method === 'GET' || ctx.request.method === 'HEAD')) {
+      ctx.locals.session = null;
+      return withHeaders(await next(), false);
+    }
+    // Astro shows the error page next and sends it through here again. That page reads no data, so it
+    // goes out with the same headers as every page instead of none.
+    if (ctx.routePattern !== '/500') throw err;
+    ctx.locals.session = null;
+    return withHeaders(await next(), false);
+  }
   ctx.locals.session = session;
 
   const isOpen = OPEN.some((re) => re.test(url.pathname));
-  const isAdmin = url.pathname.startsWith('/admin') && !isOpen;
+  const isAdmin = isAdminPath(url.pathname) && !isOpen;
   const isGet = ctx.request.method === 'GET' || ctx.request.method === 'HEAD';
   ctx.locals.returnTo = safeReturnPath(url.pathname + url.search);
 
   let res: Response;
   if (!session && /^\/sign-in\/?$/.test(url.pathname) && isGet) {
-    // Every address shows the form now, so this older door just points home.
-    return ctx.redirect('/', 301);
+    // Every address shows the form, so this older door just points home.
+    return withHeaders(moved('/', 302), false);
   } else if (isAdmin && session?.r !== 'admin') {
-    res = await next('/admin/sign-in/');
+    res = await next(`/admin/sign-in/?${IN_PLACE}`);
   } else if (!isOpen && !session) {
     // The form takes the place of the page at the same address, so the page itself is never sent.
-    res = await next('/sign-in/');
+    res = await next(`/sign-in/?${IN_PLACE}`);
   } else {
     res = await next();
   }
-  // Nothing here should be cached by a browser or shared device, or found by a search engine.
-  // A photo is the one exception: once signed in, the browser may keep its own copy for a week.
-  const photo = session && url.pathname.startsWith('/photos/') && res.headers.has('ETag');
-  if (!photo) res.headers.set('Cache-Control', 'no-store');
+  return withHeaders(res, !!session && url.pathname.startsWith('/photos/') && res.status === 200);
+});
+
+/** A redirect whose headers can still be added to, which a Response.redirect's can't. */
+const moved = (to: string, status: number) => new Response(null, { status, headers: { Location: to } });
+
+function withHeaders(res: Response, photo: boolean): Response {
+  // No page should be kept by a browser or shared device, or found by a search engine. A photo a
+  // signed-in browser has already loaded may be kept for an hour in that browser only, so pages open
+  // quickly. A sign-in ended from elsewhere (Sign everyone out, a new link) can't reach that copy, so
+  // the hour is as long as a photo outlives its sign-in. Signing out on the device itself asks the
+  // browser to drop it at once. A photo address without a sign-in gets the sign-in form, which must
+  // never be kept in the photo's place.
+  res.headers.set('Cache-Control', photo ? 'private, max-age=3600' : 'no-store');
   res.headers.set('X-Robots-Tag', 'noindex, nofollow');
-  res.headers.set('Referrer-Policy', 'no-referrer');
+  // Same-origin: the site's own forms carry its address, which the check above needs, and no
+  // address here, such as a personal link, is ever sent to another website.
+  res.headers.set('Referrer-Policy', 'same-origin');
   res.headers.set('X-Frame-Options', 'DENY');
   res.headers.set('X-Content-Type-Options', 'nosniff');
   res.headers.set('Strict-Transport-Security', 'max-age=31536000');
@@ -51,4 +95,4 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
     "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'; object-src 'none'",
   );
   return res;
-});
+}

@@ -1,0 +1,12 @@
+---
+/**
+ * Who guests should get in touch with, for the end of a sentence like "please get in touch with ___."
+ * When the hosts saved an email or phone number on the Settings page, it follows the names, so a guest
+ * who barely knows the family still has a way to reach them. Pages pass `reach` only to signed-in visitors.
+ */
+import { site } from '../lib/config';
+import type { Reach } from '../lib/contact';
+interface Props { reach?: Reach | null }
+const { reach } = Astro.props;
+---
+{site.contact}{reach && <>{' at '}{reach.href ? <a href={reach.href}>{reach.text}</a> : reach.text}</>}

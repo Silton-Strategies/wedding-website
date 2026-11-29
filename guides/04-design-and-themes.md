@@ -5,24 +5,25 @@ description: Use when someone wants to change how their event website looks, pic
 
 # Choose your look
 
-This guide helps you pick one of the four built-in looks for your site, or make your own from your invitation or colors you love.
+This guide helps you pick one of the five built-in looks for your site, or make your own from your invitation or colors you love.
 
-## The four built-in looks
+## The five built-in looks
 
 A look is called a theme. Each one sets the colors, the two fonts and the small decorations.
 
 | Theme name | Colors | Fonts | Feels like |
 | --- | --- | --- | --- |
-| `art-deco` | Navy, warm tan and cream, with fine deco corners | Cormorant Garamond for names, Lexend for reading | Formal and timeless |
+| `art-deco` | Onyx, champagne gold and ivory, with fine deco corners | Fraunces for names, Inter for reading | Glamorous and formal |
 | `classic-garden` | Ivory, sage and deep green | Fraunces for names, Source Sans 3 for reading | Warm, romantic and outdoorsy |
 | `modern-minimal` | Black and white, lots of space | Inter for everything | Simple and confident |
 | `bold-celebration` | Deep plum, coral and cream | Bricolage Grotesque for names, Inter for reading | Fun and full of energy |
+| `sea-glass` | Deep teal, sea glass and apricot, with a fine arch over each frame | Frank Ruhl Libre for names, Source Sans 3 for reading | Calm and warm |
 
 ## Pick a theme
 
-1. Open `event.config.ts` and find the line `theme: 'art-deco',`.
+1. Open `event.config.ts` and find the line that starts with `theme:`, like `theme: 'sea-glass',`.
 2. Change the name between the quotes to another theme from the table, like `theme: 'classic-garden',`.
-3. Save the change to GitHub. On Path A, your site updates a minute later. On Path B, run `npm run deploy`.
+3. Save the change to GitHub and merge it into main. On Path A, your site changes once you publish, by merging main into `live`, a few minutes later. On Path B, run `npm run deploy`.
 
 The theme names must match exactly. If one is misspelled, the deploy stops and lists the names you can use.
 
@@ -33,7 +34,7 @@ Each theme is one small file in `src/themes`. It has:
 - **Three grounds.** A ground is a background with the colors that sit on it. `light` is the main page. `dark` is the big welcome area at the top, the menu bar and every other event card. `deep` is the footer at the bottom.
 - **Nine color jobs on each ground,** besides the background itself. Reading text, titles, the small capital label above a heading, thin decorative lines, form borders and link underlines, the keyboard focus ring, buttons, button text, and the color of checkboxes.
 - **Two fonts.** One for names and headings (the display font) and one for reading (the text font).
-- **An ornament setting.** `deco` draws art deco corners, `simple` draws one thin line inside each frame, and `none` draws nothing.
+- **An ornament setting.** `deco` draws art deco corners, `arch` draws a thin double line with a rounded top, `simple` draws one thin line inside each frame, and `none` draws nothing.
 - **A corner roundness**, and the color the browser bar turns on phones.
 
 ## Make your own theme
@@ -62,8 +63,8 @@ Your AI assistant can make a new theme from almost anything: a photo of your pri
 
 - **Keep to two fonts.** One for names and headings, one for reading. More than two looks busy and makes pages slower.
 - **Use Fontsource.** Fontsource packages free fonts so your site serves them itself. Almost every Google Font is on Fontsource under the same name. Your site's security rules block fonts loaded from other websites, so a Google Fonts link pasted into a page won't work. Ask your AI assistant to install the Fontsource version instead.
-- **Choose a reading font that's easy on a phone**, with open letters and clear numbers. Lexend, Source Sans 3 and Inter are all good choices.
-- **Hebrew text** always uses Frank Ruhl Libre, whatever the theme.
+- **Choose a reading font that's easy on a phone**, with open letters and clear numbers. Source Sans 3 and Inter both come with the kit and are good choices.
+- **Hebrew text** marked with the class `hebrew` uses Frank Ruhl Libre, whatever the theme. See step 6 of [guide 5](05-accessibility.md).
 
 **Paste this to your AI assistant:**
 

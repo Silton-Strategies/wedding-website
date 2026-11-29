@@ -24,10 +24,17 @@ export interface EventItem {
   /** One or two sentences under the address. */
   note?: string;
   /**
-   * On: anyone with the shared guest password sees this event and can reply for it.
+   * On: anyone with the shared guest password sees this event.
    * Off: only households invited to it on the guest list see it.
    */
   public?: boolean;
+  /**
+   * On: someone who signed in with the shared password can also reply for this event, without a
+   * personal link. Nobody checks who sent those replies, so the admin page keeps them apart from
+   * the guest list totals. Good for a service the whole community is welcome at. One event at most,
+   * and it has to be public too.
+   */
+  openRsvp?: boolean;
   /**
    * On: the address is typed on the admin Settings page instead of in this file, and only
    * households invited to this event ever see it. Good for a dinner at someone's home.
@@ -39,15 +46,37 @@ export interface EventItem {
   livestream?: boolean;
 }
 
+/** A name in another script. Screen readers need lang to read it in the right voice. */
+export interface OtherName {
+  text: string;
+  /** The language tag, like 'ko' for Korean, 'zh-Hant' for Chinese in traditional characters, 'ar' for Arabic or 'hi' for Hindi. */
+  lang: string;
+  /** 'rtl' for a language written right to left, like Arabic, Farsi, Urdu or Yiddish. Leave out to let the browser tell. */
+  dir?: 'ltr' | 'rtl';
+}
+
 export interface EventConfig {
-  /** Which kind of site this is. It picks a few words, like "bar mitzvah" or "wedding". */
+  /** Marks the kit's sample settings. A deploy stops while it's here, so delete it once these settings are your own. */
+  sample?: boolean;
+  /** Which kit this site started from. The build checks it, and it changes nothing a guest sees. */
   kind: 'brit-mitzvah' | 'wedding' | 'other';
-  /** The name of the site, in the header, the browser tab and link previews. */
+  /** The name of the site, in the header and the browser tab once someone is signed in. */
   siteName: string;
-  /** The site name split over two lines on the sign-in page, like ["Avery’s", "Bat Mitzvah"]. */
+  /** The big words on the sign-in page, which anyone with the address can see. Leave out for "You’re invited". */
+  doorTitle?: string;
+  /**
+   * On: the sign-in page shows siteNameLines instead of doorTitle. Anyone who has the address, or
+   * sees a link to it, can then read the name, so it is off unless you choose it.
+   */
+  showNameOnDoor?: boolean;
+  /** The site name split over two lines for the sign-in page when showNameOnDoor is on, like ["Avery’s", "Bat Mitzvah"] or ["Jamie", "& Morgan"]. */
   siteNameLines?: [string, string];
-  /** The big hero on the home page: a line before the name, the name, and a line after. */
-  hero: { before: string; name: string; after: string };
+  /**
+   * The big hero on the home page: a line before the name, the name, and a line after. hebrewName is
+   * optional, a Hebrew name shown under the name in a Hebrew font, read right to left. otherName is
+   * optional too, a name in any script shown under that, like { text: '하늘', lang: 'ko' }.
+   */
+  hero: { before: string; name: string; hebrewName?: string; otherName?: OtherName; after: string };
   /** Who is hosting, as you'd sign a note. Used in "Only ___ see your answers." */
   hosts: string;
   /** Who guests should contact if something is wrong, like "Dana or Chris". */
@@ -69,7 +98,12 @@ export interface EventConfig {
   };
   /** Pick a look from src/themes. */
   theme: string;
-  /** The language most of the site is written in, as a code like "en" or "es". Screen readers use it to pick a voice. */
+  /**
+   * The language screen readers use for the whole page, as a code like "en". Leave it as "en". The
+   * site's own buttons, form questions, dates and times are always in US English, and the layout
+   * always runs left to right, so another code here makes screen readers read those English words
+   * in the wrong voice. Mark each phrase you write in another language on its own instead (guide 5).
+   */
   lang?: string;
   /** The small welcome line on the sign-in page, like "Welcome". */
   doorLabel?: string;
@@ -89,6 +123,8 @@ export { SLUG };
 export const SLUGS = site.events.map((e) => e.slug);
 export const eventBySlug = (slug: string) => site.events.find((e) => e.slug === slug);
 export const publicEvents = site.events.filter((e) => e.public);
+/** The one event the shared password form takes replies for, if any. */
+export const openRsvpEvent = site.events.find((e) => e.public && e.openRsvp);
 
 // Dates are built at noon UTC, so the weekday is right in every time zone.
 const at = (date: string) => new Date(`${date}T12:00:00Z`);
@@ -99,8 +135,11 @@ export const longDate = (date: string) => fmt(date, { weekday: 'long', month: 'l
 export const mediumDate = (date: string) => fmt(date, { month: 'long', day: 'numeric', year: 'numeric' });
 export const shortDate = (date: string) => fmt(date, { month: 'long', day: 'numeric' });
 
+// 12:00 AM and 12:00 PM are easy to mix up, so those two times are written out.
 export function clock(time: string): string {
   const [h, m] = time.split(':').map(Number);
+  if (m === 0 && h === 0) return 'midnight';
+  if (m === 0 && h === 12) return 'noon';
   const suffix = h >= 12 ? 'PM' : 'AM';
   return `${((h + 11) % 12) + 1}:${String(m).padStart(2, '0')} ${suffix}`;
 }
@@ -122,17 +161,11 @@ export function dateSpan(list = site.events): string {
 }
 
 /**
- * Guests stay signed in until two weeks after the last event, so nobody is locked out on the day
- * and the site quietly closes itself afterwards.
+ * Guests stay signed in until two weeks after the last event, so nobody is locked out on the day.
+ * The site stays open after that: a guest who signs in again with the password or a personal link
+ * gets a fresh sign-in that lasts two more days.
  */
 export const GUEST_UNTIL = (() => {
   const last = [...site.events.map((e) => e.date)].sort().pop() ?? site.rsvpBy;
   return at(last).getTime() + 14 * 86400_000;
 })();
-
-/** Plain words for the event kind, used in a few sentences. */
-export const words = {
-  'brit-mitzvah': { celebration: 'celebration' },
-  wedding: { celebration: 'wedding' },
-  other: { celebration: 'celebration' },
-}[site.kind];

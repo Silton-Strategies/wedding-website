@@ -11,13 +11,17 @@ const columnKey = (h: string) => h.trim().toLowerCase().replace(/[^a-z0-9]+/g, '
 
 /**
  * Reads CSV as exported from Google Sheets, Excel or Numbers: quoted fields, commas and line breaks
- * inside quotes, a byte order mark, and the semicolon lists that Excel writes in many countries.
+ * inside quotes, a byte order mark, the semicolon lists that Excel writes in many countries, and
+ * the tab-separated cells a spreadsheet gives when its rows are copied and pasted.
  */
-export function readSheet(text: string): { columns: string[]; rows: SheetRow[] } {
-  const s = text.replace(/^﻿/, '');
-  // Excel saves with semicolons where a comma is the decimal mark. A header with no commas tells us which it is.
+export function readSheet(text: string): { columns: string[]; rows: SheetRow[]; repeated: string[] } {
+  // One export can write "José" with é as one character and the next as e plus an accent. They look the same,
+  // so they are made the same, or a re-import would read the person as someone new.
+  const s = text.replace(/^﻿/, '').normalize('NFC');
+  // Excel saves with semicolons where a comma is the decimal mark, and a paste from a spreadsheet uses tabs.
+  // A header with no commas tells us which it is.
   const headerLine = s.split(/\r\n|\n|\r/).find((l) => l.trim()) ?? '';
-  const sep = !headerLine.includes(',') && headerLine.includes(';') ? ';' : ',';
+  const sep = headerLine.includes(',') ? ',' : headerLine.includes('\t') ? '\t' : headerLine.includes(';') ? ';' : ',';
   const records: string[][] = [];
   let row: string[] = [], cell = '', quoted = false, fresh = true;
   for (let i = 0; i < s.length; i++) {
@@ -36,19 +40,22 @@ export function readSheet(text: string): { columns: string[]; rows: SheetRow[] }
   if (cell || row.length) { row.push(cell); records.push(row); }
 
   const headAt = records.findIndex((r) => r.some((x) => x.trim()));
-  if (headAt < 0) return { columns: [], rows: [] };
+  if (headAt < 0) return { columns: [], rows: [], repeated: [] };
   // A blank header cell is a column the host never named, so its cells are left out rather than reported.
   const keys = records[headAt].map(columnKey);
+  // Two headers that read the same, like "party" and "Party", keep only the first column's cells.
+  const repeated = [...new Set(keys.filter((k, j) => k && keys.indexOf(k) !== j))];
   const rows: SheetRow[] = [];
   for (let i = headAt + 1; i < records.length; i++) {
     const r = records[i];
     if (!r.some((x) => x.trim())) continue;
     const cells: Record<string, string> = {};
-    keys.forEach((k, j) => { if (k && !(k in cells)) cells[k] = (r[j] ?? '').trim(); });
+    // The mark toCsv puts before a cell that starts like a formula comes off, so a downloaded sheet imports as it was.
+    keys.forEach((k, j) => { if (k && !(k in cells)) cells[k] = (r[j] ?? '').trim().replace(/^'(?=[\s\u00a0]*[=+\-@＝＋－＠])/, ''); });
     // Each record is one spreadsheet row, even when a quoted cell holds a line break, so this matches what the host sees.
     rows.push({ row: i + 1, cells });
   }
-  return { columns: [...new Set(keys.filter(Boolean))], rows };
+  return { columns: [...new Set(keys.filter(Boolean))], rows, repeated };
 }
 
 /** The sheet as plain records, one per non-blank row. */
@@ -59,6 +66,8 @@ export function parseCsv(text: string): Record<string, string>[] {
 /**
  * Spreadsheet-safe CSV. A cell that starts like a formula (=, +, -, @, a tab, or the same after
  * spaces) is kept as plain text, so a guest's note can never run as a formula in Excel or Sheets.
+ * A phone number like +1 555-0100 gets the mark too, because Excel reads it as a sum and shows a
+ * number or an error in its place. readSheet takes the mark off again when the file is imported.
  */
 export function toCsv(rows: (string | number | null | undefined)[][]): string {
   const cell = (v: string | number | null | undefined) => {
@@ -71,69 +80,258 @@ export function toCsv(rows: (string | number | null | undefined)[][]): string {
 
 /** A Y in an event column, as people type it. */
 export const yes = (v: string | undefined) => /^(y|yes|1|true|x)$/i.test((v ?? '').trim());
+/** An N in an event column, as people type it. A blank cell means not invited too. */
+const no = (v: string | undefined) => /^(n|no|0|false|)$/i.test((v ?? '').trim());
 
 /**
- * A name for a household when the sheet leaves household_name empty: one person by full name,
- * two by first names, and three or more (or a family listed only by size) as "The ___ family".
+ * A name for a household when the sheet leaves household_name empty: one person by full name, two by
+ * first names, and three or more (or a family listed only by size) as "The Lee family". When their last
+ * names differ it is "The Park and Ellis families", and when nobody has a last name it lists first names.
+ * A family listed by size with no names at all is "Household H003", which the home page doesn't use as a greeting.
  */
-export function householdName(members: { first?: string; last?: string }[], family: boolean): string {
+export function householdName(members: { first?: string; last?: string }[], family: boolean, id = ''): string {
   const people = members.filter((m) => m.first);
-  // A family row has no first name but may still carry the last name, so look past the named people for it.
-  const last = people.find((m) => m.last)?.last ?? members.find((m) => m.last)?.last ?? '';
   const full = (m: { first?: string; last?: string }) => [m.first, m.last].filter(Boolean).join(' ');
+  const list = (names: string[]) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
   if (!family && people.length === 1) return full(people[0]);
   if (!family && people.length === 2) {
+    const last = people[0].last;
     return last && people[0].last === people[1].last ? `${people[0].first} and ${people[1].first} ${last}` : `${full(people[0])} and ${full(people[1])}`;
   }
-  return `The ${last || people[0]?.first || 'Guest'} family`;
+  // A family row has no first name but may still carry the last name, so look past the named people for it.
+  const lasts = [...new Set((people.length ? people : members).map((m) => (m.last ?? '').trim()).filter(Boolean))];
+  if (!lasts.length) lasts.push(...[...new Set(members.map((m) => (m.last ?? '').trim()).filter(Boolean))]);
+  if (lasts.length === 1) return `The ${lasts[0]} family`;
+  if (lasts.length > 1) return `The ${list(lasts)} families`;
+  return people.length ? list(people.map((m) => m.first!)) : unnamedHousehold(id);
 }
 
+/** The name of a household the sheet gives no name at all. */
+export const unnamedHousehold = (id: string) => (id ? `Household ${id}` : 'Your household');
+/** Whether a name is the one unnamedHousehold made, which says nothing a guest would want to be greeted by. */
+export const isUnnamedHousehold = (name: string) => /^Household \S+$|^Your household$/.test(name.trim());
+
 /** Names and contacts as people type them differently from one visit to the next. */
-export const normName = (v: string | null | undefined) => (v ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+export const normName = (v: string | null | undefined) => (v ?? '').normalize('NFC').trim().toLowerCase().replace(/\s+/g, ' ');
 export const normEmail = (v: string | null | undefined) => (v ?? '').trim().toLowerCase();
 export const normPhone = (v: string | null | undefined) => (v ?? '').replace(/\D/g, '');
+/**
+ * A phone number's digits without the zeros in front, or '' when fewer than 7 are left. A leading 0 is how many
+ * countries write a number at home (052 in Israel, 020 in London) and 00 starts an international call, so
+ * without them "020 7946 0123" and "+44 20 7946 0123" end the same way. Fewer than 7 digits, like "12", can't be called.
+ */
+export const phoneDigits = (v: string | null | undefined) => {
+  const digits = normPhone(v).replace(/^0+/, '');
+  return digits.length >= 7 ? digits : '';
+};
+/** The words of a name, without the ones many households share, so "Pat Lee" and "Pat and Sam Lee" share pat and lee. */
+const nameWords = (v: string | null | undefined) => new Set(normName(v).split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 1 && !['and', 'the', 'family', 'household'].includes(w)));
+export const shareAName = (a: string | null | undefined, b: string | null | undefined) => {
+  const words = nameWords(a);
+  return [...nameWords(b)].some((w) => words.has(w));
+};
+/**
+ * Whether two phone numbers are one number written two ways, with or without a country code or the leading
+ * 0. One must end with the digits of the other. When the shorter has 9 digits or more, that is a whole number
+ * and enough on its own. A shorter one, like 555-0142 typed without its area code or an 8-digit number from
+ * Singapore, can belong to two families in different places, so the names must share a word too.
+ */
+export function samePhone(a: { name: string; phone: string | null }, b: { name: string; phone: string | null }): boolean {
+  const [x, y] = [phoneDigits(a.phone), phoneDigits(b.phone)].sort((m, n) => m.length - n.length);
+  if (!x || !y.endsWith(x)) return false;
+  return x.length >= 9 || shareAName(a.name, b.name);
+}
+/** Whether a phone number matches a later reply on its own, whatever name that reply gives (samePhone). */
+export const phoneMatchesAlone = (v: string | null | undefined) => phoneDigits(v).length >= 9;
+/** Numbers that might be one number share their last 7 digits, so only those few are compared. */
+const phoneBucket = (v: string | null | undefined) => phoneDigits(v).slice(-7);
 
 /**
- * Marks which shared-password replies count, given the rows newest first. A newer reply replaces an
- * older one only when both the name and the email or phone match, so typing someone else's email
- * can't quietly replace that person's answer.
+ * Marks which shared-password replies count, given the rows newest first. Guests are told to send the
+ * form again to change their reply, so a newer reply counts in place of an older one when it has the same
+ * email, the same phone (samePhone), or came from the same sign-in under a name that shares a word with the
+ * older one's. A sign-in is one browser, so that catches a guest who replies again with a number too short
+ * to match, while someone else replying from the same phone under their own name is counted on their own.
+ * A name often changes between visits ("Pat Lee", then "Pat and Sam Lee"), so names alone never match.
+ * Anyone with the password could type someone else's email, so the older reply is kept and `replacedBy`
+ * names the newer one, which lets the host spot a reply that replaced someone else's.
  */
-export function markLatest<T extends { name: string; email: string | null; phone: string | null }>(newestFirst: T[]): (T & { latest: number })[] {
-  const seen = new Set<string>();
+export function markLatest<T extends { name: string; email: string | null; phone: string | null; sign_in?: string | null }>(newestFirst: T[]): (T & { latest: number; replacedBy: T | null })[] {
+  // Each reply seen so far, by email, sign-in and phone, with the newest reply its chain counts as.
+  const byEmail = new Map<string, T>();
+  const bySignIn = new Map<string, { row: T; head: T }[]>();
+  const byPhone = new Map<string, { row: T; head: T }[]>();
   return newestFirst.map((o) => {
-    const name = normName(o.name);
-    const keys = [normEmail(o.email) && `e:${normEmail(o.email)}`, normPhone(o.phone) && `p:${normPhone(o.phone)}`]
-      .filter(Boolean).map((k) => `${k}|${name}`);
-    const latest = keys.every((k) => !seen.has(k)) ? 1 : 0;
-    keys.forEach((k) => seen.add(k));
-    return { ...o, latest };
+    const email = normEmail(o.email);
+    const bucket = phoneBucket(o.phone);
+    const newer = (email ? byEmail.get(email) : undefined)
+      ?? (bucket ? byPhone.get(bucket)?.find((x) => samePhone(x.row, o))?.head : undefined)
+      ?? (o.sign_in ? bySignIn.get(o.sign_in)?.find((x) => shareAName(x.row.name, o.name))?.head : undefined)
+      ?? null;
+    const head = newer ?? o;
+    if (email && !byEmail.has(email)) byEmail.set(email, head);
+    if (bucket) byPhone.set(bucket, [...(byPhone.get(bucket) ?? []), { row: o, head }]);
+    if (o.sign_in) bySignIn.set(o.sign_in, [...(bySignIn.get(o.sign_in) ?? []), { row: o, head }]);
+    return { ...o, latest: newer ? 0 : 1, replacedBy: newer };
   });
 }
 
-export interface ExistingPerson { id: string; household_id: string; first: string; last: string; plus_one_of: string | null; status: string }
+export interface ExistingPerson { id: string; household_id: string; first: string; last: string; plus_one_of: string | null; status: string; is_child?: number }
 export interface PlannedPerson {
-  id: string; row: number; first: string; last: string; isChild: boolean; plusOnes: number;
+  /** `isChild` and `plusOnes` are null when the sheet has no column for them, so what's saved stays as it is. */
+  id: string; row: number; first: string; last: string; isChild: boolean | null; plusOnes: number | null;
   status: 'invited' | 'uninvited'; cells: Record<string, string>;
 }
 export interface PlannedHousehold {
-  id: string; name: string; email: string; phone: string; group: string;
+  /** `email`, `phone` and `group` are null when the sheet has no column for them, so what's saved stays as it is. */
+  id: string; name: string; email: string | null; phone: string | null; group: string | null;
   status: 'invited' | 'uninvited'; headcount: number | null; people: PlannedPerson[];
   /** People already in this household who aren't anywhere in the sheet now. */
   dropped: ExistingPerson[];
 }
 
 const uninvited = (v: string | undefined) => /^uninvited$/i.test((v ?? '').trim());
+const knownStatus = (v: string | undefined) => /^(invited|uninvited)?$/i.test((v ?? '').trim());
 const MAX_PLACES = 20;
+/** The site names a guest someone brings `<person_id>-g1`, `-g2` and so on, so a listed person can't have such an id. */
+export const looksLikeGuestId = (id: string) => /-g\d+$/i.test(id);
+
+export interface ImportPlan {
+  households: PlannedHousehold[];
+  /** Rows that were skipped, and other things worth knowing. The rest of the sheet still imports. */
+  problems: string[];
+  /** Anything here stops the whole import, because going ahead could hand one guest's answers to someone else. */
+  blockers: string[];
+  /** People whose person_id moves them to another household. Their old answers are cleared. */
+  moves: { id: string; name: string; from: string; to: string }[];
+  /** People whose person_id stays but whose name changed. They keep their answers. */
+  renames: { id: string; from: string; to: string }[];
+  /** Households now listed by size whose named people become numbered places, like Guest 1. */
+  toCounted: { id: string; names: string[] }[];
+  /** Columns the sheet leaves out whose saved values are kept as they are. */
+  absent: string[];
+}
+
+/**
+ * Households whose id changed in the sheet while their people kept theirs, such as 001 turned into 1 by a
+ * spreadsheet or H1 tidied into H001. A household counts as renamed when every person invited in it is
+ * listed under one new household id with the same name as before, nobody from another household is listed
+ * there, and its old id is gone from the sheet. A changed name too could be someone else given that id, so
+ * that case is left to the checks for a person_id reused in another household. It keeps its link, reply and note, where moving each person would clear them all.
+ */
+export function householdRenames(rows: SheetRow[], existing: ExistingPerson[], names: Map<string, string> = new Map()): { from: string; to: string }[] {
+  const sheetHids = new Set(rows.map((r) => r.cells.household_id ?? '').filter(Boolean));
+  const usedHids = new Set(existing.map((p) => p.household_id));
+  const where = new Map<string, Set<string>>();
+  const named = new Map<string, string>();
+  for (const r of rows) {
+    const { household_id: hid, person_id: id, first } = r.cells;
+    if (!hid || !id || !first) continue;
+    named.set(id, `${normName(first)}\u0000${normName(r.cells.last)}`);
+    const set = where.get(id) ?? new Set<string>();
+    set.add(hid);
+    where.set(id, set);
+  }
+  const homeOf = (id: string) => {
+    const set = where.get(id);
+    return set && set.size === 1 ? [...set][0] : null;
+  };
+  const byHousehold = new Map<string, ExistingPerson[]>();
+  for (const p of existing) {
+    if (p.plus_one_of) continue;
+    byHousehold.set(p.household_id, [...(byHousehold.get(p.household_id) ?? []), p]);
+  }
+  const personById = new Map(existing.map((p) => [p.id, p]));
+  // For each household id in the sheet, the saved households its listed people come from.
+  const sources = new Map<string, Set<string>>();
+  for (const [id, hids] of where) {
+    const p = personById.get(id);
+    if (!p) continue;
+    for (const hid of hids) sources.set(hid, (sources.get(hid) ?? new Set<string>()).add(p.plus_one_of ? '' : p.household_id));
+  }
+  const found = new Map<string, string>();
+  const targets = new Map<string, number>();
+  for (const [from, people] of byHousehold) {
+    if (sheetHids.has(from)) continue;
+    const invited = people.filter((p) => p.status === 'invited');
+    if (!invited.length) continue;
+    const homes = new Set(invited.map((p) => homeOf(p.id)));
+    if (homes.size !== 1) continue;
+    const to = [...homes][0];
+    if (!to || usedHids.has(to)) continue;
+    if (invited.some((p) => named.get(p.id) !== `${normName(p.first)}\u0000${normName(p.last)}`)) continue;
+    // Someone listed there who is already in another household makes it a mix of households, not one renamed.
+    if ((sources.get(to)?.size ?? 0) !== 1) continue;
+    found.set(from, to);
+    targets.set(to, (targets.get(to) ?? 0) + 1);
+  }
+  // A family listed by size has no person_ids to follow. It counts as renamed when its new id is the saved one
+  // with the zeros a spreadsheet takes off (003 into 3), and its last name, or its household_name, and its
+  // number of places are the same, so the family keeps its link and its reply instead of being added twice.
+  for (const r of rows) {
+    const { household_id: to = '', first, last = '', household_name: name = '' } = r.cells;
+    const size = Math.floor(Number(r.cells.family_size) || 0);
+    if (!to || first || size <= 0 || usedHids.has(to)) continue;
+    const from = [...byHousehold].filter(([hid, people]) => {
+      if (hid === to || sheetHids.has(hid) || found.has(hid) || withoutZeros(hid) !== withoutZeros(to)) return false;
+      const places = people.filter((p) => p.status === 'invited');
+      const sameName = normName(last) ? normName(last) === normName(places[0]?.last) : !!normName(name) && normName(name) === normName(names.get(hid));
+      return places.length === Math.min(size, MAX_PLACES) && places.every((p) => placeNumber(p) > 0) && sameName;
+    });
+    if (from.length !== 1) continue;
+    found.set(from[0][0], to);
+    targets.set(to, (targets.get(to) ?? 0) + 1);
+  }
+  return [...found].filter(([, to]) => targets.get(to) === 1).map(([from, to]) => ({ from, to }));
+}
+
+/** An id with the zeros taken off the front of each number in it, the way a spreadsheet turns 003 into 3. */
+const withoutZeros = (id: string) => id.replace(/(^|\D)0+(?=\d)/g, '$1');
+/** The number of a family's numbered place, like 2 for Guest 2, or 0 for anyone listed by name. */
+export const placeNumber = (p: { first: string }) => Number(/^Guest (\d+)$/.exec(p.first)?.[1] ?? 0);
 
 /**
  * Works out who each row is. A person_id in the sheet wins. A row without one keeps the id of the
- * person with the same first and last name already in that household, so sorting the sheet never
- * hands one guest's answers to another. Only someone new gets a fresh number.
+ * person with the same first and last name already in that household, so sorting the sheet doesn't
+ * hand one guest's answers to another. Two people with the same name in one household can only be
+ * told apart by their person_ids, so leaving those blank stops the import. Only someone new gets a
+ * fresh number.
  */
-export function planImport(rows: SheetRow[], existing: ExistingPerson[]): { households: PlannedHousehold[]; problems: string[] } {
+export function planImport(rows: SheetRow[], existing: ExistingPerson[], eventKeys: string[] = []): ImportPlan {
   const problems: string[] = [];
+  const blockers: string[] = [];
+  const moves: ImportPlan['moves'] = [];
+  const renames: ImportPlan['renames'] = [];
+  const toCounted: ImportPlan['toCounted'] = [];
+  const oddStatus: { row: number; value: string }[] = [];
+  // Cells the site reads one way though the host may have meant another, reported together after the rows.
+  const odd: OddCell[] = [];
+  const noteOdd = (kind: OddCell['kind'], row: number, column: string, value: string, read: string) => odd.push({ kind, row, column, value: value.trim(), read });
+  // A trimmed copy of the sheet may leave out a column. Its blank cells would otherwise wipe what's saved.
+  const has = (k: string) => rows.some((r) => k in r.cells);
+  const familyRow = (r: SheetRow) => !r.cells.first && Math.floor(Number(r.cells.family_size) || 0) > 0;
+  // children only means something for a family listed by size, so a sheet of named people needn't have it.
+  const absent = ['email', 'phone', 'group', 'adult_or_child', 'plus_ones_allowed', 'children']
+    .filter((k) => rows.length && !has(k) && !(k === 'group' && has('side')) && (k !== 'children' || rows.some(familyRow)));
+  // A sheet in someone's own layout, with "First Name" or "Name" in place of first, would skip every row one by one.
+  const needed = ['household_id', ...(has('family_size') ? [] : ['first'])].filter((k) => rows.length && !has(k));
+  if (needed.length) blockers.push(`The sheet has no ${needed.join(' or ')} column, so no row says who a guest is. The header row needs household_id, first and last, or family_size for a family listed by size, spelled as in the sheet template. Fix the header row, or copy your guests into the template.`);
+  const skipped: number[] = [];
+  const known = new Map(existing.map((p) => [p.id, p]));
+  const full = (first: string, last: string) => [first, last].filter(Boolean).join(' ');
   const taken = new Set(existing.map((p) => p.id));
   const claimed = new Map<string, number>();
+  /** Who each typed person_id belongs to in this sheet, to tell a repeated row from two people sharing an id. */
+  const claimedBy = new Map<string, { hid: string; first: string; last: string }>();
+  // Grouped once, because a long guest list would otherwise be searched again for every household.
+  const listedIn = new Map<string, ExistingPerson[]>();
+  for (const p of existing) {
+    if (p.plus_one_of) continue;
+    const list = listedIn.get(p.household_id);
+    if (list) list.push(p);
+    else listedIn.set(p.household_id, [p]);
+  }
+  const blankNames = new Map<string, number[]>();
   type Draft = Omit<PlannedPerson, 'id'> & { id: string | null };
   const drafts = new Map<string, { rows: SheetRow[]; people: Draft[]; family: number | null }>();
 
@@ -142,52 +340,130 @@ export function planImport(rows: SheetRow[], existing: ExistingPerson[]): { hous
     const hid = c.household_id ?? '';
     const size = Math.floor(Number(c.family_size) || 0);
     if (!hid || (!c.first && size <= 0)) {
-      problems.push(`Row ${r.row} needs a household_id and a first name (or a family_size), so it was skipped.`);
+      skipped.push(r.row);
       continue;
     }
     const h = drafts.get(hid) ?? { rows: [], people: [], family: null };
-    const status = uninvited(c.status) ? 'uninvited' : 'invited';
+    // Only blank or invited counts as invited, so a status like "declined" or "removed" never adds someone by mistake.
+    if (!knownStatus(c.status)) oddStatus.push({ row: r.row, value: c.status.trim() });
+    const status = knownStatus(c.status) && !uninvited(c.status) ? 'invited' : 'uninvited';
+    for (const k of eventKeys) if (k in c && !yes(c[k]) && !no(c[k])) noteOdd('event', r.row, k, c[k], 'not invited');
+    const ageCell = c.adult_or_child ?? '';
+    const ageKnown = /^(adults?|child(ren)?|kids?|)$/i.test(ageCell.trim());
     if (!c.first) {
       // One row for a family listed without names: it becomes numbered places that answer with a count.
       const places = Math.min(size, MAX_PLACES);
-      const ids = Array.from({ length: places }, (_, n) => `${hid}-${n + 1}`);
+      // A family's places are numbered after its household_id. One whose id changed since keeps the numbers
+      // its places have, so their answers stay with them.
+      const prefixes = new Set((listedIn.get(hid) ?? []).filter((p) => placeNumber(p)).map((p) => p.id.replace(/-\d+$/, '')));
+      const prefix = prefixes.size === 1 ? [...prefixes][0] : hid;
+      const ids = Array.from({ length: places }, (_, n) => `${prefix}-${n + 1}`);
       const clash = ids.find((id) => claimed.has(id));
       if (clash) {
         problems.push(`Row ${r.row} lists a family whose numbered places are already used by row ${claimed.get(clash)}, so row ${r.row} was skipped.`);
         continue;
       }
+      // A numbered place can carry the id of someone who has since moved to another household. Taking it
+      // over would bring that person and their answers into this family.
+      const elsewhere = ids.map((id) => known.get(id)).find((p) => p && (p.household_id !== hid || p.plus_one_of));
+      if (elsewhere) {
+        blockers.push(`Row ${r.row} lists a family in household ${hid}, which numbers its places ${ids[0]} to ${ids[ids.length - 1]}. But ${elsewhere.id} is already ${full(elsewhere.first, elsewhere.last) || 'a guest someone is bringing'} in household ${elsewhere.household_id}. Give this family a household_id nobody has used, or list its people by name.`);
+        continue;
+      }
+      const named = ids.map((id) => known.get(id)).filter((p): p is ExistingPerson => !!p && !/^Guest \d+$/.test(p.first));
+      if (named.length) toCounted.push({ id: hid, names: named.map((p) => full(p.first, p.last)) });
+      if (size > MAX_PLACES) problems.push(`Row ${r.row} has a family_size of ${size}, but a family listed by size can have at most ${MAX_PLACES} places, so it gets ${MAX_PLACES}. List a bigger family by name, or as two households.`);
       const kids = c.children === undefined || c.children === '' ? null : Math.max(0, Math.min(places, Math.floor(Number(c.children) || 0)));
+      // A family whose sheet gives no number of children keeps the places saved as children, so a trimmed sheet
+      // or a cleared cell can't turn a child who said yes into an adult on the caterer's list.
+      const saved = ids.map((id) => known.get(id)).map((p) => (p && p.household_id === hid && !p.plus_one_of ? p : undefined));
+      const savedKids = saved.filter((p) => p?.is_child).length;
+      const keepAges = kids === null && (absent.includes('children') || savedKids > 0);
+      if (kids === null && !absent.includes('children') && savedKids) problems.push(`Row ${r.row} leaves children empty for household ${hid}, which has ${plural(savedKids, 'child', 'children')} saved, so ${savedKids === 1 ? 'that place stays a child' : 'those places stay children'}. If none of the family are children, put 0.`);
+      if (kids !== null && !/^\d+$/.test(c.children)) noteOdd('children', r.row, 'children', c.children, plural(kids, 'child', 'children'));
+      else if (kids !== null && Number(c.children) > places) noteOdd('children', r.row, 'children', c.children, `${kids}, the family’s size`);
+      if (kids === null && !keepAges && !absent.includes('adult_or_child') && !ageKnown) noteOdd('age', r.row, 'adult_or_child', ageCell, /child|kid/i.test(ageCell) ? 'children' : 'adults');
       ids.forEach((id, n) => {
         claimed.set(id, r.row);
         // The last places are the children, so a family that says "2 of 4 coming" counts the adults first.
-        const isChild = kids === null ? /child|kid/i.test(c.adult_or_child ?? '') : n >= places - kids;
+        const isChild = kids !== null ? n >= places - kids : (keepAges && saved[n]) || absent.includes('adult_or_child') ? null : /child|kid/i.test(c.adult_or_child ?? '');
         h.people.push({ id, row: r.row, first: `Guest ${n + 1}`, last: c.last ?? '', isChild, plusOnes: 0, status, cells: c });
       });
-      h.family = size;
+      h.family = places;
     } else {
       const id = c.person_id || null;
-      if (id && claimed.has(id)) {
-        problems.push(`Rows ${claimed.get(id)} and ${r.row} both use the person_id ${id}, so row ${r.row} was skipped. Each person needs their own person_id.`);
+      if (id && looksLikeGuestId(id)) {
+        blockers.push(`Row ${r.row} uses the person_id ${id}. Ids ending in -g and a number are kept for the guests people name in their replies, so give this row a person_id that ends another way.`);
         continue;
       }
-      if (id) claimed.set(id, r.row);
+      if (!id) {
+        const nameKey = `${hid}\u0000${normName(c.first)}\u0000${normName(c.last)}`;
+        blankNames.set(nameKey, [...(blankNames.get(nameKey) ?? []), r.row]);
+      }
+      if (id && claimed.has(id)) {
+        const before = claimedBy.get(id);
+        // A copied row with the same name is the same person listed twice. Two names under one id would hand
+        // one person's answers to the other, whichever row came first.
+        if (before && before.hid === hid && normName(before.first) === normName(c.first) && normName(before.last) === normName(c.last ?? '')) {
+          problems.push(`Rows ${claimed.get(id)} and ${r.row} both list ${full(c.first, c.last ?? '')} with the person_id ${id}, so row ${r.row} was skipped as a copy.`);
+        } else {
+          const them = before ? `${full(before.first, before.last)} in household ${before.hid}` : 'a numbered place in a family listed by size';
+          blockers.push(`Rows ${claimed.get(id)} and ${r.row} both use the person_id ${id}, for ${them} and for ${full(c.first, c.last ?? '')} in household ${hid}. Only one of them can keep that id and its answers. Give the other a person_id nobody has used.`);
+        }
+        continue;
+      }
+      if (id) {
+        claimed.set(id, r.row);
+        claimedBy.set(id, { hid, first: c.first, last: c.last ?? '' });
+      }
+      const was = id ? known.get(id) : undefined;
+      if (was?.plus_one_of) {
+        blockers.push(`Row ${r.row} uses the person_id ${id}, which belongs to a guest someone named in their reply. Give this row its own person_id.`);
+      } else if (was) {
+        const sameName = normName(was.first) === normName(c.first) && normName(was.last) === normName(c.last ?? '');
+        if (was.household_id !== hid && !sameName) {
+          blockers.push(`Row ${r.row} gives the person_id ${id} to ${full(c.first, c.last ?? '')} in household ${hid}, but ${id} is ${full(was.first, was.last)} in household ${was.household_id}. Give ${c.first} a new person_id, or fix the name if it’s the same person.`);
+        } else if (was.household_id !== hid) {
+          moves.push({ id: was.id, name: full(was.first, was.last), from: was.household_id, to: hid });
+        } else if (!sameName) {
+          renames.push({ id: was.id, from: full(was.first, was.last), to: full(c.first, c.last ?? '') });
+        }
+      }
+      const plusCell = c.plus_ones_allowed ?? '';
+      const plusOnes = absent.includes('plus_ones_allowed') ? null : Math.max(0, Math.min(3, Math.floor(Number(plusCell) || 0)));
+      if (plusOnes !== null && plusCell && !/^\d+$/.test(plusCell)) noteOdd('plus', r.row, 'plus_ones_allowed', plusCell, plural(plusOnes, 'guest', 'guests'));
+      else if (plusOnes !== null && Number(plusCell) > 3) noteOdd('plus', r.row, 'plus_ones_allowed', plusCell, '3 guests, the most one person may bring');
+      if (!absent.includes('adult_or_child') && !ageKnown) noteOdd('age', r.row, 'adult_or_child', ageCell, /child|kid/i.test(ageCell) ? 'a child' : 'an adult');
       h.people.push({
-        id, row: r.row, first: c.first, last: c.last ?? '', isChild: /child|kid/i.test(c.adult_or_child ?? ''),
-        plusOnes: Math.max(0, Math.min(3, Math.floor(Number(c.plus_ones_allowed) || 0))), status, cells: c,
+        id, row: r.row, first: c.first, last: c.last ?? '', isChild: absent.includes('adult_or_child') ? null : /child|kid/i.test(ageCell),
+        plusOnes, status, cells: c,
       });
     }
     h.rows.push(r);
     drafts.set(hid, h);
   }
+  if (skipped.length && !needed.length) {
+    problems.unshift(`${rowList(skipped)} ${skipped.length === 1 ? 'needs' : 'need'} a household_id and a first name (or a family_size), so ${skipped.length === 1 ? 'it was' : 'they were'} skipped.`);
+  }
+  for (const [nameKey, at] of blankNames) {
+    if (at.length < 2) continue;
+    const hid = nameKey.split('\u0000')[0];
+    const r = rows.find((x) => x.row === at[0])!;
+    const which = at.length === 2 ? `Rows ${at[0]} and ${at[1]} both list` : `Rows ${at.slice(0, -1).join(', ')} and ${at[at.length - 1]} all list`;
+    blockers.push(`${which} ${full(r.cells.first, r.cells.last ?? '')} in household ${hid} without a person_id, so the site can’t tell them apart, and sorting the sheet could swap their answers. Give each of them their own person_id. If they’ve replied already, download the guest list sheet on the Guest list page to see which person_id is whose.`);
+  }
 
   // Blank ids are filled only after every typed id is known, so a new number never takes one that a later row uses.
   const households: PlannedHousehold[] = [];
+  /** Households the site makes person_ids for, from their household_id. */
+  const madeFor = new Set([...drafts].filter(([, h]) => h.family).map(([hid]) => hid));
   for (const [hid, h] of drafts) {
-    const mine = existing.filter((p) => p.household_id === hid && !p.plus_one_of);
+    const mine = listedIn.get(hid) ?? [];
     for (const p of h.people) {
       if (p.id) continue;
       const match = mine.find((e) => !claimed.has(e.id) && normName(e.first) === normName(p.first) && normName(e.last) === normName(p.last));
       let id = match?.id;
+      if (!id) madeFor.add(hid);
       for (let n = 1; !id; n++) if (!taken.has(`${hid}-${n}`) && !claimed.has(`${hid}-${n}`)) id = `${hid}-${n}`;
       claimed.set(id, p.row);
       p.id = id;
@@ -196,16 +472,74 @@ export function planImport(rows: SheetRow[], existing: ExistingPerson[]): { hous
     const people = h.people as PlannedPerson[];
     households.push({
       id: hid,
-      name: cells.find((m) => m.household_name)?.household_name || householdName(cells, Boolean(h.family)),
-      email: cells.find((m) => m.email)?.email ?? '',
-      phone: cells.find((m) => m.phone)?.phone ?? '',
-      group: cells.find((m) => m.group)?.group || cells.find((m) => m.side)?.side || '',
+      name: cells.find((m) => m.household_name)?.household_name || householdName(cells, Boolean(h.family), hid),
+      email: absent.includes('email') ? null : cells.find((m) => m.email)?.email ?? '',
+      phone: absent.includes('phone') ? null : cells.find((m) => m.phone)?.phone ?? '',
+      group: absent.includes('group') ? null : cells.find((m) => m.group)?.group || cells.find((m) => m.side)?.side || '',
       status: people.every((p) => p.status === 'uninvited') ? 'uninvited' : 'invited',
       headcount: h.family,
       people,
       dropped: [],
     });
   }
-  for (const h of households) h.dropped = existing.filter((p) => p.household_id === h.id && !p.plus_one_of && !claimed.has(p.id));
-  return { households, problems };
+  for (const h of households) h.dropped = (listedIn.get(h.id) ?? []).filter((p) => !claimed.has(p.id));
+  // An id like 1-1 reads as a date to a spreadsheet, which changes it the next time the sheet is saved. Only a
+  // household new to the guest list is named, because changing the id of one that has a link could cost it its reply.
+  const digitsOnly = [...drafts.keys()].filter((hid) => madeFor.has(hid) && /^\d+$/.test(hid) && !listedIn.has(hid));
+  if (digitsOnly.length) {
+    const one = digitsOnly.length === 1;
+    problems.push(`${one ? 'Household' : 'Households'} ${rowListOf(digitsOnly)} ${one ? 'has a household_id' : 'have household_ids'} made only of digits. The person_ids the site makes from ${one ? 'it' : 'them'}, like ${digitsOnly[0]}-1, look like dates to a spreadsheet, which can change them when the sheet is saved, and a spreadsheet can turn 001 into 1. Before you send any links, put a letter at the start, like H${digitsOnly[0]}.`);
+  }
+  if (oddStatus.length) {
+    const where = oddStatus.length === 1 ? `Row ${oddStatus[0].row} has` : `Rows ${oddStatus.slice(0, -1).map((o) => o.row).join(', ')} and ${oddStatus[oddStatus.length - 1].row} have`;
+    const values = [...new Set(oddStatus.map((o) => `“${o.value}”`))].join(', ');
+    problems.push(`${where} a status the site doesn’t know (${values}), so ${oddStatus.length === 1 ? 'that person is' : 'those people are'} treated as uninvited and won’t count. The status column takes invited, uninvited or a blank.`);
+  }
+  problems.push(...oddCells(odd));
+  return { households, problems, blockers, moves, renames, toCounted, absent };
+}
+
+interface OddCell { kind: 'event' | 'plus' | 'age' | 'children'; row: number; column: string; value: string; read: string }
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+const HOW_TO_FILL: Record<OddCell['kind'], string> = {
+  event: 'Event columns take Y or N.',
+  plus: 'plus_ones_allowed takes a number from 0 to 3.',
+  age: 'adult_or_child takes adult or child.',
+  children: 'children takes how many of the family are children, as a number.',
+};
+
+/** "1", "1 and 2", or "1, 2, 3, 4, 5, 6 and 20 more". */
+function rowListOf(ids: string[]): string {
+  if (ids.length === 1) return ids[0];
+  if (ids.length <= 8) return `${ids.slice(0, -1).join(', ')} and ${ids[ids.length - 1]}`;
+  return `${ids.slice(0, 6).join(', ')} and ${ids.length - 6} more`;
+}
+
+/** "Row 4", "Rows 4 and 9", or "Rows 4, 5, 6 and 20 more" for a value repeated down a whole column. */
+function rowList(at: number[]): string {
+  if (at.length === 1) return `Row ${at[0]}`;
+  if (at.length <= 8) return `Rows ${at.slice(0, -1).join(', ')} and ${at[at.length - 1]}`;
+  return `Rows ${at.slice(0, 6).join(', ')} and ${at.length - 6} more`;
+}
+
+/**
+ * One line for each kind of cell the site didn't understand, naming the rows, what they hold and how each
+ * was read, so "maybe" in an event column or "2 guests" in plus_ones_allowed is never read without a word.
+ */
+function oddCells(odd: OddCell[]): string[] {
+  const lines: string[] = [];
+  for (const kind of Object.keys(HOW_TO_FILL) as OddCell['kind'][]) {
+    const groups = new Map<string, { column: string; value: string; read: string; rows: number[] }>();
+    for (const o of odd) {
+      if (o.kind !== kind) continue;
+      const k = `${o.column}\u0000${o.value}\u0000${o.read}`;
+      const g = groups.get(k) ?? { column: o.column, value: o.value, read: o.read, rows: [] };
+      g.rows.push(o.row);
+      groups.set(k, g);
+    }
+    if (!groups.size) continue;
+    const said = [...groups.values()].map((g) => `${rowList(g.rows)} ${g.rows.length === 1 ? 'has' : 'have'} “${g.value}” in ${g.column}, read as ${g.read}.`);
+    lines.push(`Some cells hold a value the site doesn’t know, so it read them its own way. ${said.join(' ')} ${HOW_TO_FILL[kind]} If that isn’t what you meant, fix the sheet and import it again.`);
+  }
+  return lines;
 }

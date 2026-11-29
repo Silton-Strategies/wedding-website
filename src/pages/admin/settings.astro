@@ -5,13 +5,21 @@ import SectionHeading from '../../components/SectionHeading.astro';
 import Field from '../../components/Field.astro';
 import Button from '../../components/Button.astro';
 import { getSetting, setSetting } from '../../lib/db';
-import { deleteEverything } from '../../lib/admin';
+import { deleteEverything, signEveryoneOut } from '../../lib/admin';
 import { endSession } from '../../lib/auth';
 import { site } from '../../lib/config';
 import { isDemo } from '../../lib/env';
+import { checkContact, contactValue, saveContact, CONTACT_MAX } from '../../lib/contact';
+import { theEvent } from '../../components/event-title';
 
 const privateEvents = site.events.filter((e) => e.privateAddress);
 let message = '';
+let confirmError = '';
+let contactError = '';
+/** What the host typed in the contact box when it couldn't be saved, so they can fix it instead of typing it again. */
+let contactTyped: string | null = null;
+/** What a sign-out or delete did. This page is the last one the host sees signed in, so it says so here. */
+let done: 'signed-out' | 'deleted' | null = null;
 if (Astro.request.method === 'POST') {
   const form = await Astro.request.formData();
   if (isDemo()) {
@@ -19,52 +27,115 @@ if (Astro.request.method === 'POST') {
   } else if (form.get('action') === 'delete-everything') {
     if (String(form.get('confirm') ?? '').trim() === 'DELETE') {
       await deleteEverything();
+      // The way guests reach the hosts is private too, so it goes with everything else.
+      await saveContact('');
       endSession(Astro.cookies, Astro.url);
-      return Astro.redirect('/');
-    }
-    message = 'Nothing was deleted. Type DELETE in capital letters to confirm.';
+      done = 'deleted';
+    } else confirmError = 'Nothing was deleted. Type DELETE in capital letters to confirm.';
+  } else if (form.get('action') === 'sign-out-everyone') {
+    await signEveryoneOut();
+    endSession(Astro.cookies, Astro.url);
+    done = 'signed-out';
   } else {
-    for (const e of privateEvents) await setSetting(`address:${e.slug}`, String(form.get(`address:${e.slug}`) ?? '').trim().slice(0, 300) || null);
-    await setSetting('rsvp_closed', form.get('rsvp_closed') === 'on' ? '1' : null);
-    message = 'Saved.';
+    // Only what the host changed on this page is written. A page left open in another tab would otherwise put
+    // back an old address, or open replies again after a co-host closed them.
+    const text = (v: FormDataEntryValue | null) => String(v ?? '').replace(/\r\n?/g, '\n').trim();
+    for (const e of privateEvents) {
+      const name = `address:${e.slug}`;
+      if (text(form.get(name)) !== text(form.get(`was:${name}`))) await setSetting(name, text(form.get(name)).slice(0, 300) || null);
+    }
+    const close = form.get('rsvp_closed') === 'on' ? '1' : '';
+    if (close !== text(form.get('was:rsvp_closed'))) await setSetting('rsvp_closed', close || null);
+    const contact = checkContact(form.get('contact'));
+    if (contact.error) {
+      contactError = contact.error;
+      contactTyped = String(form.get('contact') ?? '');
+      message = 'Saved, except how guests can reach you. Please fix it below.';
+    } else {
+      if (contact.value !== checkContact(form.get('was:contact')).value) await saveContact(contact.value);
+      message = 'Saved.';
+    }
   }
 }
-const addresses = await Promise.all(privateEvents.map(async (e) => ({ e, value: (await getSetting(`address:${e.slug}`)) ?? '' })));
+const addresses = done ? [] : await Promise.all(privateEvents.map(async (e) => ({ e, value: (await getSetting(`address:${e.slug}`)) ?? '' })));
 const closed = (await getSetting('rsvp_closed')) === '1';
+const savedContact = done ? '' : await contactValue();
 ---
 <Site title="Settings · Admin" admin current="/admin/settings/">
   <section class="narrow block">
     <SectionHeading label="Admin" title="Settings" level="h1" />
-    {message && <p class="message" role="status">{message}</p>}
+    {message && <p class="message" role="status" id="page-message" tabindex="-1">{message}</p>}
+    {done === 'signed-out' && (
+      <div class="form" id="done" tabindex="-1">
+        <p class="message" role="status">Everyone was signed out, you too. Other running copies of the site catch up within about a minute. Personal links and passwords still work.</p>
+        <div><Button href="/admin/">Sign in again</Button></div>
+      </div>
+    )}
+    {done === 'deleted' && (
+      <div class="form" id="done" tabindex="-1">
+        <p class="message" role="status">Everything was deleted: every guest, reply and private address. Everyone was signed out, you too. How guests can reach you was cleared as well, and replies are closed. To open them again, sign in and uncheck Close replies on this page.</p>
+        <div><Button href="/">Go to the home page</Button></div>
+      </div>
+    )}
+    {!done && <>
     <form method="post" class="form">
+      <Field label="How guests can reach you" name="contact" value={contactTyped ?? savedContact} maxlength={CONTACT_MAX} autocomplete="off"
+        error={contactError || undefined} autofocus={!!contactError}
+        hint={`One email address or phone number. Guests who are signed in see it wherever the site asks them to get in touch with ${site.contact}. It’s kept in the site’s database, not in your files, and Delete everything removes it. Leave it empty to show only the names.`} />
+      <input type="hidden" name="was:contact" value={savedContact} />
       {addresses.map(({ e, value }) => (
-        <Field label={`Address for the ${e.title}`} name={`address:${e.slug}`} type="textarea" value={value}
-          hint="Only households invited to this event see it, after they open their personal link. Put the street on the first line and the town on the second." />
+        <>
+          <Field label={`Address for ${theEvent(e.title)}`} name={`address:${e.slug}`} type="textarea" value={value} maxlength={300}
+            hint="Only households invited to this event see it, after they open their personal link. Put the street on the first line and the town on the second." />
+          <input type="hidden" name={`was:address:${e.slug}`} value={value} />
+        </>
       ))}
       <label class="check"><input type="checkbox" name="rsvp_closed" checked={closed} /> Close replies (guests can still see the site)</label>
+      <input type="hidden" name="was:rsvp_closed" value={closed ? '1' : ''} />
       <div><Button type="submit">Save</Button></div>
     </form>
 
-    <form method="post" class="form danger" data-confirm="Delete every guest, reply and private address? This can’t be undone.">
+    <form method="post" class="form" data-confirm="Sign out every guest, household and admin, on every device? Everyone has to sign in again.">
+      <input type="hidden" name="action" value="sign-out-everyone" />
+      <h2 class="heading">Sign everyone out</h2>
+      <p>Signing out on one phone or computer only clears that one. If a device was lost or a link went to the wrong person, this ends every sign-in within about a minute, yours included. Photos a device already loaded can stay in its browser for up to an hour. Personal links and passwords keep working, so everyone can come back in.</p>
+      <div><Button type="submit" variant="outline">Sign everyone out</Button></div>
+    </form>
+
+    <form method="post" class="form danger" data-confirm="Delete every guest, reply and private address? You can’t undo this from the site.">
       <input type="hidden" name="action" value="delete-everything" />
       <h2 class="heading">After the event: delete everything</h2>
-      <p>When the celebration is over, this removes every guest, reply and private address from the site, and signs everyone out.</p>
-      <p><b>This can’t be undone.</b> Download the lists from the Replies page first. Once they’re deleted, there is no way to get them back.</p>
-      <Field label="Type DELETE to confirm" name="confirm" autocomplete="off" />
+      <p>When the celebration is over, this removes every guest, reply and private address from the site, and how guests can reach you, signs everyone out and closes replies. You can open replies again by unchecking Close replies above.</p>
+      <p><b>You can’t undo this from the site.</b> Download the lists from the Replies page first. Cloudflare still keeps a copy it can restore, for 7 days on the Free plan or 30 days on paid plans, until you delete the database (guides/09-privacy-and-after.md, step 3).</p>
+      <Field label="Type DELETE to confirm" name="confirm" autocomplete="off" error={confirmError || undefined} autofocus={!!confirmError} />
       <div><button class="danger__btn" type="submit">Delete everything</button></div>
     </form>
+    </>}
   </section>
 </Site>
+<script>
+  // The page after a sign-out or delete shows only what happened, so focus starts there. After a save,
+  // focus starts on the message, unless a field to fix already took it.
+  (document.getElementById('done') ?? (document.querySelector('[autofocus]') ? null : document.getElementById('page-message')))?.focus();
+</script>
 <style>
-  .block { padding-block: var(--space-5) var(--space-6); display: grid; gap: var(--space-5); }
-  .form { display: grid; gap: var(--space-4); }
+  /* One column that may shrink below its widest content, so at large text on a phone the fields and
+     the Delete everything button wrap inside the screen instead of widening the page. */
+  .block { padding-block: var(--space-5) var(--space-6); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-5); }
+  .form { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); overflow-wrap: anywhere; }
   /* Themes have no warning color, so this section brings its own red. Both shades pass 4.5:1 on their grounds. */
   .danger { --danger: #A3171B; border: 2px solid var(--danger); border-radius: var(--radius); padding: var(--space-4); }
   :global(.theme-dark) .danger, :global(.theme-deep) .danger { --danger: #FFB3AD; }
   .danger .heading { color: var(--danger); }
-  .danger__btn { display: inline-flex; align-items: center; min-height: 2.75rem; padding: .65em 1.5em; border-radius: var(--radius); font: var(--text-strong) .9375rem/1.2 var(--font-text); letter-spacing: .1em; text-transform: uppercase; cursor: pointer; background: var(--danger); color: var(--background); border: 1px solid var(--danger); }
+  .danger__btn { display: inline-flex; align-items: center; justify-content: center; max-width: 100%; text-align: center; min-height: 2.75rem; padding: .65em 1.5em; border-radius: var(--radius); font: var(--text-strong) .9375rem/1.2 var(--font-text); letter-spacing: .1em; text-transform: uppercase; cursor: pointer; background: var(--danger); color: var(--background); border: 1px solid var(--danger); }
   .danger__btn:hover { background: color-mix(in srgb, var(--danger) 85%, var(--text)); }
   .danger__btn:active { translate: 0 1px; }
+  /* With large text on a phone, "EVERYTHING" in spaced capitals is wider than the box, so the box's sides and
+     the button's spacing close up to keep the word whole. */
+  @media (max-width: 30rem) {
+    .danger { padding: min(var(--space-4), 4vw); }
+    .danger__btn { padding-inline: .6em; letter-spacing: .02em; }
+  }
   .check { display: flex; gap: .6em; align-items: center; min-height: 2.75rem; }
   .check input { width: 1.25rem; height: 1.25rem; accent-color: var(--accent); }
   .message { border-left: 3px solid var(--edge); padding-left: var(--space-3); }

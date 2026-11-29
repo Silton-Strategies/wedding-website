@@ -1,10 +1,12 @@
 # Contributing
 
-Thank you for wanting to make this kit better. Most people who use it are planning a family event, not writing software, so the most helpful changes make it clearer, kinder or safer for them. You don't have to be a programmer to help. A note about a confusing step is just as welcome as a code change.
+Thank you for wanting to make this kit better. Most people who use it are planning a family event, not writing software, so the most helpful changes make it clearer, kinder or safer for them. You don't have to be a programmer to help. A note about a confusing step is just as welcome as a code change. Everyone who takes part follows our [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## Suggest a change or report a problem
 
-Open an issue on the kit's own GitHub page, [brit-mitzvah-website](https://github.com/Silton-Strategies/brit-mitzvah-website) or [wedding-website](https://github.com/Silton-Strategies/wedding-website), not on your own copy. Select the **Issues** tab, then **New issue**. Say what you were trying to do, what you expected, and what happened instead. A screenshot helps, as long as it shows no real guest's details.
+Open an issue on the kit's own GitHub page, [brit-mitzvah-website](https://github.com/Silton-Strategies/brit-mitzvah-website) or [wedding-website](https://github.com/Silton-Strategies/wedding-website), not on your own copy. Select the **Issues** tab, then **New issue**, and pick a template: a bug report, a feature request, or a question when the guides don't answer it. Say what you were trying to do, what you expected, and what happened instead. A screenshot helps, as long as it shows no real guest's details.
+
+**Never paste real guest names, emails, addresses, personal links or passwords** into an issue or pull request. Issues are public. Use made-up examples instead.
 
 If you found a security problem, please don't open a public issue. Follow [SECURITY.md](SECURITY.md) instead.
 
@@ -12,10 +14,12 @@ If you found a security problem, please don't open a public issue. Follow [SECUR
 
 A pull request is a proposed change that the maintainers can look at and accept.
 
-1. Fork the kit's repository on GitHub, or ask your AI assistant to do it for you. A fork is your own copy that can send changes back.
+1. Fork the kit's repository on GitHub, or ask your AI assistant to do it for you. A fork is a public copy made only for sending changes back to the kit. Never build your own event site in a fork, because anyone can read it. A family's site starts from **Use this template**, as a private repository (START-HERE.md, step 1).
 2. Make your change on a new branch.
 3. Run the checks below.
 4. Open a pull request. Say what you changed and why, in plain words.
+
+You can send a change to either kit. Both run the same engine, so a fix to the code, the checks, the tests or the guides belongs in both, and the maintainers bring it over to the other kit for you ([How the two kits are made](#how-the-two-kits-are-made)). Only the sample event itself differs between them.
 
 Small, focused changes are easiest to review. If you're planning something big, open an issue first so we can talk it over.
 
@@ -34,21 +38,80 @@ description in plain words. Show me the draft before you open it.
 This kit exists to keep guests' details safe, so contributions follow the same rules as everyone's own site.
 
 - **No real guest data, ever.** No real names, emails, phone numbers or home addresses in code, docs, tests, screenshots, issues, commit messages or pull requests.
-- **Use made-up examples.** Use `example.com` for email addresses and phone numbers from 555-0100 to 555-0199. These are set aside for examples and never reach a real person. In `content`, `src`, `public` and `event.config.ts`, the privacy check flags anything else.
+- **Use made-up examples.** Use `example.com` for email addresses and phone numbers from 555-0100 to 555-0199. These are set aside for examples and never reach a real person. The privacy check flags any other email (only addresses at `example.com`, `example.org` or `example.net`, and `noreply@` or `no-reply@` mailboxes, pass), any US phone number with or without separators, any number written with a `+`, in any file Git tracks, and any spreadsheet file outside `src/demo/`.
 - **Every page stays behind the sign-in.** Don't add public pages or put files in `public/` other than fonts, styles and ornaments.
 - **Keep text readable.** Color pairs must meet WCAG AA contrast: at least 4.5 to 1 for normal text, and 3 to 1 for large titles, field borders and focus rings.
 
 ## Run the checks
 
 ```sh
-npm install
+npm ci
 npm run build
 npm run check
+npm run check:dev
 ```
 
-`npm run build` catches mistakes in the event settings and pages. Run `npm run check` after it, because it reads the built site. It makes sure nothing private would be served as a public file, no contact details slipped into the code, photos are small enough, and every theme's colors are easy to read. The same build and checks run on GitHub on every push and pull request.
+`npm run build` catches mistakes in the event settings and pages. Run `npm run check` after it, because it reads the built site. It makes sure nothing private would be served as a public file, no spreadsheet or contact details are in the repository, photos are small enough, every theme's colors are easy to read, and the tests pass. `npm run check:dev` starts the local test server on a temporary copy of the site, signs in as a guest with a made-up password, opens the home page and one page from `content/pages`, and stops it. It never reads your own `.dev.vars`. The same build and checks run on GitHub on every push to `main` or `live` and on every pull request. On a fork they end with a red X for the public repository, which is expected.
 
-To try the site on your computer, copy `.dev.vars.example` to `.dev.vars`, put made-up passwords in it, and run `npm run dev`. Set `DEMO_MODE="true"` in `.dev.vars` to fill it with made-up guests.
+To try the site on your computer, copy `.dev.vars.example` to `.dev.vars`, replace both sample passwords with made-up ones of your own (the site refuses the sample values), and run `npm run dev`. Stop it with Ctrl+C, or with `npx astro dev stop` if it runs in the background. Set `DEMO_MODE="true"` in `.dev.vars` to fill it with made-up guests. Demo mode needs a local database that has never run as a real site. If it refuses, delete the `.wrangler/state` folder, which holds only your local test data. The same goes for a local database first used under another Worker `name`. `npm run smoke` checks a site running on your computer from start to finish.
+
+## For maintainers
+
+These steps are only for the people who look after the kit's two public repositories. Never follow them in a family's own copy of the kit, and never use the demo's deploy steps below to publish a family's site.
+
+- **Repository settings.** In each repository, check **Template repository** under **Settings**, **General**. Under **Settings**, **Advanced Security** (or **Code security**), turn on **Private vulnerability reporting** and **Dependabot security updates**. The kit carries no `dependabot.yml`, because every family's copy would inherit it and get update pull requests of its own.
+- **Dependabot pull requests are signals only.** Review one like any other change, then don't merge it in the kit's repository. Make the fix in the engine, bump the version, add a CHANGELOG entry under **Security fixes**, release it in both kits, and close the pull request. Merged in one kit alone, it would make the two kits drift apart, and families would never hear about it, because the update prompt goes by the CHANGELOG.
+- **The GitHub check.** `.github/workflows/check.yml` fails on any public repository except the kit's two own repositories, so a family copy made public by mistake shows a red X, and so does a contributor's fork. Its Windows job runs only in the kit's own two repositories, so a family's copy shows it as skipped. The two names are written in the file, so update them if the repositories move. In the kit's own two repositories, it also fails while `README.md` still has the `DEMO_LINK` or `DEMO_LINK_WEDDING` placeholder. A family's copy skips that step.
+- **Releases.** Bump `"version"` in `package.json` with each change families should take, and add its entry at the top of `CHANGELOG.md`: security fixes first, then other fixes, then new things, plus **What you need to do** when a family has a step of their own, like a new Cloudflare setting. Then tag it (like `v1.1.0`) in both repositories and publish a GitHub Release in each, with the same notes. Families are asked to watch Releases (SECURITY.md), so a Release is how a fix reaches them. Publish a security problem as a GitHub Security Advisory once it's fixed and released. The update prompt in START-HERE reads the newest GitHub Release, and its `CHANGELOG.md` from the version in a family's `package.json` on. **Use this template** copies `main` as it is, so merge into `main` only what's ready to release, and release it soon after, so a new copy's `package.json` version matches what it holds. Before each release, move `actions/checkout` and `actions/setup-node` in `check.yml` to their newest releases, pinned by full SHA. Refresh the dependencies too: run `npm update`, then `npm audit`, fix anything it reports, run the checks in both kits, and commit the new `package-lock.json`.
+
+### How the two kits are made
+
+The bar or bat mitzvah kit and the wedding kit share one engine. The maintainers keep the engine and the two samples side by side, and each kit's repository is the engine with that kit's sample laid on top.
+
+- **Each kit's own files** are `event.config.ts`, the pages in `content/pages/` and the made-up demo guest list `src/demo/guests.csv`. Change these in one kit only.
+- **Everything else is shared**: `src`, `scripts`, `test`, `public`, `guides`, `content/photos`, the docs (README, START-HERE, AGENTS, CONTRIBUTING, SECURITY, CODE_OF_CONDUCT and CHANGELOG), `package.json`, `package-lock.json`, `astro.config.mjs`, `wrangler.jsonc`, `.gitignore`, `.node-version`, `.dev.vars.example` and `.github`. Make a change to these in the engine, never in one kit's repository alone, and release it in both kits together with the same version number. A pull request to a shared file in either kit is brought into the engine first, then into both kits. This list is for the maintainers. What a family's update may copy into their own copy is a different, shorter list, kept in one place: AGENTS.md, "Updating from the kit". Change that list there, never here.
+- **Words that name the event,** like "bar or bat mitzvah" or "wedding", come from `event.config.ts`, so shared files stay neutral and work for both.
+- **One test looks at both samples.** In `test/sample-check.test.mjs`, the test "both kits' untouched samples are caught" reads a `variants` folder beside the engine, with one folder per kit holding its own files. It runs only in the maintainers' workspace and is skipped in a kit's repository, which holds one sample that the other tests already cover.
+- **Before a release,** run `npm run build`, `npm run check` and `npm run check:dev` in each kit's folder, not only in the engine, because each sample builds and checks on its own.
+
+### Before the repositories go public
+
+Check each repository, signed out of GitHub or in a private window:
+
+- [ ] **Template repository** is checked, and the **Use this template** button shows.
+- [ ] **Private vulnerability reporting** is on, and the **Security** tab shows **Report a vulnerability** to a visitor who isn't signed in. Open it in a private window to be sure. CODE_OF_CONDUCT.md sends conduct reports to that same form, so without it nobody has a private way to reach the maintainers.
+- [ ] The security policy page (`/security/policy`) opens and shows SECURITY.md.
+- [ ] Both demos run in a Cloudflare account that holds no real event site. A demo's published address shows its account's `workers.dev` subdomain, so any real Worker in that account with `workers_dev` on would be one guess away. And on the free plan, every Worker in an account shares the same daily limits, so someone hammering the demo would take a real event down with it.
+- [ ] Both demos are deployed, and the README's demo links are filled in, so the GitHub check is green.
+- [ ] The history holds only commits meant to be public.
+- [ ] `v1.0.0` is tagged, and a GitHub Release with the 1.0.0 notes from CHANGELOG.md is published, in both repositories, so families who watch Releases see one.
+
+Then, signed in as an owner, check each repository's settings. **Use this template** and every family's update read these repositories, so a change pushed to them reaches families:
+
+- [ ] A branch ruleset on `main` (**Settings**, **Rules**, **Rulesets**), active, with **Require a pull request before merging**, **Require status checks to pass** with the checks `check` and `windows`, **Block force pushes** and **Restrict deletions**.
+- [ ] A tag ruleset on `v*`, active, with **Restrict updates**, **Restrict deletions** and **Block force pushes**, so a released version can't be moved or removed.
+- [ ] The organization requires two-factor sign-in for every member (the organization's **Settings**, **Authentication security**).
+- [ ] **Secret scanning** and its **Push protection** are on (**Settings**, **Advanced Security**).
+- [ ] Workflows from outside contributors' forks wait for a maintainer's approval (**Settings**, **Actions**, **General**, the strictest choice under fork pull request workflows).
+- [ ] No branches, issues or pull requests are left over from before the repository went public.
+- **Cloudflare.** Never connect Workers Builds to the kit's own repositories, and never put demo settings in the kit's `wrangler.jsonc`, because every family's copy starts from that file.
+
+### Deploying the public demo
+
+Each kit's demo is its own Worker with `demo` in its name, its own database, and `DEMO_MODE` set to `"true"`. Run the demos in a Cloudflare account of their own, with no real event in it, even on Workers Paid. The demo's address and passwords are published, so it's the copy most likely to be hammered, and on the free plan Cloudflare's daily limits count every Worker and database in an account together. Its address also shows the account's `workers.dev` subdomain, which would point strangers to any other Worker there. Its settings live in a Wrangler config kept outside the kit's repository, like `../kit-demo/wrangler.demo.jsonc`. Start from a copy of the kit's `wrangler.jsonc` and change three things: `"name"` and `"database_name"` to a demo name, like `brit-mitzvah-demo` or `wedding-demo`, and `"DEMO_MODE"` to `"true"`. The demo needs no secrets, because it uses its own published passwords.
+
+From the kit's repository, check the demo config with the same rules a family's deploy gets, then deploy it from a fresh copy of the committed kit with that config in place:
+
+```sh
+node scripts/check-config.mjs --deploy --config ../kit-demo/wrangler.demo.jsonc
+rm -rf ../kit-demo/site && mkdir -p ../kit-demo/site
+git archive HEAD | tar -x -C ../kit-demo/site
+cp ../kit-demo/wrangler.demo.jsonc ../kit-demo/site/wrangler.jsonc
+cd ../kit-demo/site && npm ci && npx wrangler login && DEPLOY_OUTSIDE_MAIN=1 npm run deploy
+npx wrangler logout
+```
+
+Both deploy commands need `CLOUDFLARE_ACCOUNT_ID` set in the terminal to the 32-character id of the demo's own Cloudflare account, so the demo can't land in another account Wrangler is signed in to. Set it in the terminal only, and never write it into a file. Run the first command from `main` with everything committed, because `--deploy` stops otherwise. The copy made by `git archive` isn't a Git folder, so `DEPLOY_OUTSIDE_MAIN=1` tells its deploy that this is on purpose. `npm run deploy` runs the same check again inside the copy, then builds and deploys. The site reads its Worker name from the `wrangler.jsonc` it was built with, so the demo's database is marked with the demo's name. The first deploy creates the demo's database. Copy its id from `npx wrangler d1 info <demo name> --json` into `wrangler.demo.jsonc` as `"database_id"`, so later deploys reuse it.
 
 ## Writing style
 

@@ -7,3 +7,9 @@ declare namespace App {
     visible?: ReturnType<typeof import('./lib/events').visibleEvents>;
   }
 }
+
+/** The Worker's name from wrangler.jsonc, read at build time (scripts/site-name.mjs). */
+declare module 'virtual:site-name' {
+  const name: string
+  export default name
+}

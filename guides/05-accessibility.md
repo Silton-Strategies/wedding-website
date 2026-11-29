@@ -16,15 +16,15 @@ Accessibility means a site works for people with different abilities and devices
 - **Large touch targets.** Buttons, links in the menu, yes and no choices and the plus and minus buttons are at least 44 pixels tall, so they're easy to tap.
 - **Reduced motion.** If a guest has asked their phone or computer for less motion, the site uses none.
 - **Clear form errors.** If a reply is missing an answer, the site says exactly what's missing, marks each open question and moves to it. Screen readers announce the message out loud.
-- **Readable sizes.** Reading text starts at about 17 pixels and small print never goes below about 15 pixels. Text grows when a guest zooms in or sets large text.
+- **Readable sizes.** On the guest pages, reading text starts at about 17 pixels and small print never goes below about 15 pixels. Text grows when a guest zooms in or sets large text. The frames around the cards stop growing at their usual size, so large text keeps room on a phone, and the very large names on the sign-in page and the home page stop growing at the width of the screen, so each word has room on its line.
 - **Real labels.** Every question has a label a screen reader can read, and each group of yes and no choices is named after the person and the event.
 - **A contrast check** for every theme color. See [guide 4](04-design-and-themes.md).
 
 ## What you should do
 
-1. **Describe every photo.** The words in the square brackets of a photo, like `![Avery and her cello at the spring concert](/photos/cello.jpg)`, are the alt text. Alt text is what a screen reader says in place of the picture. Say what's in the photo in one short sentence. Skip "photo of." See [guide 8](08-photos.md).
+1. **Describe every photo.** The words in the square brackets of a photo, like `![Grandma and Grandpa dancing at their fiftieth anniversary](/photos/dancing.jpg)`, are the alt text. Alt text is what a screen reader says in place of the picture. Say what's in the photo in one short sentence. Skip "photo of." See [guide 8](08-photos.md).
 
-2. **Use link words that make sense alone.** Write `[Book a room at the Riverbend Inn](https://example.com)`, not "click here." Screen reader users often jump from link to link and hear only the link words.
+2. **Use link words that make sense alone.** Write `[Book a room at the Quillmere Inn](https://example.com)`, not "click here." Screen reader users often jump from link to link and hear only the link words.
 
 3. **Use clear headings in your pages.** In a Markdown page, start each section with `## ` and a short heading, like `## Where to stay`. Use `### ` for a smaller part inside it. Never skip from `##` to `####`. Headings let guests scan and let screen readers jump between sections. See [guide 7](07-pages.md).
 
@@ -32,20 +32,29 @@ Accessibility means a site works for people with different abilities and devices
 
 5. **Keep the text sizes.** Don't shrink fonts or make text paler in a new theme. If something feels too big, ask your assistant for more space around it instead.
 
-6. **Mark other languages.** For Hebrew in a page, write it inside a span like this, so screen readers read it in Hebrew, right to left, in the Hebrew font:
+6. **Mark other languages.** The site's own buttons, form questions, dates and times are always in US English, so keep the site's language as English: leave `lang` out of `event.config.ts`, or set it to `'en'`. Mark each phrase you write in another language inside a span instead, so screen readers read it in that language's voice. For Spanish, or any language written left to right, give its code:
+
+   ```
+   <span lang="es">¡Bienvenidos a todos!</span>
+   ```
+
+   For a language written right to left, like Hebrew, Yiddish, Arabic, Farsi or Urdu, add `dir="rtl"` too. Hebrew also has its own font in every theme, through the class `hebrew`:
 
    ```
    <span lang="he" dir="rtl" class="hebrew">מזל טוב</span>
    ```
 
-   Your assistant can do this for every Hebrew phrase at once.
+   The rest of the page still runs left to right. Your assistant can mark every phrase at once.
+
+   For a name under the big name on the home page, `event.config.ts` does the same with `hero.hebrewName` for Hebrew, or `hero.otherName` for any other script, which takes the name, its language code and, for a right-to-left language, its direction, like `otherName: { text: 'سارة', lang: 'ar', dir: 'rtl' }`. The language code is a short tag like `ko`, `zh-Hant`, `ar` or `hi`, not a word like `korean`, and the build stops on one it can't read.
 
    **Paste this to your AI assistant:**
 
    ```
-   Find every Hebrew phrase in content/pages. Wrap each one in a span
-   with lang="he", dir="rtl" and the class hebrew, so screen readers
-   pronounce it correctly and it uses the Hebrew font.
+   Find every phrase in content/pages that isn't in English. Wrap each
+   one in a span with the right lang code, and add dir="rtl" for a
+   language written right to left. Give Hebrew phrases the class hebrew
+   too, so they use the Hebrew font. Tell me which languages you found.
    ```
 
 7. **Test on a phone.** Most guests will open your link on a phone. Open your own test invitation on a phone, reply, change your reply and read every page.
@@ -86,11 +95,11 @@ changing the overall look.
 - [ ] You zoomed the page to 200 percent and nothing got cut off.
 - [ ] You replied on the RSVP page with only the Tab, Space and Enter keys.
 - [ ] You tried the RSVP page with VoiceOver or TalkBack.
-- [ ] Any Hebrew or other language is marked.
+- [ ] Every phrase in a language other than English is marked.
 
 ## If something goes wrong
 
 - **The focus ring is hard to see.** The theme's `focus` color is too close to its background. Ask your assistant to make it stronger on that ground.
 - **A screen reader reads a file name for a photo.** The alt text is empty. Add words in the square brackets.
 - **Text is cut off when zoomed.** Tell your assistant which page and how far you zoomed. It's usually a fixed width in a new theme or page.
-- **Hebrew sounds garbled.** The phrase isn't marked as Hebrew yet. Use the prompt in step 6.
+- **A phrase in another language sounds garbled.** It isn't marked with its language yet. Use the prompt in step 6.

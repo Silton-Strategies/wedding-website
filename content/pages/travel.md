@@ -1,19 +1,22 @@
 ---
+sample: true  # The kit's sample page. Read it through, make every word yours, then delete this line.
 title: Travel and stay
 label: Coming from out of town
 menu: Travel
 order: 30
 ---
 
+<!-- Hosts: the places to stay and the distances here are samples. Replace them with your own. If you reserve a block of rooms, add the group name to mention and the date to book by. If you book a shuttle, add its times under Getting there. This note doesn't show on the page. -->
+
 We can't wait to see you.
 
 ## Where to stay
 
-We've reserved rooms at two places near the venue. Mention the "Park and Ellis wedding" when you book.
+Two places are close to the venue.
 
-- **The Riverbend Inn:** ten minutes from the Old Mill, with a free shuttle to and from the wedding.
+- **The Quillmere Inn:** ten minutes from Quillmere Mill by car.
 - **Mill Creek Cottages:** small cabins a short walk from the venue. They fill up fast.
 
 ## Getting there
 
-The Riverbend airport is thirty minutes away. The shuttle leaves the Riverbend Inn at 3:15 PM on Saturday and runs back every hour from 9 PM.
+The Quillmere airport is thirty minutes away. Quillmere Mill has a parking lot, and rideshares can drop you at the garden gate.

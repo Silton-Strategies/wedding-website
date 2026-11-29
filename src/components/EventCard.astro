@@ -5,38 +5,45 @@ import Rule from './Rule.astro';
 import { mapLinks, type ShownEvent } from '../lib/events';
 import { clock, longDate } from '../lib/config';
 import { livestreamLink, env } from '../lib/env';
-interface Props { event: ShownEvent; theme?: 'light' | 'dark'; level?: 'h2' | 'h3' | 'h4'; actions?: boolean; }
-const { event: e, theme = 'light', level = 'h3', actions = true } = Astro.props;
-const H = level;
+interface Props { event: ShownEvent }
+const { event: e } = Astro.props;
 const maps = mapLinks(e);
 const stream = e.livestream ? livestreamLink() : undefined;
+// A private address that isn't typed in yet gets a word about it, so an invited household isn't left wondering.
+// The shared password never sees a private address, so it is told who gets one instead.
+const role = Astro.locals.session?.r;
+const waiting = e.privateAddress && !e.address.length
+  ? role === 'admin' ? 'No address yet. Type it on the Settings page.' : role === 'guest' ? 'The address goes to invited guests.' : 'We’ll add the address here soon.'
+  : '';
 ---
-<article class:list={['event-card', `theme-${theme}`]}>
-  <Frame variant={theme === 'dark' ? 'border' : 'corners'} size="sm">
+<article class="event-card theme-light">
+  <Frame variant="corners" size="sm">
     <div class="center inner">
       {(!e.public || e.label) && <p class="label">{e.label ?? 'By invitation'}</p>}
-      <H class="heading">{e.title}</H>
+      <h3 class="heading">{e.title}</h3>
       <Rule />
       <p class="date">{longDate(e.date)}<br />{e.endTime ? <>{clock(e.time)} to {clock(e.endTime)}</> : <>at {clock(e.time)}</>}</p>
       <p>{e.place}{e.address.map((l) => (<><br />{l}</>))}</p>
+      {waiting && <p class="note">{waiting}</p>}
       {e.note && <p class="note">{e.note}</p>}
       {stream && <p class="note"><a href={stream} rel="noopener">Join online</a>{env.LIVESTREAM_NOTE && <> · {env.LIVESTREAM_NOTE}</>}</p>}
-      {actions && (
-        <p class="links note">
-          {maps?.google && <a href={maps.google} rel="noopener" aria-label={`${e.place} in Google Maps`}>Google Maps</a>}
-          {maps?.apple && <a href={maps.apple} rel="noopener" aria-label={`${e.place} in Apple Maps`}>Apple Maps</a>}
-          <a href={`/calendar/${e.slug}.ics`}>Add to calendar<span class="visually-hidden">: {e.title}</span></a>
-        </p>
-      )}
+      <p class="links note">
+        {maps?.google && <a href={maps.google} rel="noopener" aria-label={`${e.place} in Google Maps`}>Google Maps</a>}
+        {maps?.apple && <a href={maps.apple} rel="noopener" aria-label={`${e.place} in Apple Maps`}>Apple Maps</a>}
+        {/* Named whole, so a screen reader doesn't hear a stray space before the colon. */}
+        <a href={`/calendar/${e.slug}.ics`} aria-label={`Add to calendar: ${e.title}`}>Add to calendar</a>
+      </p>
     </div>
   </Frame>
 </article>
 <style>
   .event-card { height: 100%; border: 1px solid var(--card-edge, color-mix(in srgb, var(--ornament) 80%, transparent)); }
-  .event-card.theme-dark { border-color: transparent; }
-  .event-card { border-radius: var(--radius); overflow: hidden; }
+  /* Nothing is clipped, so large text wraps instead of being cut off. A word too long for the card breaks only as a last resort. */
+  .event-card { border-radius: var(--radius); overflow-wrap: break-word; }
   .event-card :global(.frame) { height: 100%; }
   .inner { display: grid; gap: var(--space-3); --rule-space: var(--space-2); --rule-width: 3rem; }
+  /* At large text sizes on a phone, the title stops growing at the screen's width, so a long word like "Celebration" stays whole. */
+  .inner .heading { font-size: max(1em, min(var(--heading-size), 10vw)); }
   .links { display: flex; justify-content: center; flex-wrap: wrap; gap: 0 var(--space-4); margin-top: var(--space-2); }
   .links a { display: inline-flex; align-items: center; min-height: 2.75rem; }
 </style>

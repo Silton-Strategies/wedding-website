@@ -6,13 +6,17 @@
  * Every name, place and date below is made up.
  */
 export default {
+  // This file is still the kit's sample. Every deploy stops while this line is here. Once every
+  // detail below, the notes and the wording included, is yours, delete the line.
+  sample: true,
   kind: 'wedding',
   siteName: 'Jamie & Morgan',
   siteNameLines: ['Jamie', '& Morgan'],
+  // Sample wording. Say it the way you two would, or leave "before" empty if your families aren't hosting.
   hero: { before: 'Together with their families', name: 'Jamie Park & Morgan Ellis', after: 'invite you to celebrate their wedding' },
   hosts: 'Jamie and Morgan',
   contact: 'Jamie or Morgan',
-  placeLine: 'Riverbend',
+  placeLine: 'Quillmere',
   timeZone: 'America/Chicago',
   rsvpBy: '2027-08-01',
 
@@ -24,8 +28,8 @@ export default {
       date: '2027-09-17',
       time: '18:30',
       endTime: '21:30',
-      place: 'Orchard House',
-      address: ['48 Orchard Road', 'Riverbend'],
+      place: 'Quillmere Orchard Hall',
+      address: ['48 Orchard Road', 'Quillmere'],
       maps: false,
       note: 'For family and the wedding party. Casual dress.',
     },
@@ -36,25 +40,32 @@ export default {
       date: '2027-09-18',
       time: '16:00',
       endTime: '16:45',
-      place: 'The Old Mill at Riverbend',
-      address: ['1 Mill Race Way', 'Riverbend'],
+      place: 'Quillmere Mill',
+      address: ['1 Mill Race Way', 'Quillmere'],
       public: true,
-      livestream: true,
+      // Set this to true once you have a livestream link, and change the online answer in
+      // content/pages/faq.md to match.
+      livestream: false,
       maps: false,
-      note: 'Outdoors in the garden, with chairs for everyone. Please arrive by 3:45.',
+      // Sample promises: chairs for everyone, and a garden seat for anyone who comes early. Keep only what
+      // your venue has confirmed, and say the same in content/pages/faq.md.
+      note: 'Outdoors in the garden, with chairs for everyone. Please arrive 15 minutes early to find a seat.',
     },
     {
       slug: 'reception',
       title: 'Reception',
-      label: 'The celebration continues',
+      label: 'Saturday evening',
       date: '2027-09-18',
       time: '17:00',
       endTime: '23:00',
-      place: 'The Old Mill at Riverbend',
-      address: ['1 Mill Race Way', 'Riverbend'],
-      public: true,
+      place: 'Quillmere Mill',
+      address: ['1 Mill Race Way', 'Quillmere'],
+      // Not public, so the shared guest password shows only the ceremony. Guests invited to the
+      // ceremony alone, and anyone the password is passed on to, never see the reception. Guests invited to
+      // the reception alone see it without the ceremony, so its label, this note and content/pages/schedule.md
+      // never refer back to it.
       maps: false,
-      note: 'Cocktails, dinner and dancing in the mill barn.',
+      note: 'Cocktails on the lawn, then dinner and dancing in the mill barn.',
     },
     {
       slug: 'farewell-brunch',

@@ -2,8 +2,8 @@
 import '../styles/global.css';
 import { cssVariables, theme } from '../tokens';
 import { site } from '../lib/config';
-interface Props { title: string; theme?: 'light' | 'dark'; bodyClass?: string; }
-const { title, theme: ground = 'light', bodyClass = '' } = Astro.props;
+interface Props { title: string; theme?: 'light' | 'dark'; bodyClass?: string; previewName?: string; }
+const { title, theme: ground = 'light', bodyClass = '', previewName = 'Private event' } = Astro.props;
 // The browser only learns which fonts it needs after reading the styles, so the theme's two main
 // font files are asked for up front. That keeps the big name from changing shape as the page loads.
 const fontFiles = import.meta.glob<string>('/node_modules/@fontsource-variable/*/files/*-latin-wght-normal.woff2', { eager: true, query: '?url', import: 'default' });
@@ -18,9 +18,9 @@ const preloads = Object.entries(fontFiles).filter(([path]) => wanted.some((f) =>
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>{title}</title>
     <meta name="robots" content="noindex, nofollow" />
-    <meta name="referrer" content="no-referrer" />
-    <!-- Link previews show only the site's name: no dates, places or names. -->
-    <meta property="og:title" content={site.siteName} />
+    <meta name="referrer" content="same-origin" />
+    {/* A link preview is made by an app that isn't signed in, so it only ever sees the sign-in page. */}
+    <meta property="og:title" content={previewName} />
     <meta property="og:description" content="Please sign in to see the details." />
     <meta name="theme-color" content={theme.themeColor} />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />

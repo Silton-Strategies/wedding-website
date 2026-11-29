@@ -2,37 +2,65 @@
 /**
  * A household's personal link. Opening it only shows a button, and the tap signs the household in.
  * That way a message preview (iMessage, WhatsApp, Slack) that fetches the link can't sign anyone in
- * or see a name. The code itself is only stored as a hash.
+ * or see a name. The code itself is only stored as a hash. The button sends the code in the form,
+ * so the page can take it out of the address bar.
  */
 import Door from '../../components/Door.astro';
 import Button from '../../components/Button.astro';
-import { clientBucket, countTry, sha256, startSession, underLimit } from '../../lib/auth';
+import { clearOldCounts, clientBucket, sha256, startSession, takeTry } from '../../lib/auth';
 import { db } from '../../lib/db';
+import { isDemo } from '../../lib/env';
 
-const code = Astro.params.code ?? '';
+const posted = Astro.request.method === 'POST' ? await Astro.request.formData().catch(() => null) : null;
+// A link pasted from a sentence often brings the full stop, comma or bracket after it. A code is only
+// letters, digits, - and _, so whatever else trails it is left off.
+const code = String(posted?.get('code') ?? Astro.params.code ?? '').trim().replace(/[.,;:!?)\]>'"’”]+$/, '');
 let message = '';
+// A host who opens a guest's link from the admin pages would swap their admin sign-in for the
+// household's, so the page says so first, and the household's "opened" time is left alone.
+const asHost = Astro.locals.session?.r === 'admin';
 if (Astro.request.method === 'POST') {
-  const bucket = await clientBucket(Astro.request, 'link');
-  if (!(await underLimit(bucket, 60))) {
-    message = 'Too many tries today. Please try again tomorrow.';
-  } else {
-    const hash = await sha256(`link:${code}`);
-    const h = await db().prepare("SELECT id FROM households WHERE code_hash = ? AND status = 'invited'").bind(hash).first<{ id: string }>();
-    if (h) {
-      await db().prepare("UPDATE households SET opened_at = COALESCE(opened_at, datetime('now')) WHERE id = ?").bind(h.id).run();
-      await startSession(Astro.cookies, Astro.url, 'household', h.id, hash);
-      return Astro.redirect('/');
+  // A real link is looked up first and never counted, so made-up codes sent from a shared network can't
+  // turn away the real links used there. Only codes that match nothing are capped. A code is 16 random
+  // bytes, so the cap is about the database's free limits, not about guessing.
+  const hash = await sha256(`link:${code}`);
+  const h = await db().prepare("SELECT id FROM households WHERE code_hash = ? AND status = 'invited'").bind(hash).first<{ id: string }>();
+  if (h) {
+    // The demo's links are public, so the demo keeps its made-up "opened" times as they are. Only the
+    // first open is written, so a link opened over and over doesn't use up the database's daily writes.
+    if (!isDemo() && !asHost) await db().prepare("UPDATE households SET opened_at = datetime('now') WHERE id = ? AND opened_at IS NULL").bind(h.id).run();
+    await startSession(Astro.cookies, Astro.url, 'household', h.id, hash);
+    // Opening a real link clears old counts, as guides/09-privacy-and-after.md says: this visitor's wrong
+    // links from earlier days at once, and everyone's counts more than three days old once a day. Today's
+    // count stays, so a real link can't reset the cap on made-up codes. Strangers can fill the table, so
+    // only the once-a-day step reads all of it. A failure here never keeps the household out.
+    if (!isDemo()) {
+      const today = new Date(Date.now()).toISOString().slice(0, 10);
+      await db().prepare('DELETE FROM attempts WHERE bucket = ? AND day < ?')
+        .bind(await clientBucket(Astro.request, 'link'), today).run().catch(() => {});
+      await clearOldCounts().catch(() => {});
     }
-    await countTry(bucket);
-    message = 'This personal link isn’t working. It may have been replaced by a newer one.';
-    Astro.response.status = 404;
+    return Astro.redirect('/');
   }
+  const miss = await takeTry([{ bucket: await clientBucket(Astro.request, 'link'), perDay: 60 }]);
+  message = miss.allowed
+    ? 'This personal link isn’t working. It may have been replaced by a newer one.'
+    : 'Too many tries today. Please try again tomorrow.';
+  Astro.response.status = miss.allowed ? 404 : 429;
 }
 ---
-<Door title="Your invitation" label="You’re invited">
-  <form method="post">
+<Door title="Your invitation">
+  <form method="post" action="/invitation/open/">
+    <input type="hidden" name="code" value={code} />
     {message && <p class="message note" id="link-error" role="alert">{message}</p>}
-    <Button type="submit">Open your invitation</Button>
+    {asHost && !message && <p class="message note">You’re signed in as the host. Opening this invitation signs you out of the admin pages, so you see the site as this household does. To keep both, open the link in a private window instead.</p>}
+    <Button type="submit">{asHost ? 'Sign out of admin and open it' : 'Open your invitation'}</Button>
   </form>
   {message && <p class="note"><a href="/lost-link/">Lost your personal link?</a></p>}
+  {!message && <p class="note">This link works like a key to your invitation, so please keep it to yourself. On a borrowed or shared device, open it in a private window, so the device doesn’t keep it.</p>}
+  <script is:inline>
+    // Takes the code out of the address bar and this tab's history, so the next person on a shared
+    // device can't go back to it. The form above still has it.
+    if (/^\/invitation\/[^/]+/.test(location.pathname)) history.replaceState(null, '', '/invitation/');
+  </script>
 </Door>

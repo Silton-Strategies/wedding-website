@@ -9,22 +9,49 @@ import Rule from '../components/Rule.astro';
 import Button from '../components/Button.astro';
 import EventCard from '../components/EventCard.astro';
 import SectionHeading from '../components/SectionHeading.astro';
-import { site, rsvpBy, dateSpan, clock, weekday, longDate } from '../lib/config';
-import { visibleFor, invitedTo } from '../lib/events';
+import HostContact from '../components/HostContact.astro';
+import { site, rsvpBy, dateSpan, clock, weekday, longDate, mediumDate, openRsvpEvent } from '../lib/config';
+import { visibleFor } from '../lib/events';
 import { pages, pageVisible } from '../lib/pages';
-import { rsvpOpen } from '../lib/rsvp';
+import { rsvpOpen, householdAnswered, replyByPassed, greetingName, nameIn, readReplied, repliedNote } from '../lib/rsvp';
+import { householdName } from '../lib/sheet';
+import { readContact } from '../lib/contact';
 
 const session = Astro.locals.session!;
-const { household, people, invitations, replies, events } = await visibleFor(Astro.locals);
-// Answered means every question on the form has a reply, so a household invited to one more event
-// after replying is asked again.
-const answered = !!household && people.filter((p) => !p.plus_one_of)
-  .every((p) => events.every((e) => !invitedTo(invitations, p, e.slug) || replies.some((r) => r.person_id === p.id && r.event === e.slug)));
+const view = await visibleFor(Astro.locals);
+const { household, people, events } = view;
+const listed = people.filter((p) => !p.plus_one_of);
+const answered = householdAnswered(view);
+// A household that replied before the hosts added someone or another event is asked again, and told why.
+const askedAgain = !!household && !answered && household.coming !== null && listed.length > 0;
+// When the hosts updated the guest list, a household's note and dietary or access need may have been cleared,
+// so the household is asked to look over its reply again.
+const recheck = askedAgain && household?.needs_reconfirm === 1;
+// Once the reply-by date has passed, replies stay open until the hosts close them, so guests are still welcome to answer.
+const late = replyByPassed();
 const open = await rsvpOpen();
+// A name in Hebrew or Yiddish letters takes the theme's Hebrew font, which is drawn for them. Any other
+// script keeps the page's font, and the browser finds the letters it lacks.
+const other = site.hero.otherName;
+const otherFont = other && /^(he|yi)(-|$)/i.test(other.lang) ? 'hebrew' : 'other-name';
 const guide = site.guide && pages.find((p) => p.slug === site.guide!.page && pageVisible(p, events.map((e) => e.slug), session.r === 'admin'));
-// A household of one or two is greeted by first names, a bigger one by its household name.
-const adults = people.filter((p) => !p.is_child && !p.plus_one_of && !household?.headcount);
-const greeting = household ? (adults.length && adults.length <= 2 ? adults.map((p) => p.first).join(' and ') : household.name) : '';
+// A household_name from the sheet is how the hosts chose to greet the household, so it is always used.
+// Without one, a household of one or two people is greeted by first names, and a bigger one by the
+// name the site made from its people. Two people with the same first name are greeted by full names.
+const namedBySheet = !!household && household.name !== householdName(listed, !!household.headcount);
+// A family name follows "Welcome," without "the" ("Welcome, Lee family"). A household name keeps it
+// ("Welcome, the Park household"). A family listed only by size, with no name to greet, is just welcomed.
+const greeting = !household ? ''
+  : !namedBySheet && !household.headcount && listed.length && listed.length <= 2 ? listed.map((p) => nameIn(p, listed)).join(' and ')
+  : !namedBySheet && /^the guest family$/i.test(household.name.trim()) ? ''
+  : /\bfamil(y|ies)$/i.test(household.name.trim()) ? greetingName(household.name).replace(/^the\s+/i, '')
+  : greetingName(household.name);
+const reach = await readContact();
+// A shared-password guest who already replied from this sign-in sees that, instead of an RSVP button.
+const replied = !household && session.r === 'guest' ? readReplied(Astro.cookies.get(repliedNote(Astro.url).name)?.value, session.i) : null;
+// Who last changed the reply, by the id the site keeps. Replies saved before it kept one show the first name.
+const lastBy = household ? listed.find((p) => p.id === household.changed_by_id) : undefined;
+const changedBy = lastBy ? nameIn(lastBy, listed) : household?.changed_by ?? '';
 // The short schedule, one line per day, so a weekend reads at a glance.
 const days = [...new Set(events.map((e) => e.date))].map((date) => ({ date, items: events.filter((e) => e.date === date) }));
 const layout = events.length === 1 ? 'one' : events.length === 2 ? 'two' : events.length === 4 ? 'four' : 'many';
@@ -35,23 +62,36 @@ const changed = household?.changed_at ? new Date(`${household.changed_at}Z`).toL
     <div class="container">
       <Frame variant="border" size="lg" class="hero-frame">
         <div class="center hero">
-          {household && <p class="label">Welcome, {greeting}</p>}
-          <p class="intro">{site.hero.before}</p>
+          {household && <p class="label">{greeting ? `Welcome, ${greeting}` : 'Welcome'}</p>}
+          {site.hero.before && <p class="intro">{site.hero.before}</p>}
           <h1 class="name">{site.hero.name}</h1>
+          {site.hero.hebrewName && <p class="intro"><span class="hebrew" lang="he" dir="rtl">{site.hero.hebrewName}</span></p>}
+          {other && <p class="intro"><span class={otherFont} lang={other.lang} dir={other.dir ?? 'auto'}>{other.text}</span></p>}
           <p class="intro">{site.hero.after}</p>
           <Rule />
           {events.length > 0 && <p class="date">{dateSpan(events)}<br />{site.placeLine}</p>}
-          {open && household && !answered && <div><Button href="/rsvp/">RSVP</Button></div>}
-          {open && household && !answered && <p class="note">Please reply by <span class="nowrap">{rsvpBy.long}</span>.</p>}
-          {household && answered && <p class="note">Thank you for your reply{changed && `, last changed${household.changed_by ? ` by ${household.changed_by}` : ''} on ${changed}`}. {open && <a href="/rsvp/">Change it</a>}</p>}
-          {open && !household && session.r !== 'admin' && events.length > 0 && <div><Button href="/rsvp/">RSVP</Button></div>}
-          {open && !household && session.r !== 'admin' && events.length > 0 && <p class="note">Please reply by <span class="nowrap">{rsvpBy.long}</span>.</p>}
+          {open && askedAgain && !recheck && <p class="note">Your invitation has changed since you replied, so we need a few more answers.</p>}
+          {open && recheck && <p class="note">Please look over your reply once more, so we have everything we need.</p>}
+          {open && household && listed.length > 0 && !answered && <div><Button href="/rsvp/">{askedAgain ? 'Finish your reply' : 'RSVP'}</Button></div>}
+          {open && household && listed.length > 0 && !answered && !askedAgain && (late ? <p class="note">We’d still love to hear from you.</p> : <p class="note">Please reply by {rsvpBy.long}.</p>)}
+          {household && listed.length === 0 && <p class="note">We couldn’t find anyone on this invitation. Please get in touch with <HostContact reach={reach} />.</p>}
+          {household && answered && <p class="note">Thank you for your reply{changed && `, last changed${changedBy && listed.length > 1 ? ` by ${changedBy}` : ''} on ${changed}`}. {open ? <a href="/rsvp/">Change your reply</a> : <a href="/rsvp/">See your reply</a>}</p>}
+          {open && !household && session.r !== 'admin' && openRsvpEvent && !replied && <div><Button href="/rsvp/">RSVP</Button></div>}
+          {open && !household && session.r !== 'admin' && !openRsvpEvent && <p class="note">To reply, open the personal link we sent you.</p>}
+          {open && !household && session.r !== 'admin' && openRsvpEvent && !replied && (late ? <p class="note">We’d still love to hear from you.</p> : <p class="note">Please reply by {rsvpBy.long}.</p>)}
+          {open && replied && openRsvpEvent && <p class="note">Thank you for your reply on {mediumDate(replied.day)}. {replied.reachable ? <a href="/rsvp/">Change your reply</a> : <>If plans change, please get in touch with <HostContact reach={reach} />.</>}</p>}
+          {/* Once replies close, everyone who hasn't a reply to look back on is still told where things stand. */}
+          {!open && session.r !== 'admin' && !(household && answered) && (household ? listed.length > 0 : !!openRsvpEvent) && (
+            <p class="note">Replies are closed. If something has changed, please get in touch with <HostContact reach={reach} />.{household && household.coming !== null && <> <a href="/rsvp/">See your reply</a></>}</p>
+          )}
         </div>
       </Frame>
     </div>
   </header>
 
   <section class="container block" aria-labelledby="events-title">
+    {/* The hero doesn't print, so the paper still says whose event it is and when. */}
+    <p class="print-only heading center">{site.siteName}{events.length > 0 && ` · ${dateSpan(events)}`}</p>
     <SectionHeading label={events.length > 1 ? 'The schedule' : 'The details'} title="Where and when" id="events-title" />
     {events.length > 1 && (
       <dl class="glance" aria-label="Schedule">
@@ -85,14 +125,16 @@ const changed = household?.changed_at ? new Date(`${household.changed_at}Z`).toL
 <style>
   .hero-wrap { padding: var(--space-4) 0 var(--space-5); }
   .hero { display: grid; gap: var(--space-4); justify-items: center; padding-block: var(--space-4); }
-  .hero .name { font-size: clamp(2.6rem, 8.5vw, 4.75rem); overflow-wrap: anywhere; hyphens: auto; }
+  /* As on the door, the smallest size is held to the screen's width, so a long name breaks between words. */
+  .hero .name { font-size: clamp(min(2.6rem, 13vw), 8.5vw, 4.75rem); overflow-wrap: break-word; }
   .hero :global(.rule) { margin-block: var(--space-2); }
-  .block { padding-block: var(--space-6); display: grid; gap: var(--space-4); }
+  /* One column that may shrink below its widest line, so a long date in the schedule wraps on a phone
+     with large text instead of widening the page. */
+  .block { padding-block: var(--space-6); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
   .glance { margin: 0 auto; display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-3) var(--space-6); text-align: center; }
   .glance dt { font-weight: 600; color: var(--title); }
   .glance dd { margin: 0; }
   .glance .time { white-space: nowrap; }
-  .nowrap { white-space: nowrap; }
   .hero-wrap :global(.hero-frame) { max-width: 56rem; margin-inline: auto; }
   /* The cards are laid out by how many there are, so one never sits alone on a row under two. */
   .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(17.5rem, 100%), 1fr)); gap: var(--space-4); margin-top: var(--space-3); }
@@ -107,12 +149,14 @@ const changed = household?.changed_at ? new Date(`${household.changed_at}Z`).toL
   .btn-link { font: inherit; color: inherit; background: none; border: 0; text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: .22em; cursor: pointer; min-height: 2.75rem; }
   @media (max-width: 30rem) {
     .hero-wrap { padding: var(--space-3) 0 var(--space-4); }
-    .hero-wrap :global(.frame) { --frame-corner: 4.25rem; }
+    .hero-wrap :global(.frame) { --frame-corner: min(4.25rem, 68px); }
     .hero { padding-inline: 0; gap: var(--space-3); }
-    .hero .name { font-size: clamp(2.1rem, 10.5vw, 3rem); }
+    .hero .name { font-size: clamp(min(2.1rem, 13vw), 10.5vw, 3rem); }
     .glance { flex-direction: column; gap: var(--space-3); }
   }
+  .print-only { display: none; }
   @media print {
+    .print-only { display: block; }
     .hero-wrap, .band, .print-it { display: none; }
     .block { padding-block: 0; }
     .cards { grid-template-columns: 1fr; gap: 1rem; }

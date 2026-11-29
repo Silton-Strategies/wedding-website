@@ -1,0 +1,8 @@
+---
+/**
+ * The "Open your invitation" step takes the code out of the address bar and leaves this address, so
+ * a reload lands here. A household that is already signed in goes on to the home page. Anyone else
+ * gets the door from the middleware instead, which tells them to open their personal link again.
+ */
+return Astro.redirect('/');
+---

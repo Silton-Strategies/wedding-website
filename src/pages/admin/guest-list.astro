@@ -1,30 +1,70 @@
 ---
-/** Import the guest list sheet and make personal links. Links show once, because only a fingerprint of each is kept. */
+/**
+ * Import the guest list sheet and make personal links. An import always shows its changes first and
+ * applies only when the host says so. Links show once, because only a fingerprint of each is kept.
+ */
 import Site from '../../layouts/Site.astro';
 import SectionHeading from '../../components/SectionHeading.astro';
 import Button from '../../components/Button.astro';
-import { importGuests, newLink, sheetColumns, sheetTemplate, toCsv, type ImportResult } from '../../lib/admin';
+import { importGuests, linksShown, newLink, newLinksForUnopened, deleteHousehold, openRepliesOf, orphanedEvents, sheetColumns, sheetTemplate, toCsv, type ImportResult } from '../../lib/admin';
+import { randomToken } from '../../lib/auth';
 import { db, type Household } from '../../lib/db';
 import { site } from '../../lib/config';
 import { isDemo } from '../../lib/env';
+import { theEvent } from '../../components/event-title';
 
 // Excel on Windows saves CSV files in Windows-1252, not UTF-8. Reading those as UTF-8 turns "José" into "Jos�".
-const readSheet = (bytes: ArrayBuffer) => {
-  try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { return new TextDecoder('windows-1252').decode(bytes); }
+// Excel set to another language saves in that language's code page instead, which no file says, so Hebrew,
+// Greek or Polish names read this way come out garbled. The host is told, with a row of the sheet to check.
+const readSheet = (bytes: ArrayBuffer): { text: string; notUtf8: string | null } => {
+  try { return { text: new TextDecoder('utf-8', { fatal: true }).decode(bytes), notUtf8: null }; } catch {
+    const text = new TextDecoder('windows-1252').decode(bytes);
+    return { text, notUtf8: text.split('\n').slice(1).find((line) => /[^\x00-\x7f]/.test(line))?.trim().slice(0, 80) ?? '' };
+  }
 };
 let result: ImportResult | null = null;
+let sheetText = '';
 let single: { name: string; url: string } | null = null;
 let message = '';
-if (Astro.request.method === 'POST' && isDemo()) {
+/** Households about to get new links because they haven't opened theirs, shown for a yes before anything changes. */
+let unopenedCheck: { id: string; name: string }[] | null = null;
+let unopened: { links: ImportResult['links']; skipped: number } | null = null;
+let eraseCheck: { id: string; name: string } | null = null;
+/** Shared-password replies with the household's email or phone, which Erase offers to delete too. */
+let eraseReplies: { id: string; name: string; created_at: string }[] = [];
+// The recovery after an Apply that stopped before showing its links. One query, so the page can always offer it.
+let unshownCheck = (await newLinksForUnopened(Astro.url.origin, { preview: true, unshown: true })).households;
+const form = Astro.request.method === 'POST' ? await Astro.request.formData().catch(() => new FormData()) : null;
+const action = String(form?.get('action') ?? '');
+// The demo can check a sheet, because that writes nothing, but it never changes the guest list.
+if (form && isDemo() && action !== 'preview') {
   message = 'This is the demo, so the guest list can’t be changed. On your own site, this is where you import it.';
-} else if (Astro.request.method === 'POST') {
-  const form = await Astro.request.formData();
-  const action = String(form.get('action') ?? '');
-  if (action === 'import') {
+} else if (form) {
+  if (action === 'preview' || action === 'apply') {
     const file = form.get('file');
-    const text = file instanceof File && file.size ? readSheet(await file.arrayBuffer()) : String(form.get('csv') ?? '');
-    if (!text.trim()) message = 'Choose the CSV file or paste the sheet first.';
-    else result = await importGuests(text, Astro.url.origin);
+    const read = file instanceof File && file.size ? readSheet(await file.arrayBuffer()) : { text: String(form.get('csv') ?? ''), notUtf8: null };
+    sheetText = read.text;
+    if (!sheetText.trim()) message = 'Choose the CSV file or paste the sheet first.';
+    else if (action === 'preview') {
+      result = await importGuests(sheetText, Astro.url.origin, { preview: true });
+      if (read.notUtf8 !== null) result.problems.unshift(`This file wasn’t saved as CSV UTF-8, so it was read as Western European text, the way Excel on Windows saves it in English. Names in another alphabet, or with letters like ł, ğ or ő, may have come out garbled.${read.notUtf8 ? ` For example, one row reads “${read.notUtf8}”.` : ''} If any name looks wrong, save the sheet again as CSV UTF-8 and import that file. In Excel, that’s File, then Save As, then CSV UTF-8 (Comma delimited).`);
+    } else {
+      result = await importGuests(sheetText, Astro.url.origin, {
+        expectPlan: String(form.get('plan') ?? ''), token: String(form.get('token') ?? ''),
+        newLinksFor: form.getAll('relink').map(String), markUnshown: true,
+      });
+      // Everything slow is done, so the links are as good as shown, and no recovery should replace them.
+      await linksShown(result.unshown);
+      if (result.refused === 'applied') {
+        message = unshownCheck.length
+          ? 'This import was already applied, so nothing changed this time. It stopped before its page showed the personal links it saved. Use New links for the import that didn’t finish, below.'
+          : 'This import was already applied, so nothing changed this time. A refresh or a second press of Apply sends it again. The personal links it made showed once, on the page that came after the first Apply. If you didn’t save them, use New link beside each of those households below.';
+        result = null;
+      } else if (result.refused === 'changed') {
+        message = 'The guest list changed since your preview. Check again.';
+        result = await importGuests(sheetText, Astro.url.origin, { preview: true });
+      }
+    }
   } else if (action === 'link') {
     const id = String(form.get('id'));
     const url = await newLink(id, Astro.url.origin);
@@ -32,69 +72,318 @@ if (Astro.request.method === 'POST' && isDemo()) {
     if (url && h) single = { name: h.name, url };
   } else if (action === 'remove') {
     await db().prepare("UPDATE households SET status = 'uninvited', code_hash = NULL WHERE id = ?").bind(String(form.get('id'))).run();
-    message = 'Removed. That household’s personal link no longer works.';
+    message = 'Removed. That household’s personal link no longer works, and it no longer counts. Its name, contact details, people and replies stay saved, so you can bring it back by importing its rows again with the status invited, until you use Erase below or Delete everything on the Settings page.';
+  } else if (action === 'unopened-check') {
+    unopenedCheck = (await newLinksForUnopened(Astro.url.origin, { preview: true })).households;
+    if (!unopenedCheck.length) { message = 'Every household has opened its personal link, so there’s nothing to replace.'; unopenedCheck = null; }
+  } else if (action === 'unopened') {
+    unopened = await newLinksForUnopened(Astro.url.origin);
+  } else if (action === 'unshown') {
+    unopened = await newLinksForUnopened(Astro.url.origin, { unshown: true });
+    unshownCheck = [];
+  } else if (action === 'erase-check' || action === 'erase') {
+    const id = String(form.get('id'));
+    const h = await db().prepare('SELECT id, name FROM households WHERE id = ?').bind(id).first<{ id: string; name: string }>();
+    if (!h) message = 'That household is already gone.';
+    else if (action === 'erase-check') {
+      eraseCheck = h;
+      eraseReplies = await openRepliesOf(h.id);
+    } else {
+      // Only the replies the host was shown, and only while they still match the household.
+      const chosen = new Set(String(form.get('open_replies') ?? '').split(',').filter(Boolean));
+      const replies = chosen.size ? (await openRepliesOf(h.id)).filter((o) => chosen.has(o.id)) : [];
+      await deleteHousehold(h.id, replies.map((o) => o.id));
+      message = `Erased ${h.name} for good: its people, their answers, its note and contact details${replies.length ? `, and ${replies.length === 1 ? 'the shared-password reply' : `the ${replies.length} shared-password replies`} with the same email or phone` : ''}. If they’re still in your sheet, take them out or the next import adds them again as a new household.`;
+    }
   }
 }
-const { results: households } = await db().prepare("SELECT * FROM households WHERE status = 'invited' ORDER BY name").all<Household>();
-const linksCsv = result?.links.length ? toCsv([['household_id', 'household', 'email', 'phone', 'link'], ...result.links.map((l) => [l.id, l.name, l.email, l.phone, l.url])]) : '';
+// A page of new links leaves out the list of households. On a long guest list that list is most of the page,
+// and Apply already uses most of the time one request gets on Cloudflare's free plan.
+const showList = !(result && !result.previewOnly) && !unopened;
+const { results: households } = showList ? await db().prepare("SELECT * FROM households WHERE status = 'invited' ORDER BY name").all<Household>() : { results: [] as Household[] };
+const { results: removedHouseholds } = showList ? await db().prepare("SELECT id, name FROM households WHERE status != 'invited' ORDER BY name").all<{ id: string; name: string }>() : { results: [] as { id: string; name: string }[] };
+const madeLinks = result?.links ?? unopened?.links ?? [];
+// A few links read best in a table. Many go in one box to copy from, which costs far less to build than a table.
+const linksInline = madeLinks.length <= 25;
+const linksCsv = madeLinks.length ? toCsv([['household_id', 'household', 'email', 'phone', 'link'], ...madeLinks.map((l) => [l.id, l.name, l.email, l.phone, l.url])]) : '';
+// The mark at the start tells Excel the file is UTF-8, so accented names and curly apostrophes come out right.
+const csvHref = (text: string) => `data:text/csv;charset=utf-8,%EF%BB%BF${encodeURIComponent(text)}`;
+// A refresh or a second press sends the same Apply again, so each preview carries its own one-time mark.
+const applyToken = result?.previewOnly ? randomToken(12) : '';
+const n = (count: number, word: string, many = `${word}s`) => `${count} ${count === 1 ? word : many}`;
+// A first import makes every household new, so a long list is cut short rather than filling the page.
+const listOf = (names: string[]) => (names.length > 12 ? `${names.slice(0, 12).join(', ')} and ${names.length - 12} more` : names.join(', '));
 const template = sheetTemplate();
+// Who gains or loses each event, one line per event and direction, so a column sorted on its own shows up.
+const saidBefore = (a: 'yes' | 'no' | null, change: 'gains' | 'loses') => (!a ? '' : change === 'loses' ? ` (had said ${a})` : ` (their earlier ${a} counts again)`);
+const eventLines = (result?.eventChanges.length ? site.events : []).flatMap((e) => (['loses', 'gains'] as const).map((change) => {
+  const who = result!.eventChanges.filter((c) => c.slug === e.slug && c.change === change);
+  if (!who.length) return '';
+  const names = who.map((c) => `${c.name}${saidBefore(c.answered, change)}`).join(', ');
+  return change === 'loses'
+    ? `No longer invited to ${theEvent(e.title)}: ${names}.${who.some((c) => c.answered) ? ' An answer given for it stops counting.' : ''}`
+    : `Newly invited to ${theEvent(e.title)}: ${names}.`;
+})).filter(Boolean);
+// An import already names these in its notes, so the plain page names them only when no import is shown.
+const lostEvents = result ? '' : await orphanedEvents();
+// Cloudflare's free plan gives each request a few milliseconds of computing, and a long sheet can use more
+// than that. The site can't tell which plan it is on, so it names both ways through.
+const LONG_SHEET = 40;
 const eventColumns = site.events.map((e) => `${e.slug.replace(/-/g, '_')} (${e.title})`).join(', ');
+const freshPeople = result?.addedPeople.filter((p) => !p.earlier.length) ?? [];
+const returning = result?.addedPeople.filter((p) => p.earlier.length) ?? [];
+/** What happens to the reply of a family listed by size whose places change. */
+const recountLine = (r: ImportResult['recounted'][number], done: boolean) => [
+  `Household ${r.id} (${r.name}) had replied before its places changed.`,
+  r.kept.length ? `${done ? 'These numbers carried over' : 'These numbers carry over'}: ${r.kept.join('; ')}.` : '',
+  r.cleared.length ? `${done ? 'These didn’t fit its new places, so they were cleared' : 'These don’t fit its new places, so they’re cleared'}: ${r.cleared.join('; ')}.` : '',
+  r.asked ? `The household ${done ? 'is' : 'will be'} asked to reply again for what’s missing.` : '',
+].filter(Boolean).join(' ');
+const detailLine = (c: ImportResult['detailChanges'][number]) => `${c.name} (household ${c.id}): ${c.changes.join(', ')}`;
+// An age column pasted a row off keeps the totals the same, so each person who switches is named.
+const ageLines = (['child', 'adult'] as const).map((to) => {
+  const who = result?.ageChanges.filter((c) => c.to === to) ?? [];
+  if (!who.length) return '';
+  const names = who.map((c) => `${c.name} (${c.household}${c.yesTo.length ? `, said yes to ${c.yesTo.join(' and ')}` : ''})`).join(', ');
+  return `Now listed as ${to === 'child' ? 'a child' : 'an adult'}: ${names}.${who.some((c) => c.yesTo.length) ? ` Their yes counts as ${to === 'child' ? 'a child' : 'an adult'} from now on.` : ''}`;
+}).filter(Boolean);
 ---
 <Site title="Guest list · Admin" admin current="/admin/guest-list/">
   <section class="container block">
     <SectionHeading label="Admin" title="Guest list" level="h1" />
-    {message && <p class="message" role="status">{message}</p>}
+    {message && <p class="message" role="status" id="page-message" tabindex="-1">{message}</p>}
+    {lostEvents && <p class="message">{lostEvents}</p>}
 
-    {result && (
-      <div class="panel">
-        <h2 class="heading">Imported {result.households} households and {result.people} people</h2>
+    {result?.previewOnly && (
+      <div class="panel" id="import-preview" tabindex="-1">
+        <h2 class="heading">{result.blockers.length ? 'Fix the sheet before importing' : 'Check these changes, then select Apply'}</h2>
+        {result.blockers.length > 0 && <ul class="problems">{result.blockers.map((p) => <li>{p}</li>)}</ul>}
+        {result.blockers.length > 0 && <p class="note">Nothing has changed yet. Fix the sheet and import it again.</p>}
+        <ul>
+          <li>{n(result.households, 'household')} and {n(result.people, 'person', 'people')} in this sheet</li>
+          <li>{n(result.added, 'new household')}{result.addedNames.length > 0 && `: ${listOf(result.addedNames)}`}</li>
+          {freshPeople.length > 0 && <li>{n(freshPeople.length, 'person', 'people')} added to a household already on the list: {listOf(freshPeople.map((p) => `${p.name} (${p.household})`))}. If that household already replied, it’s asked to answer for them.</li>}
+          {returning.map((p) => <li>{p.name} ({p.household}) comes back to the guest list with their earlier answers, which count again: {p.earlier.join(', ')}. To have them asked again instead, give them a new person_id in the sheet.</li>)}
+
+          <li>{n(result.newLinks, 'new personal link')} to send</li>
+          {result.invited.map((e) => <li>{e.title}: {e.after} invited from these households{e.now !== e.after ? ` (now ${e.now})` : ''}</li>)}
+          {eventLines.map((line) => <li>{line}</li>)}
+          {ageLines.map((line) => <li>{line}</li>)}
+          {result.plusChanges.map((c) => <li>{c.name} ({c.household}) may now bring {n(c.to, 'guest')}, {c.to > c.from ? 'up' : 'down'} from {c.from}.</li>)}
+          {result.moves.map((m) => <li>{m.name} moves from household {m.from} to {m.to}. Their old answers are cleared.</li>)}
+          {result.renames.map((m) => <li>{m.from} is renamed {m.to} and keeps their answers.</li>)}
+          {result.householdRenames.map((h) => <li>Household {h.from} ({h.name}) is now household {h.to}, with all the same people. It keeps its personal link, reply and note. Anyone signed in with its link opens the link again to sign back in.</li>)}
+          {result.toCounted.map((h) => <li>Household {h.id} is now listed by size, so {h.names.join(', ')} {h.names.length === 1 ? 'becomes a numbered place' : 'become numbered places'}, like Guest 1. Their answers carry over as how many are coming, where those still fit. To keep their names, list them by name with their person_ids.</li>)}
+          {result.comingBack.map((h) => <li>Household {h.id} ({h.name}) comes back after being removed or uninvited. It counts again, gets a new personal link, and its earlier reply and note come back with it. If you meant to keep it off, mark its rows uninvited.</li>)}
+          {result.restarted.map((h) => <li>Household {h.id} ({h.name}) has none of the people it had before, so it starts over as a new household. Its earlier reply, note and personal link are cleared, and it gets a new personal link.</li>)}
+          {result.emptied.map((h) => <li>Household {h.id} ({h.name}) has nobody left on the guest list, so it’s marked uninvited and its personal link stops working.</li>)}
+          {result.guestsRemoved.map((g) => <li>{g.name ? `${g.name}, the guest ${g.of} named,` : `The guest ${g.of} said they’re bringing`} is taken off, because {g.of} may now bring {n(g.allowed, 'guest')}.</li>)}
+          {result.shrunk.map((h) => <li>Household {h.id} ({h.name}) now has {n(h.to, 'place')}, down from {h.from}.</li>)}
+          {result.grown.map((h) => <li>Household {h.id} ({h.name}) now has {n(h.to, 'place')}, up from {h.from}.</li>)}
+          {result.recounted.map((r) => <li>{recountLine(r, false)}</li>)}
+          {result.detailChanges.length > 0 && <li>Household details that change: {listOf(result.detailChanges.map(detailLine))}.</li>}
+          {result.lostPeople.map((h) => <li>Household {h.id} ({h.name}) no longer includes {h.who.join(' and ')}. Everyone who had its personal link still has it, so {h.who.length === 1 ? 'they' : 'each of them'} can still open it and change its reply. To stop that, check “New link for {h.name}” below before you apply, and send the new link to the people still in it.</li>)}
+          {result.clearedNotes.map((c) => (
+            <li>Household {c.id} ({c.name}): {c.by || 'the person who last answered'} wrote its note and accommodations and is no longer in it, so they’re cleared, and the household is asked to finish its reply again. Copy them now if you still need them.
+              <dl class="cleared">
+                {c.note && <><dt>Note</dt><dd>{c.note}</dd></>}
+                {c.access && <><dt>Accommodations</dt><dd>{c.access}</dd></>}
+              </dl>
+            </li>
+          ))}
+        </ul>
+        {result.problems.map((p) => <p class="note">{p}</p>)}
+        {!result.blockers.length && result.households > LONG_SHEET && <p class="note">This sheet has {result.households} households. On Cloudflare’s free plan, Apply may stop with Cloudflare’s “Error 1102” page. If it does, come back to this page and import the same sheet again to finish, then use New links for the import that didn’t finish. To avoid it, switch the account to Workers Paid before you apply.</p>}
+        {!result.blockers.length && (
+          <form method="post" data-once="Applying…">
+            <input type="hidden" name="action" value="apply" />
+            <input type="hidden" name="plan" value={result.plan} />
+            <input type="hidden" name="token" value={applyToken} />
+            <textarea name="csv" hidden aria-hidden="true">{sheetText}</textarea>
+            {result.lostPeople.map((h) => <label class="check"><input type="checkbox" name="relink" value={h.id} /> New link for {h.name}. The link they have now stops working.</label>)}
+            <div><Button type="submit">Apply</Button></div>
+          </form>
+        )}
+      </div>
+    )}
+    {result && !result.previewOnly && (
+      <div class="panel" id="import-result" tabindex="-1">
+        <h2 class="heading">Imported {n(result.households, 'household')} and {n(result.people, 'person', 'people')}</h2>
+        {result.householdRenames.map((h) => <p class="note">Household {h.from} ({h.name}) is now household {h.to}. It kept its personal link, reply and note.</p>)}
+        {result.moves.map((m) => <p class="note">{m.name} moved from household {m.from} to {m.to}. Their old answers were cleared.</p>)}
+        {result.restarted.map((h) => <p class="note">Household {h.id} ({h.name}) started over as a new household, with a new personal link.</p>)}
+        {result.comingBack.map((h) => <p class="note">Household {h.id} ({h.name}) came back after being removed or uninvited, with a new personal link.</p>)}
+        {result.shrunk.map((h) => <p class="note">Household {h.id} ({h.name}) now has {n(h.to, 'place')}, down from {h.from}.</p>)}
+        {result.grown.map((h) => <p class="note">Household {h.id} ({h.name}) now has {n(h.to, 'place')}, up from {h.from}.</p>)}
+        {result.recounted.map((r) => <p class="note">{recountLine(r, true)}</p>)}
+        {result.lostPeople.map((h) => <p class="note">Household {h.id} ({h.name}) no longer includes {h.who.join(' and ')}. {result!.links.some((l) => l.id === h.id) ? 'It has a new personal link, below.' : 'It kept its personal link, so anyone who had it still does.'}</p>)}
+        {result.clearedNotes.map((c) => <p class="note">Household {c.id} ({c.name}): the note and accommodations {c.by || 'the person who last answered'} wrote were cleared. The household is asked to finish its reply again.</p>)}
+        {result.emptied.map((h) => <p class="note">Household {h.id} ({h.name}) had nobody left on the guest list, so it was marked uninvited and its personal link no longer works.</p>)}
+        {result.guestsRemoved.map((g) => <p class="note">{g.name ? `${g.name}, the guest ${g.of} named,` : `The guest ${g.of} said they’re bringing`} was taken off.</p>)}
         {result.problems.map((p) => <p class="note">{p}</p>)}
         {result.links.length > 0 ? (
           <>
             <p><b>Save these personal links now.</b> They show only once. Send each household its own personal link from your email or phone.</p>
-            <a class="note" download="personal-links.csv" href={`data:text/csv;charset=utf-8,${encodeURIComponent(linksCsv)}`}>Download the personal links as a CSV</a>
-            <div class="table-wrap"><table role="table"><thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Household</th><th role="columnheader" scope="col">Email</th><th role="columnheader" scope="col">Phone</th><th role="columnheader" scope="col">Personal link</th></tr></thead>
-              <tbody role="rowgroup">{result.links.map((l) => <tr role="row"><th role="rowheader" scope="row">{l.name}</th><td role="cell" data-label="Email">{l.email}</td><td role="cell" data-label="Phone">{l.phone}</td><td role="cell" data-label="Personal link" class="link-cell">{l.url}</td></tr>)}</tbody></table></div>
+            <a class="note" download="personal-links.csv" href={csvHref(linksCsv)}>Download the personal links as a CSV</a>
+            {linksInline ? (
+              <div class="table-wrap"><table role="table"><thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Household</th><th role="columnheader" scope="col">Email</th><th role="columnheader" scope="col">Phone</th><th role="columnheader" scope="col">Personal link</th></tr></thead>
+                <tbody role="rowgroup">{madeLinks.map((l) => <tr role="row"><th role="rowheader" scope="row">{l.name}</th><td role="cell" data-label="Email">{l.email}</td><td role="cell" data-label="Phone">{l.phone}</td><td role="cell" data-label="Personal link" class="link-cell">{l.url}</td></tr>)}</tbody></table></div>
+            ) : (
+              <>
+                <label class="field__label" for="links-text">If the download doesn’t work on this device, select everything in this box and copy it into a spreadsheet</label>
+                <textarea id="links-text" readonly rows="10" class="links-text">{linksCsv}</textarea>
+              </>
+            )}
           </>
-        ) : <p>No new personal links. Everyone already had one.</p>}
+        ) : <p>No new personal links. Every household in the sheet already had one.{unshownCheck.length > 0 && ' An earlier import stopped before it showed the links it saved. Use New links for the import that didn’t finish, below.'}</p>}
       </div>
     )}
-    {single && <div class="panel"><h2 class="heading">New personal link for {single.name}</h2><p class="note">The old personal link stops working now. Save this one. It shows only once.</p><p class="link-cell">{single.url}</p></div>}
+    {unopenedCheck && (
+      <div class="panel" id="unopened-check" tabindex="-1">
+        <h2 class="heading">Make new links for {n(unopenedCheck.length, 'household')} that haven’t opened theirs?</h2>
+        <p>Their links stop working, and each needs its new link sent again: {listOf(unopenedCheck.map((h) => h.name))}. That includes links you already sent that nobody has opened yet. A household that opens its link before you select Make new links keeps it.</p>
+        <form method="post" data-once="Making links…">
+          <input type="hidden" name="action" value="unopened" />
+          <div class="actions"><Button type="submit">Make new links</Button><Button href="/admin/guest-list/" variant="outline">Cancel</Button></div>
+        </form>
+      </div>
+    )}
+    {unopened && (
+      <div class="panel" id="unopened-result" tabindex="-1">
+        <h2 class="heading">{n(unopened.links.length, 'new personal link')}</h2>
+        {unopened.skipped > 0 && <p class="note">{n(unopened.skipped, 'household')} opened {unopened.skipped === 1 ? 'its link' : 'their links'} or got a new one meanwhile, so {unopened.skipped === 1 ? 'it keeps it' : 'they keep theirs'}.</p>}
+        {unopened.links.length > 0 && (
+          <>
+            <p><b>Save these personal links now.</b> They show only once. The old links for these households no longer work.</p>
+            <a class="note" download="personal-links.csv" href={csvHref(linksCsv)}>Download the personal links as a CSV</a>
+            {linksInline ? (
+              <div class="table-wrap"><table role="table"><thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Household</th><th role="columnheader" scope="col">Email</th><th role="columnheader" scope="col">Phone</th><th role="columnheader" scope="col">Personal link</th></tr></thead>
+                <tbody role="rowgroup">{madeLinks.map((l) => <tr role="row"><th role="rowheader" scope="row">{l.name}</th><td role="cell" data-label="Email">{l.email}</td><td role="cell" data-label="Phone">{l.phone}</td><td role="cell" data-label="Personal link" class="link-cell">{l.url}</td></tr>)}</tbody></table></div>
+            ) : (
+              <>
+                <label class="field__label" for="links-text">If the download doesn’t work on this device, select everything in this box and copy it into a spreadsheet</label>
+                <textarea id="links-text" readonly rows="10" class="links-text">{linksCsv}</textarea>
+              </>
+            )}
+          </>
+        )}
+      </div>
+    )}
+    {eraseCheck && (
+      <div class="panel" id="erase-check" tabindex="-1">
+        <h2 class="heading">Erase {eraseCheck.name} for good?</h2>
+        <p>This deletes the household, its people, the guests they named, their answers, its note, accommodations and contact details. It can’t be undone from the site. Use it when a guest asks you to erase their details. Remove is enough when they’re simply not coming.</p>
+        <p class="note">Two copies stay after Erase. Cloudflare keeps a history of the database, called Time Travel, for 7 days on the Free plan and 30 days on paid plans. And any list you downloaded still holds the household, so delete or edit those files too.</p>
+        <form method="post">
+          <input type="hidden" name="action" value="erase" /><input type="hidden" name="id" value={eraseCheck.id} />
+          {eraseReplies.length > 0 && (
+            <label class="check"><input type="checkbox" name="open_replies" value={eraseReplies.map((o) => o.id).join(',')} checked /> Also delete {eraseReplies.length === 1 ? 'the shared-password reply' : `the ${eraseReplies.length} shared-password replies`} with the same email or phone as this household, from {listOf(eraseReplies.map((o) => o.name))}. {eraseReplies.length === 1 ? 'It holds' : 'They hold'} a name, contact details and any accommodations given.</label>
+          )}
+          <div class="actions"><Button type="submit">Erase for good</Button><Button href="/admin/guest-list/" variant="outline">Cancel</Button></div>
+        </form>
+      </div>
+    )}
+    {unshownCheck.length > 0 && !unopened && (
+      <div class="panel" id="unshown-check" tabindex="-1">
+        <h2 class="heading">An import didn’t finish</h2>
+        <p>An Apply stopped before its page showed the personal links it saved, so nobody has seen them: {listOf(unshownCheck.map((h) => h.name))}.</p>
+        <p class="note">First import the same sheet again, so households still without a link get one. Then make new links for these households. Links you already sent from an earlier import keep working.</p>
+        <form method="post" data-once="Making links…">
+          <input type="hidden" name="action" value="unshown" />
+          <div><Button type="submit">New links for the import that didn’t finish</Button></div>
+        </form>
+      </div>
+    )}
+    {single && (
+      <div class="panel" id="single-link" tabindex="-1">
+        <h2 class="heading">New personal link for {single.name}</h2>
+        <p class="note">The old personal link stops working now. Save this one. It shows only once.</p>
+        <p class="link-cell" id="single-url">{single.url}</p>
+        <div class="actions"><button class="mini" type="button" data-copy="single-url">Copy the link</button><span class="note" role="status" data-copied></span></div>
+      </div>
+    )}
 
     <form method="post" enctype="multipart/form-data" class="panel">
-      <input type="hidden" name="action" value="import" />
+      <input type="hidden" name="action" value="preview" />
       <h2 class="heading">Import the sheet</h2>
-      <p>In Google Sheets, use File, then Download, then Comma-separated values. One row per person. Importing again updates the list without wiping anyone’s answers or changing links that went out.</p>
+      <p>In Google Sheets, use File, then Download, then Comma-separated values. One row per person. You’ll see the changes before anything is saved. Importing again updates the list without wiping anyone’s answers or changing links that went out.</p>
+      {isDemo() && <p class="note">This is the public demo, so don’t upload a real guest list here. Try it with the sheet template or made-up names.</p>}
       <label class="file"><span class="field__label">CSV file</span><input type="file" name="file" accept=".csv,text/csv" /></label>
-      <details><summary>Or paste the CSV</summary><label class="field__label" for="csv-text">CSV text, with the header row</label><textarea id="csv-text" name="csv" rows="6"></textarea></details>
+      <details><summary>Or paste the sheet</summary><label class="field__label" for="csv-text">CSV text, or cells copied from your spreadsheet, with the header row</label><textarea id="csv-text" name="csv" rows="6"></textarea></details>
       <div><Button type="submit">Import</Button></div>
-      <p class="note"><a download="guest-list-template.csv" href={`data:text/csv;charset=utf-8,${encodeURIComponent(template)}`}>Download the sheet template</a>. Put Y or N in each event’s column: {eventColumns}. A household that leaves out household_name shows by its people’s names, or as “The (last name) family” for three or more. For a family you’d rather not list by name, leave first empty, put how many are invited in family_size, and how many of them are children in children.</p>
+      <p class="note"><a download="guest-list-template.csv" href={csvHref(template)}>Download the sheet template</a>. Put Y or N in each event’s column: {eventColumns}. A household that leaves out household_name shows by its people’s names, like “Sam and Lee Rivera,” or for three or more as “The Rivera family,” or “The Park and Ellis families” when their last names differ. For a family you’d rather not list by name, leave first empty, put how many are invited in family_size, and how many of them are children in children.</p>
       <details><summary class="note">All the columns</summary><p class="note">{sheetColumns().join(', ')}</p></details>
+      <p class="note"><a href="/admin/export/guest-list.csv">Download the guest list sheet</a> as it’s saved now, with every household_id and person_id. Start from it if you lost your sheet or aren’t sure which copy is current.</p>
     </form>
 
-    <h2 class="heading">Households ({households.length})</h2>
-    <div class="table-wrap">
+    <form method="post" class="panel">
+      <input type="hidden" name="action" value="unopened-check" />
+      <h2 class="heading">Lost the links file?</h2>
+      <p>Make new links for every household that hasn’t opened theirs yet. This also fixes a mail merge that sent the wrong links. Links you already sent stop working too, so use it only when you can send every one of those households its new link. You’ll see which households first.</p>
+
+      <div><Button type="submit" variant="outline">New links for households that haven’t opened theirs</Button></div>
+    </form>
+
+    {!showList && <p><a href="/admin/guest-list/">Back to the guest list</a></p>}
+    {showList && <h2 class="heading">Households ({households.length})</h2>}
+    {showList && <div class="table-wrap">
       <table role="table">
         <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Household</th><th role="columnheader" scope="col"><span class="visually-hidden">Actions</span></th></tr></thead>
         <tbody role="rowgroup">
           {households.length === 0 && <tr role="row"><td role="cell" colspan="2">Your guest list is empty. Import your sheet above.</td></tr>}
           {households.map((h) => (
             <tr role="row">
-              <th role="rowheader" scope="row">{h.name}{h.is_test ? ' (test)' : ''}</th>
+              <th role="rowheader" scope="row">{h.name}{h.is_test ? ' (test)' : ''}{!h.code_hash && <span class="no-link note">No link yet</span>}</th>
               <td role="cell"><div class="actions">
-                <form method="post" data-confirm={`Make a new personal link for ${h.name}? The one they already have stops working.`}><input type="hidden" name="action" value="link" /><input type="hidden" name="id" value={h.id} /><button class="mini" type="submit">New link<span class="visually-hidden"> for {h.name}</span></button></form>
+                <form method="post" data-confirm={`Make a new personal link for ${h.name}? The one they already have stops working, and anyone signed in with it is signed out on every device.`}><input type="hidden" name="action" value="link" /><input type="hidden" name="id" value={h.id} /><button class="mini" type="submit">New link<span class="visually-hidden"> for {h.name}</span></button></form>
                 <form method="post" data-confirm={`Remove ${h.name} from the guest list? Their personal link stops working and they no longer count.`}><input type="hidden" name="action" value="remove" /><input type="hidden" name="id" value={h.id} /><button class="mini" type="submit">Remove<span class="visually-hidden"> {h.name}</span></button></form>
+                <form method="post"><input type="hidden" name="action" value="erase-check" /><input type="hidden" name="id" value={h.id} /><button class="mini" type="submit">Erase<span class="visually-hidden"> {h.name}</span></button></form>
               </div></td>
             </tr>
           ))}
         </tbody>
       </table>
-    </div>
+    </div>}
+    {removedHouseholds.length > 0 && (
+      <details>
+        <summary>Removed households ({removedHouseholds.length})</summary>
+        <p class="note">These no longer count and their links don’t work, but their details are saved. Erase one when a guest asks you to delete their details.</p>
+        <ul class="removed">{removedHouseholds.map((h) => (
+          <li>{h.name} <form method="post"><input type="hidden" name="action" value="erase-check" /><input type="hidden" name="id" value={h.id} /><button class="mini" type="submit">Erase<span class="visually-hidden"> {h.name}</span></button></form></li>
+        ))}</ul>
+      </details>
+    )}
   </section>
 </Site>
+<script>
+  // The preview or a question replaces the page, so move focus to it and keyboard and screen reader users start there.
+  // A message alone is focused too, because a status already on the page when it loads often isn't read out.
+  (['import-preview', 'import-result', 'single-link', 'unopened-check', 'unopened-result', 'erase-check', 'page-message'].map((id) => document.getElementById(id)).find(Boolean))?.focus();
+  // The new link shows once, so it can be copied straight into a message without selecting it by hand.
+  document.querySelectorAll<HTMLButtonElement>('button[data-copy]').forEach((b) => b.addEventListener('click', async () => {
+    const said = b.parentElement?.querySelector<HTMLElement>('[data-copied]');
+    try {
+      await navigator.clipboard.writeText(document.getElementById(b.dataset.copy ?? '')?.textContent?.trim() ?? '');
+      if (said) said.textContent = 'Copied.';
+    } catch {
+      if (said) said.textContent = 'Your browser didn’t allow copying. Select the link and copy it.';
+    }
+  }));
+  // A second press would send the same request again while the first is still working, and the links
+  // from the first would never show. The server refuses a repeated Apply too, for a refresh.
+  document.querySelectorAll<HTMLFormElement>('form[data-once]').forEach((f) => f.addEventListener('submit', () => {
+    const b = f.querySelector<HTMLButtonElement>('button[type="submit"]');
+    if (!b) return;
+    setTimeout(() => { b.disabled = true; b.textContent = f.dataset.once ?? b.textContent; });
+  }));
+</script>
 <style is:global>
-  .block { padding-block: var(--space-5) var(--space-6); display: grid; gap: var(--space-4); }
-  .panel { border: 1px solid color-mix(in srgb, var(--ornament) 60%, transparent); padding: var(--space-4); display: grid; gap: var(--space-3); }
+  /* One column that may shrink below its widest child, so a file box or a long word can't widen a phone screen. */
+  .block { padding-block: var(--space-5) var(--space-6); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
+  .panel { border: 1px solid color-mix(in srgb, var(--ornament) 60%, transparent); padding: var(--space-4); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); overflow-wrap: anywhere; }
+  /* At large text on a phone, the panel's own padding is what pushes column names like plus_ones_allowed past the edge. */
+  @media (max-width: 30rem) { .panel { padding: var(--space-2); } }
+  .problems { color: var(--text); border-left: 3px solid var(--edge); padding-left: var(--space-4); display: grid; gap: var(--space-2); }
   .message { border-left: 3px solid var(--edge); padding-left: var(--space-3); }
   .table-wrap { overflow-x: auto; }
   table { border-collapse: collapse; width: 100%; font-size: .95rem; }
@@ -105,10 +394,11 @@ const eventColumns = site.events.map((e) => `${e.slug.replace(/-/g, '_')} (${e.t
   .mini { font: inherit; font-size: .85rem; background: none; border: 1px solid var(--edge); border-radius: var(--radius); padding: .35rem .7rem; cursor: pointer; color: inherit; min-height: 2.75rem; }
   /* On a phone each row becomes a small card, with the column name beside each value. */
   @media (max-width: 40rem) {
-    .table-wrap thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+    /* As a table part the hidden header still widens the page, so it becomes a plain box first. */
+    .table-wrap thead { display: block; position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
     .table-wrap table, .table-wrap tbody, .table-wrap tr, .table-wrap td, .table-wrap tbody th { display: block; width: 100%; }
     .table-wrap tr { border: 1px solid color-mix(in srgb, var(--ornament) 60%, transparent); padding: var(--space-2) var(--space-3); margin-bottom: var(--space-3); }
-    .table-wrap td { border: 0; padding: .25rem 0; display: grid; grid-template-columns: 7.5rem 1fr; gap: var(--space-2); }
+    .table-wrap td { border: 0; padding: .25rem 0; display: grid; grid-template-columns: minmax(0, min(8.5rem, 45%)) minmax(0, 1fr); gap: var(--space-2); overflow-wrap: break-word; }
     .table-wrap td:empty { display: none; }
     .table-wrap td::before { content: attr(data-label); font-weight: var(--text-strong); }
     .table-wrap td:not([data-label])::before, .table-wrap td[data-label='']::before { content: none; }
@@ -116,7 +406,17 @@ const eventColumns = site.events.map((e) => `${e.slug.replace(/-/g, '_')} (${e.t
     .table-wrap tbody th { border: 0; padding: .25rem 0; }
     .table-wrap td:first-child, .table-wrap tbody th { font-weight: var(--text-strong); font-size: 1.05rem; }
   }
-  .file { display: grid; gap: var(--space-2); }
+  .file { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
+  .file input { max-width: 100%; }
+  .check { display: flex; gap: var(--space-2); align-items: baseline; }
+  .cleared { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-1) var(--space-3); margin-top: var(--space-2); }
+
+  .cleared dt { font-weight: var(--text-strong); }
+  .cleared dd { margin: 0; white-space: pre-line; overflow-wrap: anywhere; }
+  .removed { display: grid; gap: var(--space-2); padding: 0; list-style: none; }
+  .removed li { display: flex; gap: var(--space-3); align-items: center; flex-wrap: wrap; }
   .field__label { font-weight: var(--text-strong); }
+  .no-link { display: block; font-weight: normal; }
+  .links-text { font-size: .85rem; white-space: pre; overflow-wrap: normal; }
   textarea { font: inherit; width: 100%; border: 1px solid var(--edge); border-radius: var(--radius); padding: .6rem; background: var(--background); color: var(--text); }
 </style>

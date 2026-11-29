@@ -1,7 +1,15 @@
 ---
-/** The short tan rule. After a title block and between blocks. Never a full-width divider. */
+/**
+ * A short centered line between blocks, never a full-width divider. Themes with deco or arch
+ * frames get a small diamond at its middle, to echo the frame. A tight spot, like an event card,
+ * can shorten it with --rule-width and pull it closer with --rule-space.
+ */
+import { theme } from '../tokens';
+const jewel = theme.ornament === 'deco' || theme.ornament === 'arch';
 ---
-<hr class="rule" />
+<hr class:list={['divider', { 'divider--jewel': jewel }]} />
 <style>
-  .rule { width: var(--rule-width, 4.5rem); height: var(--rule-thickness); margin: var(--rule-space, var(--space-5)) auto; border: 0; background: var(--ornament); }
+  .divider { position: relative; overflow: visible; box-sizing: content-box; inline-size: var(--rule-width, 4.5rem); block-size: 0; margin-block: var(--rule-space, var(--space-5)); margin-inline: auto; border: 0; border-block-start: var(--rule-thickness) solid var(--ornament); }
+  .divider--jewel { inline-size: calc(var(--rule-width, 4.5rem) + 0.75rem); border-image: linear-gradient(to right, var(--ornament) calc(50% - 0.55rem), transparent 0 calc(50% + 0.55rem), var(--ornament) 0) 1; }
+  .divider--jewel::after { content: ''; position: absolute; inset-inline-start: 50%; inset-block-start: calc(var(--rule-thickness) / -2); inline-size: 0.4rem; block-size: 0.4rem; translate: -50% -50%; rotate: 45deg; background: var(--ornament); }
 </style>
