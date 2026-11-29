@@ -1,0 +1,48 @@
+---
+/** Admin sign-in for the hosts, with its own password, shown in place of any admin page until then. */
+import Door from '../../components/Door.astro';
+import Field from '../../components/Field.astro';
+import Button from '../../components/Button.astro';
+import { ADMIN_ALL_BUCKET, ADMIN_MIN_LENGTH, adminTriesLeft, clientBucket, countTry, passwordMatches, startSession } from '../../lib/auth';
+import { adminPassword, guestPassword, isDemo } from '../../lib/env';
+
+const returnTo = Astro.locals.returnTo?.startsWith('/admin/') && !Astro.locals.returnTo.startsWith('/admin/sign-in') ? Astro.locals.returnTo : '/admin/';
+const secret = adminPassword();
+
+if (Astro.locals.session?.r === 'admin' && Astro.request.method === 'GET') return Astro.redirect('/admin/');
+let message = '';
+// Anyone can open this page, so it never says what is wrong with the admin password. The reason goes to the logs.
+const setupProblem = !secret
+  ? 'ADMIN_PASSWORD is not set.'
+  : !isDemo() && secret.length < ADMIN_MIN_LENGTH
+    ? `ADMIN_PASSWORD is shorter than ${ADMIN_MIN_LENGTH} characters.`
+    : !isDemo() && secret === guestPassword()
+      ? 'ADMIN_PASSWORD is the same as GUEST_PASSWORD.'
+      : '';
+const posted = Astro.request.method === 'POST' ? await Astro.request.formData().catch(() => null) : null;
+// An admin whose visit ran out can send a settings or guest list form and land here. That isn't a password try.
+if (posted?.has('password')) {
+  const typed = String(posted.get('password') ?? '');
+  const adminBucket = await clientBucket(Astro.request, 'admin-pw');
+  if (setupProblem) {
+    console.error(`Admin sign-in is switched off: ${setupProblem} See guides/01-setup.md.`);
+    message = 'The admin sign-in isn’t set up yet. See guides/01-setup.md.';
+  } else if (!(await adminTriesLeft(adminBucket))) message = 'Too many tries today. Please try again tomorrow.';
+  else if (await passwordMatches(typed, secret!, 'admin')) {
+    await startSession(Astro.cookies, Astro.url, 'admin');
+    return Astro.redirect(returnTo);
+  } else {
+    await countTry(adminBucket, ADMIN_ALL_BUCKET);
+    message = 'That password didn’t work.';
+    Astro.response.status = 401;
+  }
+}
+---
+<Door title="Admin" label="Admin">
+  <form method="post" action={returnTo}>
+    {message && <p class="message note" id="password-error" role="alert">{message}</p>}
+    <Field label="Admin password" name="password" type="password" autocomplete="current-password" required
+      invalid={!!message} describedBy={message ? 'password-error' : undefined} autofocus={!!message} />
+    <Button type="submit">Sign in</Button>
+  </form>
+</Door>

@@ -1,0 +1,122 @@
+---
+/** Import the guest list sheet and make personal links. Links show once, because only a fingerprint of each is kept. */
+import Site from '../../layouts/Site.astro';
+import SectionHeading from '../../components/SectionHeading.astro';
+import Button from '../../components/Button.astro';
+import { importGuests, newLink, sheetColumns, sheetTemplate, toCsv, type ImportResult } from '../../lib/admin';
+import { db, type Household } from '../../lib/db';
+import { site } from '../../lib/config';
+import { isDemo } from '../../lib/env';
+
+// Excel on Windows saves CSV files in Windows-1252, not UTF-8. Reading those as UTF-8 turns "José" into "Jos�".
+const readSheet = (bytes: ArrayBuffer) => {
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { return new TextDecoder('windows-1252').decode(bytes); }
+};
+let result: ImportResult | null = null;
+let single: { name: string; url: string } | null = null;
+let message = '';
+if (Astro.request.method === 'POST' && isDemo()) {
+  message = 'This is the demo, so the guest list can’t be changed. On your own site, this is where you import it.';
+} else if (Astro.request.method === 'POST') {
+  const form = await Astro.request.formData();
+  const action = String(form.get('action') ?? '');
+  if (action === 'import') {
+    const file = form.get('file');
+    const text = file instanceof File && file.size ? readSheet(await file.arrayBuffer()) : String(form.get('csv') ?? '');
+    if (!text.trim()) message = 'Choose the CSV file or paste the sheet first.';
+    else result = await importGuests(text, Astro.url.origin);
+  } else if (action === 'link') {
+    const id = String(form.get('id'));
+    const url = await newLink(id, Astro.url.origin);
+    const h = await db().prepare('SELECT name FROM households WHERE id = ?').bind(id).first<{ name: string }>();
+    if (url && h) single = { name: h.name, url };
+  } else if (action === 'remove') {
+    await db().prepare("UPDATE households SET status = 'uninvited', code_hash = NULL WHERE id = ?").bind(String(form.get('id'))).run();
+    message = 'Removed. That household’s personal link no longer works.';
+  }
+}
+const { results: households } = await db().prepare("SELECT * FROM households WHERE status = 'invited' ORDER BY name").all<Household>();
+const linksCsv = result?.links.length ? toCsv([['household_id', 'household', 'email', 'phone', 'link'], ...result.links.map((l) => [l.id, l.name, l.email, l.phone, l.url])]) : '';
+const template = sheetTemplate();
+const eventColumns = site.events.map((e) => `${e.slug.replace(/-/g, '_')} (${e.title})`).join(', ');
+---
+<Site title="Guest list · Admin" admin current="/admin/guest-list/">
+  <section class="container block">
+    <SectionHeading label="Admin" title="Guest list" level="h1" />
+    {message && <p class="message" role="status">{message}</p>}
+
+    {result && (
+      <div class="panel">
+        <h2 class="heading">Imported {result.households} households and {result.people} people</h2>
+        {result.problems.map((p) => <p class="note">{p}</p>)}
+        {result.links.length > 0 ? (
+          <>
+            <p><b>Save these personal links now.</b> They show only once. Send each household its own personal link from your email or phone.</p>
+            <a class="note" download="personal-links.csv" href={`data:text/csv;charset=utf-8,${encodeURIComponent(linksCsv)}`}>Download the personal links as a CSV</a>
+            <div class="table-wrap"><table role="table"><thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Household</th><th role="columnheader" scope="col">Email</th><th role="columnheader" scope="col">Phone</th><th role="columnheader" scope="col">Personal link</th></tr></thead>
+              <tbody role="rowgroup">{result.links.map((l) => <tr role="row"><th role="rowheader" scope="row">{l.name}</th><td role="cell" data-label="Email">{l.email}</td><td role="cell" data-label="Phone">{l.phone}</td><td role="cell" data-label="Personal link" class="link-cell">{l.url}</td></tr>)}</tbody></table></div>
+          </>
+        ) : <p>No new personal links. Everyone already had one.</p>}
+      </div>
+    )}
+    {single && <div class="panel"><h2 class="heading">New personal link for {single.name}</h2><p class="note">The old personal link stops working now. Save this one. It shows only once.</p><p class="link-cell">{single.url}</p></div>}
+
+    <form method="post" enctype="multipart/form-data" class="panel">
+      <input type="hidden" name="action" value="import" />
+      <h2 class="heading">Import the sheet</h2>
+      <p>In Google Sheets, use File, then Download, then Comma-separated values. One row per person. Importing again updates the list without wiping anyone’s answers or changing links that went out.</p>
+      <label class="file"><span class="field__label">CSV file</span><input type="file" name="file" accept=".csv,text/csv" /></label>
+      <details><summary>Or paste the CSV</summary><label class="field__label" for="csv-text">CSV text, with the header row</label><textarea id="csv-text" name="csv" rows="6"></textarea></details>
+      <div><Button type="submit">Import</Button></div>
+      <p class="note"><a download="guest-list-template.csv" href={`data:text/csv;charset=utf-8,${encodeURIComponent(template)}`}>Download the sheet template</a>. Put Y or N in each event’s column: {eventColumns}. A household that leaves out household_name shows by its people’s names, or as “The (last name) family” for three or more. For a family you’d rather not list by name, leave first empty, put how many are invited in family_size, and how many of them are children in children.</p>
+      <details><summary class="note">All the columns</summary><p class="note">{sheetColumns().join(', ')}</p></details>
+    </form>
+
+    <h2 class="heading">Households ({households.length})</h2>
+    <div class="table-wrap">
+      <table role="table">
+        <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Household</th><th role="columnheader" scope="col"><span class="visually-hidden">Actions</span></th></tr></thead>
+        <tbody role="rowgroup">
+          {households.length === 0 && <tr role="row"><td role="cell" colspan="2">Your guest list is empty. Import your sheet above.</td></tr>}
+          {households.map((h) => (
+            <tr role="row">
+              <th role="rowheader" scope="row">{h.name}{h.is_test ? ' (test)' : ''}</th>
+              <td role="cell"><div class="actions">
+                <form method="post" data-confirm={`Make a new personal link for ${h.name}? The one they already have stops working.`}><input type="hidden" name="action" value="link" /><input type="hidden" name="id" value={h.id} /><button class="mini" type="submit">New link<span class="visually-hidden"> for {h.name}</span></button></form>
+                <form method="post" data-confirm={`Remove ${h.name} from the guest list? Their personal link stops working and they no longer count.`}><input type="hidden" name="action" value="remove" /><input type="hidden" name="id" value={h.id} /><button class="mini" type="submit">Remove<span class="visually-hidden"> {h.name}</span></button></form>
+              </div></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  </section>
+</Site>
+<style is:global>
+  .block { padding-block: var(--space-5) var(--space-6); display: grid; gap: var(--space-4); }
+  .panel { border: 1px solid color-mix(in srgb, var(--ornament) 60%, transparent); padding: var(--space-4); display: grid; gap: var(--space-3); }
+  .message { border-left: 3px solid var(--edge); padding-left: var(--space-3); }
+  .table-wrap { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; font-size: .95rem; }
+  th, td { text-align: left; padding: .5rem .6rem; border-bottom: 1px solid color-mix(in srgb, var(--ornament) 50%, transparent); vertical-align: top; }
+  th { font-weight: var(--text-strong); }
+  .link-cell { word-break: break-all; font-size: .85rem; }
+  .actions { display: flex; gap: var(--space-2); flex-wrap: wrap; }
+  .mini { font: inherit; font-size: .85rem; background: none; border: 1px solid var(--edge); border-radius: var(--radius); padding: .35rem .7rem; cursor: pointer; color: inherit; min-height: 2.75rem; }
+  /* On a phone each row becomes a small card, with the column name beside each value. */
+  @media (max-width: 40rem) {
+    .table-wrap thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+    .table-wrap table, .table-wrap tbody, .table-wrap tr, .table-wrap td, .table-wrap tbody th { display: block; width: 100%; }
+    .table-wrap tr { border: 1px solid color-mix(in srgb, var(--ornament) 60%, transparent); padding: var(--space-2) var(--space-3); margin-bottom: var(--space-3); }
+    .table-wrap td { border: 0; padding: .25rem 0; display: grid; grid-template-columns: 7.5rem 1fr; gap: var(--space-2); }
+    .table-wrap td:empty { display: none; }
+    .table-wrap td::before { content: attr(data-label); font-weight: var(--text-strong); }
+    .table-wrap td:not([data-label])::before, .table-wrap td[data-label='']::before { content: none; }
+    .table-wrap td:not([data-label]), .table-wrap td[colspan] { display: block; }
+    .table-wrap tbody th { border: 0; padding: .25rem 0; }
+    .table-wrap td:first-child, .table-wrap tbody th { font-weight: var(--text-strong); font-size: 1.05rem; }
+  }
+  .file { display: grid; gap: var(--space-2); }
+  .field__label { font-weight: var(--text-strong); }
+  textarea { font: inherit; width: 100%; border: 1px solid var(--edge); border-radius: var(--radius); padding: .6rem; background: var(--background); color: var(--text); }
+</style>

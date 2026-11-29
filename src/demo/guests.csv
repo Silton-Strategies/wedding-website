@@ -1,0 +1,9 @@
+household_id,person_id,household_name,first,last,adult_or_child,rehearsal_dinner,ceremony,reception,farewell_brunch,plus_ones_allowed,family_size,email,phone,group,status,demo_reply,demo_link
+D01,D01-1,The Example family,Lane,Example,adult,Y,Y,Y,Y,0,,lane.example@example.com,,Family,invited,,Family invited to everything
+D01,D01-2,,Riley,Example,adult,Y,Y,Y,Y,0,,,,Family,invited,,
+D02,D02-1,,Sam,Sample,adult,N,Y,Y,N,1,,sam@example.com,,Friends,invited,,A friend who may bring a guest
+D03,D03-1,,Taylor,Demo,adult,Y,Y,Y,Y,0,,taylor@example.com,,Wedding party,invited,yes,Someone in the wedding party who replied
+D04,D04-1,The Placeholder family,,Placeholder,adult,N,Y,Y,N,0,4,placeholder@example.org,,Neighbors,invited,,A family that answers with a count
+D05,D05-1,,Quinn,Testcase,adult,N,Y,Y,N,0,,,555-0142,Work,invited,no,
+D06,D06-1,,Pat,Fictional,adult,N,Y,Y,Y,0,,pat@example.net,,Family,invited,yes,
+D06,D06-2,,Drew,Fictional,adult,N,Y,Y,Y,0,,,,Family,invited,yes,

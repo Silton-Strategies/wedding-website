@@ -1,0 +1,42 @@
+---
+/**
+ * Every Markdown page in content/pages. A page marked `for:` some events only opens for guests
+ * invited to one of them. Anyone else gets the same "not here" page as a missing address.
+ */
+import Site from '../layouts/Site.astro';
+import SectionHeading from '../components/SectionHeading.astro';
+import Button from '../components/Button.astro';
+import { pages, pageVisible } from '../lib/pages';
+import { visibleFor } from '../lib/events';
+import { livestreamLink, env } from '../lib/env';
+import { rsvpOpen } from '../lib/rsvp';
+
+const page = pages.find((p) => p.slug === Astro.params.page);
+const { events } = await visibleFor(Astro.locals);
+if (!page || !pageVisible(page, events.map((e) => e.slug), Astro.locals.session?.r === 'admin')) {
+  return Astro.rewrite('/404/');
+}
+const { Content, meta } = page;
+const stream = meta.livestream ? livestreamLink() : undefined;
+const open = await rsvpOpen();
+---
+<Site title={meta.title} current={`/${page.slug}/`}>
+  <article class="narrow block">
+    <SectionHeading label={meta.label} title={meta.title} level="h1" />
+    <div class="prose"><Content /></div>
+    {meta.livestream && (
+      <section class="stream">
+        <h2 class="heading">Watching from home</h2>
+        {stream
+          ? <p><a href={stream} rel="noopener">Join online</a>{env.LIVESTREAM_NOTE && <> · {env.LIVESTREAM_NOTE}</>}</p>
+          : <p>We’ll post the link right here before the day.</p>}
+      </section>
+    )}
+    {open && <div class="center next"><Button href="/rsvp/">RSVP</Button></div>}
+  </article>
+</Site>
+<style>
+  .block { padding-block: var(--space-6); display: grid; gap: var(--space-5); }
+  .stream { display: grid; gap: var(--space-2); padding: var(--space-4); border: 1px solid color-mix(in srgb, var(--ornament) 60%, transparent); border-radius: var(--radius); }
+  @media (max-width: 30rem) { .next :global(.btn) { width: 100%; } }
+</style>

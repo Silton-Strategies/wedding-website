@@ -1,0 +1,71 @@
+---
+/** Settings the hosts can change without touching the code. */
+import Site from '../../layouts/Site.astro';
+import SectionHeading from '../../components/SectionHeading.astro';
+import Field from '../../components/Field.astro';
+import Button from '../../components/Button.astro';
+import { getSetting, setSetting } from '../../lib/db';
+import { deleteEverything } from '../../lib/admin';
+import { endSession } from '../../lib/auth';
+import { site } from '../../lib/config';
+import { isDemo } from '../../lib/env';
+
+const privateEvents = site.events.filter((e) => e.privateAddress);
+let message = '';
+if (Astro.request.method === 'POST') {
+  const form = await Astro.request.formData();
+  if (isDemo()) {
+    message = 'This is the demo, so settings can’t be changed.';
+  } else if (form.get('action') === 'delete-everything') {
+    if (String(form.get('confirm') ?? '').trim() === 'DELETE') {
+      await deleteEverything();
+      endSession(Astro.cookies, Astro.url);
+      return Astro.redirect('/');
+    }
+    message = 'Nothing was deleted. Type DELETE in capital letters to confirm.';
+  } else {
+    for (const e of privateEvents) await setSetting(`address:${e.slug}`, String(form.get(`address:${e.slug}`) ?? '').trim().slice(0, 300) || null);
+    await setSetting('rsvp_closed', form.get('rsvp_closed') === 'on' ? '1' : null);
+    message = 'Saved.';
+  }
+}
+const addresses = await Promise.all(privateEvents.map(async (e) => ({ e, value: (await getSetting(`address:${e.slug}`)) ?? '' })));
+const closed = (await getSetting('rsvp_closed')) === '1';
+---
+<Site title="Settings · Admin" admin current="/admin/settings/">
+  <section class="narrow block">
+    <SectionHeading label="Admin" title="Settings" level="h1" />
+    {message && <p class="message" role="status">{message}</p>}
+    <form method="post" class="form">
+      {addresses.map(({ e, value }) => (
+        <Field label={`Address for the ${e.title}`} name={`address:${e.slug}`} type="textarea" value={value}
+          hint="Only households invited to this event see it, after they open their personal link. Put the street on the first line and the town on the second." />
+      ))}
+      <label class="check"><input type="checkbox" name="rsvp_closed" checked={closed} /> Close replies (guests can still see the site)</label>
+      <div><Button type="submit">Save</Button></div>
+    </form>
+
+    <form method="post" class="form danger" data-confirm="Delete every guest, reply and private address? This can’t be undone.">
+      <input type="hidden" name="action" value="delete-everything" />
+      <h2 class="heading">After the event: delete everything</h2>
+      <p>When the celebration is over, this removes every guest, reply and private address from the site, and signs everyone out.</p>
+      <p><b>This can’t be undone.</b> Download the lists from the Replies page first. Once they’re deleted, there is no way to get them back.</p>
+      <Field label="Type DELETE to confirm" name="confirm" autocomplete="off" />
+      <div><button class="danger__btn" type="submit">Delete everything</button></div>
+    </form>
+  </section>
+</Site>
+<style>
+  .block { padding-block: var(--space-5) var(--space-6); display: grid; gap: var(--space-5); }
+  .form { display: grid; gap: var(--space-4); }
+  /* Themes have no warning color, so this section brings its own red. Both shades pass 4.5:1 on their grounds. */
+  .danger { --danger: #A3171B; border: 2px solid var(--danger); border-radius: var(--radius); padding: var(--space-4); }
+  :global(.theme-dark) .danger, :global(.theme-deep) .danger { --danger: #FFB3AD; }
+  .danger .heading { color: var(--danger); }
+  .danger__btn { display: inline-flex; align-items: center; min-height: 2.75rem; padding: .65em 1.5em; border-radius: var(--radius); font: var(--text-strong) .9375rem/1.2 var(--font-text); letter-spacing: .1em; text-transform: uppercase; cursor: pointer; background: var(--danger); color: var(--background); border: 1px solid var(--danger); }
+  .danger__btn:hover { background: color-mix(in srgb, var(--danger) 85%, var(--text)); }
+  .danger__btn:active { translate: 0 1px; }
+  .check { display: flex; gap: .6em; align-items: center; min-height: 2.75rem; }
+  .check input { width: 1.25rem; height: 1.25rem; accent-color: var(--accent); }
+  .message { border-left: 3px solid var(--edge); padding-left: var(--space-3); }
+</style>

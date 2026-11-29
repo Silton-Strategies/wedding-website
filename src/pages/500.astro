@@ -1,0 +1,18 @@
+---
+/**
+ * Shown when something on our side fails, such as the database not answering.
+ * It reads no sign-in and no data, so it still shows when those are what broke.
+ */
+import Door from '../components/Door.astro';
+import Button from '../components/Button.astro';
+interface Props { error?: unknown }
+const { error } = Astro.props;
+// A personal link's code is left out of the log, because anyone who can read the logs could use it.
+const page = Astro.url.pathname.replace(/^\/invitation\/[^/]+/, '/invitation/…');
+console.error(JSON.stringify({ page, error: error instanceof Error ? error.message : String(error) }));
+Astro.response.status = 500;
+---
+<Door title="Something went wrong" label="Sorry">
+  <p>Something went wrong on our side. Please try again in a minute.</p>
+  <Button href="/" variant="outline">Back to the home page</Button>
+</Door>

@@ -1,0 +1,23 @@
+# "node_modules" has no trailing slash, so a linked folder is skipped too.
+node_modules
+dist/
+.astro/
+.wrangler/
+.DS_Store
+# Passwords for running the site on your own computer.
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+.env*
+# Guest lists and database copies never go in the code. Import guests on the admin page instead.
+*.csv
+!src/demo/guests.csv
+*.xlsx
+*.xls
+*.numbers
+*.sql
+*.sqlite*
+*.db
+/guest-list*
+/guests*
+/personal-links*

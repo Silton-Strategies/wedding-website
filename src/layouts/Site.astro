@@ -1,0 +1,28 @@
+---
+/** The signed-in page: sticky header, the page, and the footer. */
+import Base from './Base.astro';
+import SiteHeader from '../components/SiteHeader.astro';
+import SiteFooter from '../components/SiteFooter.astro';
+import DemoBanner from '../components/DemoBanner.astro';
+import { site } from '../lib/config';
+interface Props { title?: string; current?: string; admin?: boolean; }
+const { title, current, admin = false } = Astro.props;
+---
+<Base title={title ? `${title} · ${site.siteName}` : site.siteName} bodyClass="site-page">
+  <a class="skip" href="#main">Skip to the page</a>
+  <SiteHeader current={current} admin={admin} />
+  <DemoBanner />
+  <main id="main"><slot /></main>
+  <SiteFooter />
+  {admin && (
+    <script is:inline>
+      // Removing a household or replacing its link can't be undone, so ask once before it happens.
+      document.querySelectorAll('form[data-confirm]').forEach((f) => f.addEventListener('submit', (e) => { if (!confirm(f.dataset.confirm)) e.preventDefault(); }));
+    </script>
+  )}
+</Base>
+<style>
+  /* Short pages still end with the footer at the bottom of the screen. */
+  :global(body.site-page) { min-height: 100svh; display: flex; flex-direction: column; }
+  main { flex: 1; }
+</style>

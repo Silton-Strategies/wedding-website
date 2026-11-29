@@ -1,0 +1,78 @@
+/*
+ * Every theme's fonts. A browser only downloads the ones the chosen theme uses.
+ * All of them are free under the SIL Open Font License.
+ */
+@import '@fontsource-variable/cormorant-garamond/index.css';
+@import '@fontsource-variable/lexend/index.css';
+@import '@fontsource-variable/fraunces/index.css';
+@import '@fontsource-variable/source-sans-3/index.css';
+@import '@fontsource-variable/inter/index.css';
+@import '@fontsource-variable/bricolage-grotesque/index.css';
+@import '@fontsource/frank-ruhl-libre/400.css';
+
+/* Colors come from the theme in src/themes, through tokens.ts (.theme-light, .theme-dark, .theme-deep). */
+.theme-light, .theme-dark, .theme-deep { background: var(--background); color: var(--text); }
+
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; scroll-padding-top: 4.5rem; }
+@media (max-width: 47.99rem) { html { scroll-padding-top: 6.5rem; } }
+body {
+  margin: 0;
+  font-family: var(--font-text);
+  font-weight: var(--text-weight);
+  font-size: var(--base-web);
+  line-height: 1.6;
+  letter-spacing: 0.01em;
+  font-kerning: normal;
+}
+img, svg { display: block; max-width: 100%; }
+a { color: inherit; text-decoration-color: var(--edge); text-decoration-thickness: 1.5px; text-underline-offset: 0.22em; }
+a:hover { text-decoration-thickness: 2.5px; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+p, h1, h2, h3, h4 { margin: 0; }
+p { text-wrap: pretty; }
+
+/* The eight type roles. Sizes are em, so a parent sets the scale. */
+.name, .title, .heading {
+  font-family: var(--font-display);
+  font-weight: var(--display-weight);
+  color: var(--title);
+  text-wrap: balance;
+  /* Garamond-style figures dip below the line, and a 0 reads as an O. Titles and counts use lining figures. */
+  font-variant-numeric: lining-nums;
+}
+.name { font-size: var(--name-size); line-height: var(--name-leading); letter-spacing: var(--name-tracking); }
+.title { font-size: var(--title-size); line-height: var(--title-leading); letter-spacing: var(--title-tracking); }
+.heading { font-size: var(--heading-size); line-height: var(--heading-leading); letter-spacing: var(--heading-tracking); }
+.label { font-size: var(--label-size); line-height: var(--label-leading); letter-spacing: var(--label-tracking); text-transform: uppercase; font-weight: var(--text-weight); color: var(--label); }
+.intro { font-size: var(--intro-size); line-height: var(--intro-leading); text-wrap: balance; }
+.text { font-size: 1em; line-height: var(--text-leading); }
+.date { font-size: var(--date-size); line-height: var(--date-leading); font-weight: var(--date-weight); }
+.note { font-size: var(--note-size); line-height: var(--note-leading); }
+.hebrew { font-family: var(--font-hebrew); font-weight: 400; font-size: 1.5em; line-height: 1.5; letter-spacing: 0; }
+b, strong { font-weight: var(--text-strong); }
+
+/* Layout helpers */
+.center { text-align: center; }
+.container { width: min(100% - 2rem, 70rem); margin-inline: auto; }
+.narrow { width: min(100% - 2rem, 38rem); margin-inline: auto; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.skip { position: absolute; left: 1rem; top: -4rem; z-index: 10; padding: .75rem 1rem; background: var(--button); color: var(--button-text); }
+.skip:focus { top: 1rem; }
+[hidden] { display: none !important; }
+
+/* Someone who has asked their device for less motion gets none. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+}
+
+/* Markdown pages: comfortable reading, with images that fit the screen. */
+.prose { display: grid; gap: var(--space-3); }
+.prose h2 { font-size: var(--heading-size); margin-top: var(--space-4); }
+.prose h3 { font-size: 1.25em; margin-top: var(--space-3); font-family: var(--font-display); color: var(--title); }
+.prose ul, .prose ol { margin: 0; padding-left: 1.3em; display: grid; gap: var(--space-2); }
+.prose img { width: 100%; height: auto; border-radius: var(--radius); }
+.prose blockquote { margin: 0; padding-left: var(--space-3); border-left: 3px solid var(--ornament); font-style: italic; }
+.prose hr { width: 4.5rem; height: 2px; border: 0; background: var(--ornament); margin: var(--space-4) auto; }
+.prose table { border-collapse: collapse; width: 100%; }
+.prose th, .prose td { text-align: left; padding: .4rem .5rem; border-bottom: 1px solid color-mix(in srgb, var(--ornament) 50%, transparent); }

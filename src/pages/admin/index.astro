@@ -1,0 +1,112 @@
+---
+/** Replies at a glance: counts per event, who hasn't answered, and the replies from the shared password. */
+import Site from '../../layouts/Site.astro';
+import SectionHeading from '../../components/SectionHeading.astro';
+import { summary } from '../../lib/admin';
+import { db } from '../../lib/db';
+import { site, SLUGS, eventBySlug, publicEvents } from '../../lib/config';
+import { isDemo } from '../../lib/env';
+
+if (Astro.request.method === 'POST') {
+  const form = await Astro.request.formData();
+  const id = String(form.get('open_id') ?? '');
+  if (id && !isDemo()) await db().prepare('DELETE FROM open_replies WHERE id = ?').bind(id).run();
+  return Astro.redirect('/admin/');
+}
+const s = await summary();
+const title = (slug: string) => eventBySlug(slug)?.title ?? slug;
+// A household is Partly coming when some answers are yes and some are no, across its people and events.
+const statusOf = (hid: string) => {
+  const answers = s.people.filter((p) => p.household_id === hid && !p.plus_one_of)
+    .flatMap((p) => SLUGS.filter((e) => s.isInvited(p, e)).map((e) => s.replies.get(`${p.id}:${e}`)))
+    .filter((a) => a !== undefined);
+  if (!answers.length) return 'No reply';
+  if (answers.every((a) => a === 0)) return 'Not coming';
+  return answers.every((a) => a === 1) ? 'Coming' : 'Partly';
+};
+const statuses = s.households.map((h) => statusOf(h.id));
+const tally = (word: string) => statuses.filter((x) => x === word).length;
+const n = (count: number, word: string, many = `${word}s`) => `${count} ${count === 1 ? word : many}`;
+const fmt = (t: string | null) => (t ? new Date(`${t}Z`).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: site.timeZone }) : '');
+const publicNames = publicEvents.map((e) => e.title).join(' and ');
+---
+<Site title="Replies · Admin" admin current="/admin/">
+  <section class="container block">
+    <SectionHeading label="Admin" title="Replies" level="h1" />
+    <div class="counts">
+      {s.counts.map((c) => (
+        <article class="count">
+          <h2 class="heading">{title(c.slug)}</h2>
+          <p class="big">{c.yesAdults + c.yesKids + (s.publicSlugs.includes(c.slug) ? s.openCount.yesAdults + s.openCount.yesKids : 0)}</p>
+          <p class="note">coming: {n(c.yesAdults, 'adult')} and {n(c.yesKids, 'child', 'children')} from the guest list{s.publicSlugs.includes(c.slug) && `, plus ${n(s.openCount.yesAdults, 'adult')} and ${n(s.openCount.yesKids, 'child', 'children')} from shared password replies`}</p>
+          <p class="note">{c.no} not coming, {c.waiting} no reply yet, {c.invited} invited</p>
+          <p class="note"><a href={`/admin/export/${c.slug}.csv`}>Download this list</a></p>
+        </article>
+      ))}
+    </div>
+
+    <h2 class="heading">Households</h2>
+    {s.households.length > 0 && <p>{tally('Coming')} coming, {tally('Partly')} partly, {tally('Not coming')} not coming, {tally('No reply')} no reply yet</p>}
+    <p class="note"><a href="/admin/export/households.csv">Download all households</a> · <a href="/admin/guest-list/">Import or update the guest list</a></p>
+    {/* The phone layout turns these tables into cards with display: block, which drops table meaning in some browsers. The roles keep it. */}
+    <div class="table-wrap">
+      <table role="table">
+        <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Household</th><th role="columnheader" scope="col">Personal link opened</th><th role="columnheader" scope="col">Reply</th><th role="columnheader" scope="col">Last change</th><th role="columnheader" scope="col">Email</th><th role="columnheader" scope="col">Phone</th></tr></thead>
+        <tbody role="rowgroup">
+          {s.households.length === 0 && <tr role="row"><td role="cell" colspan="6">Your guest list is empty. <a href="/admin/guest-list/">Import your sheet on the Guest list page.</a></td></tr>}
+          {s.households.map((h, i) => (
+            <tr role="row">
+              <th role="rowheader" scope="row">{h.name}{h.is_test ? ' (test)' : ''}</th>
+              <td role="cell" data-label="Personal link opened">{h.opened_at ? fmt(h.opened_at) : 'Not yet'}</td>
+              <td role="cell" data-label="Reply">{statuses[i]}</td>
+              <td role="cell" data-label="Last change">{h.changed_at ? `${h.changed_by ?? ''} ${fmt(h.changed_at)}` : ''}</td>
+              <td role="cell" data-label="Email">{h.email}</td><td role="cell" data-label="Phone">{h.phone}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+
+    {publicEvents.length > 0 && <h2 class="heading">Replies from the shared password</h2>}
+    {publicEvents.length > 0 && <p class="note">For the {publicNames}, from guests who signed in with the shared password. If someone replies twice with the same email or phone, only the newer reply counts. <a href="/admin/export/open.csv">Download</a></p>}
+    {publicEvents.length > 0 && <div class="table-wrap">
+      <table role="table">
+        <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Name</th><th role="columnheader" scope="col">Reply</th><th role="columnheader" scope="col">Adults</th><th role="columnheader" scope="col">Children</th><th role="columnheader" scope="col">Accommodations</th><th role="columnheader" scope="col">Contact</th><th role="columnheader" scope="col">Note</th><th role="columnheader" scope="col"><span class="visually-hidden">Actions</span></th></tr></thead>
+        <tbody role="rowgroup">
+          {s.open.length === 0 && <tr role="row"><td role="cell" colspan="8">No replies yet. They’ll show here as they come in.</td></tr>}
+          {s.open.map((o) => (
+            <tr role="row">
+              <th role="rowheader" scope="row">{o.name}{!o.latest && <span class="note"> (replaced by a newer reply)</span>}</th><td role="cell" data-label="Reply">{o.attending ? 'Coming' : 'Not coming'}</td><td role="cell" data-label="Adults">{o.adults}</td><td role="cell" data-label="Children">{o.children}</td><td role="cell" data-label="Accommodations">{o.access_note}</td>
+              <td role="cell" data-label="Contact">{[o.email, o.phone].filter(Boolean).join(', ')}</td><td role="cell" data-label="Note">{o.note}</td>
+              <td role="cell"><form method="post" data-confirm={`Remove ${o.name}’s reply? This can’t be undone.`}><input type="hidden" name="open_id" value={o.id} /><button class="mini" type="submit">Remove<span class="visually-hidden"> {o.name}’s reply</span></button></form></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>}
+  </section>
+</Site>
+<style is:global>
+  .block { padding-block: var(--space-5) var(--space-6); display: grid; gap: var(--space-4); }
+  .counts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr)); gap: var(--space-3); }
+  .count { border: 1px solid color-mix(in srgb, var(--ornament) 60%, transparent); padding: var(--space-4); display: grid; gap: var(--space-2); }
+  .big { font-family: var(--font-display); font-size: 2.6rem; line-height: 1; font-variant-numeric: lining-nums; }
+  .table-wrap { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; font-size: .95rem; }
+  th, td { text-align: left; padding: .5rem .6rem; border-bottom: 1px solid color-mix(in srgb, var(--ornament) 50%, transparent); vertical-align: top; }
+  th { font-weight: var(--text-strong); }
+  .mini { font: inherit; font-size: .85rem; background: none; border: 1px solid var(--edge); border-radius: var(--radius); padding: .35rem .7rem; cursor: pointer; color: inherit; min-height: 2.75rem; }
+  /* On a phone each row becomes a small card, with the column name beside each value. */
+  @media (max-width: 40rem) {
+    .table-wrap thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+    .table-wrap table, .table-wrap tbody, .table-wrap tr, .table-wrap td, .table-wrap tbody th { display: block; width: 100%; }
+    .table-wrap tr { border: 1px solid color-mix(in srgb, var(--ornament) 60%, transparent); padding: var(--space-2) var(--space-3); margin-bottom: var(--space-3); }
+    .table-wrap td { border: 0; padding: .25rem 0; display: grid; grid-template-columns: 7.5rem 1fr; gap: var(--space-2); }
+    .table-wrap td:empty { display: none; }
+    .table-wrap td::before { content: attr(data-label); font-weight: var(--text-strong); }
+    .table-wrap td:not([data-label])::before, .table-wrap td[data-label='']::before { content: none; }
+    .table-wrap td:not([data-label]), .table-wrap td[colspan] { display: block; }
+    .table-wrap tbody th { border: 0; padding: .25rem 0; }
+    .table-wrap td:first-child, .table-wrap tbody th { font-weight: var(--text-strong); font-size: 1.05rem; }
+  }
+</style>

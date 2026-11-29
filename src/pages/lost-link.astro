@@ -1,0 +1,14 @@
+---
+/**
+ * Help for a guest who lost their personal link. It says who to ask for a new one, and never says
+ * whether a name is on the guest list.
+ */
+import Door from '../components/Door.astro';
+import Button from '../components/Button.astro';
+---
+<Door title="Lost your link?" label="Lost your link?">
+  <p class="intro">No problem.</p>
+  <p>Reply to the email or text your link came in, and we’ll send it again.</p>
+  <p>If you have the guest password, you can also sign in with it.</p>
+  <Button href="/" variant="outline">Back to sign in</Button>
+</Door>

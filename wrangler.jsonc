@@ -1,0 +1,25 @@
+{
+  // How Cloudflare runs your site. Change "name" and "database_name" below to the same new name,
+  // like "averys-bat-mitzvah". The name becomes part of your free web address
+  // (averys-bat-mitzvah.your-account.workers.dev) and keeps two sites in one account from sharing
+  // a guest list. The build stops if they differ, and a deploy stops if they still say my-event-site.
+  // Where Wrangler adds a "database_id" line after your first deploy, keep it.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "my-event-site",
+  "main": "@astrojs/cloudflare/entrypoints/server",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  // Set this to false once your own domain works, so the site has one address. Personal links
+  // made on the workers.dev address stop working then, so import the guest list after that.
+  "workers_dev": true,
+  "preview_urls": false,
+  // Your own domain is added in the Cloudflare dashboard, both the bare name and www (START-HERE.md).
+  "assets": { "binding": "ASSETS" },
+  // The guest list and replies. Deploying from your computer creates this database and writes its id
+  // here. With Cloudflare's GitHub deploys, make the database first and paste its id here (START-HERE.md,
+  // step 8A). Keep the name and the id from then on, so every deploy uses the same answers.
+  "d1_databases": [{ "binding": "DB", "database_name": "my-event-site" }],
+  // Logs of each visit and traces are off, because personal links carry a private code in the address.
+  "observability": { "enabled": true, "logs": { "invocation_logs": false }, "traces": { "enabled": false } },
+  "vars": { "DEMO_MODE": "false" }
+}

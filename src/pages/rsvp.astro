@@ -1,0 +1,402 @@
+---
+/**
+ * RSVP. A household with a personal link answers on one page: who is answering (only asked when
+ * more than one person is listed), then each of its events in date order for each listed person.
+ * A guest's name and the food allergy and accommodations box only appear once someone is
+ * coming. The optional note box sits in the same "A few details" section and is always there.
+ * A family listed without names answers each event with how many are coming, up to its number of places.
+ * Someone who came in with the shared password replies once for the public events.
+ */
+import Site from '../layouts/Site.astro';
+import Field from '../components/Field.astro';
+import Button from '../components/Button.astro';
+import Rule from '../components/Rule.astro';
+import SectionHeading from '../components/SectionHeading.astro';
+import { rsvpBy, site, clock, weekday, publicEvents, longDate } from '../lib/config';
+import { visibleFor, invitedTo } from '../lib/events';
+import { saveHouseholdReply, saveOpenReply, rsvpOpen } from '../lib/rsvp';
+import { clientBucket, countTry, underLimit } from '../lib/auth';
+import { isDemo } from '../lib/env';
+
+const session = Astro.locals.session!;
+const view = await visibleFor(Astro.locals);
+const open = await rsvpOpen();
+let missing: string[] = [];
+let saved = false;
+let limited = false;
+let posted: FormData | null = null;
+
+if (Astro.request.method === 'POST' && open && session.r !== 'admin') {
+  posted = await Astro.request.formData().catch(() => new FormData());
+  if (view.household) {
+    missing = await saveHouseholdReply(view.household, view.people, view.invitations, posted);
+    if (!missing.length) return Astro.redirect('/rsvp/?saved=1');
+  } else {
+    // A cap on new replies from one connection keeps a prankster from filling the counts.
+    const bucket = await clientBucket(Astro.request, 'open-rsvp');
+    const result = await saveOpenReply(posted, await underLimit(bucket, 15));
+    missing = result.missing;
+    limited = !!result.limited;
+    if (result.created) await countTry(bucket);
+    if (limited) Astro.response.status = 429;
+    // Showing the thank-you on a fresh page means a refresh can't send the same reply twice.
+    else if (!missing.length) return Astro.redirect(`/rsvp/?thanks=${posted.get('attending') === 'no' ? 'no' : 'yes'}`, 303);
+  }
+  if (missing.length) Astro.response.status = 400;
+}
+if (Astro.url.searchParams.get('saved') === '1' && view.household) saved = true;
+const thanks = Astro.url.searchParams.get('thanks');
+if ((thanks === 'yes' || thanks === 'no') && !view.household && session.r !== 'admin') saved = true;
+
+const { household, people, replies, invitations } = view;
+const listed = people.filter((p) => !p.plus_one_of);
+const answer = (personId: string, slug: string) => {
+  const posteds = posted?.get(`a:${personId}:${slug}`);
+  if (posteds) return String(posteds);
+  const r = replies.find((x) => x.person_id === personId && x.event === slug);
+  return r ? (r.attending ? 'yes' : 'no') : undefined;
+};
+const field = (name: string, fallback?: string | number | null) => (posted ? String(posted.get(name) ?? '') : fallback ?? undefined);
+const yesNo = [{ value: 'yes', label: 'Yes' }, { value: 'no', label: 'No' }];
+const solo = listed.length === 1;
+// Children are listed for their own answers, but an adult is the one answering for the household.
+const grownUps = listed.filter((p) => !p.is_child);
+const answerers = grownUps.length ? grownUps : listed;
+const counted = !!household?.headcount;
+const countFor = (slug: string, places: number) => {
+  if (posted) return String(posted.get(`n:${slug}`) ?? '');
+  const ids = listed.filter((p) => invitedTo(invitations, p, slug)).map((p) => p.id);
+  const mine = replies.filter((r) => ids.includes(r.person_id) && r.event === slug);
+  return mine.length ? String(Math.min(places, mine.filter((r) => r.attending).length)) : '';
+};
+// One person on the invitation speaks for themselves. A guest they bring is named too.
+const accessLabel = !solo
+  ? 'Someone in our group has a food allergy or needs special accommodations.'
+  : listed[0].plus_ones > 0
+    ? 'My guest or I have a food allergy or need special accommodations.'
+    : 'I have a food allergy or need special accommodations.';
+const plusFor = (pid: string) => people.filter((x) => x.plus_one_of === pid);
+const eventsWithPeople = view.events.map((e) => ({ e, who: listed.filter((p) => invitedTo(invitations, p, e.slug)) }));
+const attendingSummary = eventsWithPeople.map(({ e, who }) => ({
+  title: e.title,
+  yes: [...who, ...people.filter((x) => x.plus_one_of && who.some((w) => w.id === x.plus_one_of))].filter((p) => replies.find((r) => r.person_id === p.id && r.event === e.slug)?.attending).map((p) => p.first),
+}));
+const noteLabel = site.rsvp.noteLabel;
+// The shared-password form names the public events in one sentence, unless the config words it.
+const openIntro = site.rsvp.openIntro ?? (publicEvents.length
+  ? `${publicEvents.map((e) => `The ${e.title} is ${longDate(e.date)}, at ${clock(e.time)}${e.address?.length || e.place ? ` at ${e.place}` : ''}.`).join(' ')} Letting us know helps us plan.`
+  : '');
+const openTitle = publicEvents.length === 1 ? `Coming to the ${publicEvents[0].title}?` : 'Will you join us?';
+---
+<Site title="RSVP" current="/rsvp/">
+  <section class="narrow block">
+    <SectionHeading label="Kindly reply" title={household ? 'Will you join us?' : openTitle} level="h1" />
+    {open && <p class="center">Please reply by {rsvpBy.long}.</p>}
+
+    {session.r === 'admin' && <p class="message center">You’re signed in as an admin. Replies are on the <a href="/admin/">admin page</a>.</p>}
+
+    {!open && session.r !== 'admin' && (
+      <div class="thanks center"><p>Replies are closed now. If something has changed, please get in touch with {site.contact}.</p></div>
+    )}
+
+    {saved && (
+      <div class="thanks center" id="thanks" tabindex="-1">
+        <h2 class="heading">Thank you</h2>
+        {household && household.coming === 1 && (
+          <ul class="summary">{attendingSummary.map((s) => <li><b>{s.title}:</b> {!s.yes.length ? (solo ? 'not coming' : 'no one is coming') : counted ? `${s.yes.length} coming` : s.yes.join(', ')}</li>)}</ul>
+        )}
+        {household && household.coming === 0 && <p>{solo ? 'We’re sorry you can’t make it.' : 'No one from your household is coming.'} We’ll miss you.</p>}
+        {!household && thanks === 'no' && <p>Thank you for letting us know. We’ll miss you.</p>}
+        {!household && thanks !== 'no' && <p>We have your reply. We can’t wait to celebrate with you.</p>}
+        {isDemo() && <p class="note">This is the demo, so nothing was saved.</p>}
+        {household && open && <p class="note">You can change your reply here any time until {rsvpBy.short}.</p>}
+        {!household && open && <p class="note">To change it, send the form again with the same email or phone.</p>}
+        <div><Button href="/" variant="outline">Back to the home page</Button></div>
+      </div>
+    )}
+
+    {open && household && !saved && (
+      <form method="post" class="form" id="rsvp-form" novalidate data-household>
+        {missing.length > 0 && <p class="form-error" id="form-error" tabindex="-1" role="alert" data-missing>Almost there. Please add {missing.join(', ')}. The questions still open are marked below.</p>}
+
+        {counted ? null : solo
+          ? <input type="hidden" name="by" value={listed[0].id} />
+          : <Field label="Who is answering?" name="by" choices={answerers.map((p) => ({ value: p.id, label: p.first }))} value={field('by', (answerers.find((p) => p.first === household.changed_by) ?? answerers[0]).id)} required ask="who is answering" />}
+
+        {eventsWithPeople.map(({ e, who }) => (
+          <fieldset class="event-block">
+            <legend><h2 class="heading">{e.title}</h2></legend>
+            <p class="note">{weekday(e.date)} at {clock(e.time)} · {e.place}</p>
+            {counted ? (
+              <div class="counter count-field" data-count>
+                <label class="counter__label" for={`n-${e.slug}`}>How many of you are coming?</label>
+                <div class="counter__row">
+                  <button type="button" class="counter__btn" data-step-by="-1" data-target={`n-${e.slug}`} aria-label="One fewer" hidden data-js>−</button>
+                  <input id={`n-${e.slug}`} name={`n:${e.slug}`} type="number" inputmode="numeric" min="0" max={who.length} value={countFor(e.slug, who.length)} aria-describedby={`n-${e.slug}-hint`}
+                    data-ask={`how many are coming to the ${e.title}`} data-one={`coming to the ${e.title}`} data-many={`coming to the ${e.title}`} />
+                  <button type="button" class="counter__btn" data-step-by="1" data-target={`n-${e.slug}`} aria-label="One more" hidden data-js>+</button>
+                </div>
+                <p class="note" id={`n-${e.slug}-hint`}>Up to {who.length}. Choose 0 if no one can make it.</p>
+              </div>
+            ) : (
+              <>
+                {who.length > 1 && <p hidden data-js><button type="button" class="all-yes" data-event={e.slug} data-title={e.title} aria-label={`Everyone’s coming to the ${e.title}`}>Everyone’s coming</button></p>}
+                {who.map((p) => (
+                  <Field label={solo ? 'Will you be there?' : `${p.first} ${p.last}`.trim()} name={`a:${p.id}:${e.slug}`} choices={yesNo} value={answer(p.id, e.slug)} legendClass="person"
+                    ask={`${solo ? 'your answer' : p.first} for the ${e.title}`} />
+                ))}
+              </>
+            )}
+          </fieldset>
+        ))}
+
+        <p class="message" data-decline-note hidden>You’re letting us know {listed.length > 1 ? 'none of you can' : 'you can’t'} make it. We’ll miss you.</p>
+
+        <fieldset class="event-block" data-details>
+          <legend><h2 class="heading">A few details</h2></legend>
+          {listed.filter((p) => p.plus_ones > 0).map((p) =>
+            Array.from({ length: p.plus_ones }, (_, i) => {
+              const existing = plusFor(p.id)[i];
+              return <div class="follow-up" data-if-person={p.id}><Field label={solo ? 'Your guest’s name' : `${p.first}’s guest’s name`} name={`plus:${p.id}:${i + 1}`} value={field(`plus:${p.id}:${i + 1}`, existing ? `${existing.first} ${existing.last}`.trim() : '')} hint="Full name, or leave blank. Your guest is invited to the same events you are." /></div>;
+            }),
+          )}
+          <div class="follow-up" data-if-anyone>
+            <label class="check"><input type="checkbox" name="access" value="Food allergy or special accommodations" checked={posted ? !!posted.get('access') : !!household.access_note} /> <span>{accessLabel}</span></label>
+          </div>
+          {noteLabel && <Field label={noteLabel} name="note" type="textarea" value={field('note', household.note)} />}
+        </fieldset>
+        <p class="step-error" role="alert" data-check-error hidden></p>
+        <div class="center"><Button type="submit">Send reply</Button></div>
+        <p class="note center">Only {site.hosts} see your answers.</p>
+      </form>
+    )}
+
+    {open && !household && session.r !== 'admin' && !saved && !publicEvents.length && (
+      <p class="center">To RSVP, open the personal link we sent you. If you can’t find it, get in touch with {site.contact}.</p>
+    )}
+
+    {open && !household && publicEvents.length > 0 && session.r !== 'admin' && !saved && (
+      <form method="post" class="form" novalidate>
+        {limited && <p class="form-error" id="form-error" tabindex="-1" role="alert">Too many new replies came from this connection today. Please try again tomorrow.</p>}
+        {missing.length > 0 && <p class="form-error" id="form-error" tabindex="-1" role="alert" data-missing>Almost there. Please add {missing.join(', ')}. The questions still open are marked below.</p>}
+        {openIntro && <p class="center">{openIntro}</p>}
+        <Field label="Are you coming?" name="attending" choices={[{ value: 'yes', label: 'Yes' }, { value: 'no', label: 'No' }]} value={field('attending')} required />
+        <Field label="Your name" name="name" autocomplete="name" value={field('name')} required />
+        <fieldset class="reach" aria-describedby="reach-hint">
+          <legend class="reach__legend">How can we reach you?</legend>
+          <p class="note" id="reach-hint">An email or a phone number is enough, in case plans change.</p>
+          <Field label="Email" name="email" type="email" autocomplete="email" value={field('email')} />
+          <Field label="Phone" name="phone" type="tel" autocomplete="tel" value={field('phone')} />
+        </fieldset>
+        <div class="when-coming" data-when="yes" data-for="attending">
+          <fieldset class="reach">
+            <legend class="reach__legend">How many are coming?</legend>
+            <div class="pair">
+              {[{ name: 'adults', label: site.rsvp.askChildren ? 'Adults' : 'People', one: site.rsvp.askChildren ? 'adult' : 'person', many: site.rsvp.askChildren ? 'adults' : 'people', start: 1 }, ...(site.rsvp.askChildren ? [{ name: 'children', label: 'Children', one: 'child', many: 'children', start: 0 }] : [])].map((c) => (
+                <div class="counter">
+                  <label class="counter__label" for={`f-${c.name}`}>{c.label}</label>
+                  <div class="counter__row">
+                    <button type="button" class="counter__btn" data-step-by="-1" data-target={`f-${c.name}`} aria-label={`One fewer ${c.one}`} hidden data-js>−</button>
+                    <input id={`f-${c.name}`} name={c.name} type="number" inputmode="numeric" min="0" max="12" value={field(c.name, c.start)} data-one={c.one} data-many={c.many} />
+                    <button type="button" class="counter__btn" data-step-by="1" data-target={`f-${c.name}`} aria-label={`One more ${c.one}`} hidden data-js>+</button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </fieldset>
+          <label class="check"><input type="checkbox" name="access" value="Food allergy or special accommodations" checked={!!field('access')} /> <span data-access-label data-one="I have a food allergy or need special accommodations." data-many="Someone in our group has a food allergy or needs special accommodations.">Someone in our group has a food allergy or needs special accommodations.</span></label>
+        </div>
+        {noteLabel && <Field label={noteLabel} name="note" type="textarea" value={field('note')} />}
+        <div class="center"><Button type="submit">Send reply</Button></div>
+        <p class="note center">Only {site.hosts} see your answers.</p>
+      </form>
+    )}
+    {/* Counter buttons and the "Everyone's coming" shortcut change answers without moving focus, so the change is read out here. */}
+    <p class="visually-hidden" aria-live="polite" data-live></p>
+    <Rule />
+  </section>
+</Site>
+<script is:inline>
+  // Small helpers. Without them every question shows and the form still works.
+  const form = document.getElementById('rsvp-form');
+  const live = document.querySelector('[data-live]');
+  // Clearing first makes a screen reader read the same words again after a second press.
+  const say = (text) => { if (!live) return; live.textContent = ''; setTimeout(() => { live.textContent = text; }, 50); };
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  // Buttons that only work with JavaScript stay hidden until now, so nothing on the page does nothing.
+  document.querySelectorAll('[data-js]').forEach((el) => { el.hidden = false; });
+
+  // A question left open gets a panel and a spoken "(needs an answer)" on its legend. A number box is marked itself.
+  const mark = (f) => {
+    f.classList.add('field--missing');
+    if (f.matches('.count-field')) f.querySelector('input').setAttribute('aria-invalid', 'true');
+    else { const flag = f.querySelector('[data-flag]'); if (flag) flag.hidden = false; }
+  };
+  const unmark = (f) => {
+    f.classList.remove('field--missing');
+    f.querySelector('input[aria-invalid]')?.removeAttribute('aria-invalid');
+    const flag = f.querySelector('[data-flag]'); if (flag) flag.hidden = true;
+  };
+  const isOpenCount = (i) => { const n = i.value.trim(); return !(n !== '' && Number(n) >= 0 && Number(n) <= Number(i.max)); };
+
+  const tick = (r) => { r.checked = true; r.dispatchEvent(new Event('change', { bubbles: true })); };
+  document.querySelectorAll('.all-yes').forEach((b) => b.addEventListener('click', () => {
+    document.querySelectorAll(`input[type=radio][value=yes][name$=":${b.dataset.event}"]`).forEach(tick);
+    b.dataset.done = '';
+    say(`Marked everyone coming to the ${b.dataset.title}`);
+  }));
+
+  // The household form is one page. Follow-up questions show only for people who said yes to
+  // something, so nobody is asked about a guest for an event they're skipping. Hidden
+  // questions are switched off as well, so a stale answer isn't saved for someone who isn't coming.
+  if (form && form.hasAttribute('data-household')) {
+    const declineNote = form.querySelector('[data-decline-note]');
+    const checkError = form.querySelector('[data-check-error]');
+    const yesFrom = (id) => [...form.querySelectorAll(`input[type=radio][value=yes][name^="a:${id}:"]`)].some((r) => r.checked);
+    const counts = [...form.querySelectorAll('[data-count] input')];
+    const allAnswered = () => [...form.querySelectorAll('input[type=radio][name^="a:"]')].every((r) => form.querySelector(`input[name="${CSS.escape(r.name)}"]:checked`))
+      && counts.every((i) => i.value.trim() !== '');
+    const show = (el, on) => { el.hidden = !on; el.querySelectorAll('input, textarea').forEach((i) => { i.disabled = !on; }); };
+    const sync = () => {
+      form.querySelectorAll('[data-if-person]').forEach((el) => show(el, yesFrom(el.dataset.ifPerson)));
+      const anyone = [...form.querySelectorAll('input[type=radio][value=yes][name^="a:"]')].some((r) => r.checked) || counts.some((i) => Number(i.value) > 0);
+      form.querySelectorAll('[data-if-anyone]').forEach((el) => show(el, anyone));
+      declineNote.hidden = anyone || !allAnswered();
+      // Once every marked question has an answer, the reminder above Send goes away too.
+      counts.forEach((i) => { if (!isOpenCount(i)) unmark(i.closest('.count-field')); });
+      if (![...form.querySelectorAll('.field--missing')].some((f) => f.matches('.count-field') ? isOpenCount(f.querySelector('input')) : !f.querySelector('input:checked'))) checkError.hidden = true;
+    };
+    form.addEventListener('change', sync);
+    form.addEventListener('input', sync);
+    sync();
+
+    // Every question needs an answer. Mark the open ones, say which they are, and move to the first,
+    // instead of sending and waiting for the page to come back with the same list.
+    const markOpen = () => {
+      const open = [];
+      form.querySelectorAll('fieldset.field, .count-field').forEach((f) => {
+        if (f.closest('[hidden]')) return;
+        if (f.matches('.count-field') ? !isOpenCount(f.querySelector('input')) : !f.querySelector('input[type=radio]') || f.querySelector('input:checked')) return;
+        mark(f);
+        open.push(f);
+      });
+      const first = open[0];
+      if (first) {
+        const asks = open.map((f) => f.dataset.ask || f.querySelector('[data-ask]')?.dataset.ask).filter(Boolean);
+        checkError.textContent = `Almost there. Please add ${asks.join(', ')}. The questions still open are marked above.`;
+      }
+      checkError.hidden = !first;
+      first?.querySelector('input')?.focus();
+      first?.scrollIntoView({ block: 'center', behavior: calm ? 'auto' : 'smooth' });
+      return !first;
+    };
+    form.addEventListener('submit', (ev) => { if (!markOpen()) ev.preventDefault(); });
+  }
+
+  document.querySelectorAll('.when-coming').forEach((block) => {
+    const name = block.dataset.for || 'coming';
+    const sync = () => {
+      const v = document.querySelector(`input[name="${name}"]:checked`)?.value;
+      block.hidden = v === 'no';
+    };
+    document.querySelectorAll(`input[name="${name}"]`).forEach((r) => r.addEventListener('change', sync));
+    sync();
+  });
+  // On the shared form, the accommodations box speaks for one person or a group, by the headcount.
+  const accessText = document.querySelector('[data-access-label]');
+  if (accessText) {
+    const syncAccess = () => {
+      const n = (Number(document.getElementById('f-adults')?.value) || 0) + (Number(document.getElementById('f-children')?.value) || 0);
+      accessText.textContent = n <= 1 ? accessText.dataset.one : accessText.dataset.many;
+    };
+    document.querySelectorAll('#f-adults, #f-children').forEach((i) => { i.addEventListener('change', syncAccess); i.addEventListener('input', syncAccess); });
+    syncAccess();
+  }
+  // Plus and minus for headcounts, kept between 0 and the field's own top (12 on the shared form).
+  // An empty family count starts at 1 on plus and at 0 on minus.
+  document.querySelectorAll('.counter__btn').forEach((b) => b.addEventListener('click', () => {
+    const input = document.getElementById(b.dataset.target);
+    const top = Number(input.max) || 12;
+    const n = Math.max(0, Math.min(top, (Number(input.value) || 0) + Number(b.dataset.stepBy)));
+    input.value = String(n);
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    say(`${n} ${n === 1 ? input.dataset.one : input.dataset.many}`);
+  }));
+  // After a reply comes back incomplete, mark each question still open so it can be found
+  // on a long phone page, and move to the message at the top.
+  const err = document.getElementById('form-error');
+  if (err && err.hasAttribute('data-missing')) {
+    err.closest('form')?.querySelectorAll('[data-count] input').forEach((i) => { if (i.value.trim() === '') mark(i.closest('.count-field')); });
+    err.closest('form')?.querySelectorAll('fieldset.field').forEach((f) => {
+      if (f.closest('[hidden]') || !f.querySelector('input[type=radio]') || f.querySelector('input:checked')) return;
+      mark(f);
+    });
+    document.querySelectorAll('input[name=name], input[name=email], input[name=phone]').forEach((i) => {
+      const empty = !i.value.trim();
+      if (i.name === 'name' ? empty : !document.querySelector('input[name=email]').value.trim() && !document.querySelector('input[name=phone]').value.trim()) i.setAttribute('aria-invalid', 'true');
+    });
+  }
+  err?.focus();
+  // Answering a marked question clears its mark.
+  document.addEventListener('change', (ev) => {
+    const f = ev.target.closest?.('.field--missing');
+    if (f) unmark(f);
+    // Either an email or a phone is enough, so filling one clears the mark on both.
+    const t = ev.target;
+    if (!t.matches?.('input[aria-invalid]') || !t.value.trim()) return;
+    if (t.name === 'email' || t.name === 'phone') document.querySelectorAll('input[name=email], input[name=phone]').forEach((i) => i.removeAttribute('aria-invalid'));
+    else t.removeAttribute('aria-invalid');
+  });
+  document.getElementById('thanks')?.focus();
+</script>
+<style>
+  .block { padding-block: var(--space-6) var(--space-4); display: grid; gap: var(--space-4); }
+  .form { display: grid; gap: var(--space-5); margin-top: var(--space-3); }
+  .when-coming { display: grid; gap: var(--space-5); }
+  .pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(9rem, 100%), 1fr)); gap: var(--space-3); }
+  .event-block { border: 1px solid color-mix(in srgb, var(--ornament) 60%, transparent); border-radius: var(--radius); padding: var(--space-4); margin: 0; display: grid; gap: var(--space-3); min-width: 0; }
+  .event-block legend { padding: 0 var(--space-2); margin-left: calc(var(--space-2) * -1); }
+  .event-block legend .heading { margin: 0; }
+  .event-block :global(.person) { font-weight: var(--text-weight); }
+  .form-error, .message { color: var(--text); border-left: 3px solid var(--edge); padding-left: var(--space-3); }
+  .form-error { background: color-mix(in srgb, var(--ornament) 22%, transparent); padding: var(--space-3); font-weight: var(--text-strong); }
+  .form-error:focus { outline: none; }
+  #thanks:focus { outline: none; }
+  .thanks .heading { font-size: var(--title-size); }
+  .reach { border: 0; padding: 0; margin: 0; min-width: 0; display: grid; gap: var(--space-3); }
+  .reach__legend { font-weight: var(--text-strong); padding: 0; margin-bottom: var(--space-1); }
+  .reach .note { margin-top: calc(var(--space-2) * -1); }
+  .all-yes { font: var(--text-strong) .875rem/1.2 var(--font-text); letter-spacing: .06em; text-transform: uppercase; color: var(--text); background: transparent; border: 1px solid var(--edge); border-radius: var(--radius); padding: .55em 1.1em; min-height: 2.75rem; cursor: pointer; }
+  .all-yes:hover { background: color-mix(in srgb, var(--ornament) 18%, transparent); }
+  .all-yes:active { translate: 0 1px; }
+  .all-yes[data-done] { background: color-mix(in srgb, var(--ornament) 28%, transparent); }
+  @media (max-width: 30rem) {
+    .event-block { padding: var(--space-3); }
+    .all-yes { width: 100%; }
+    .form :global(.btn[type=submit]), .thanks :global(.btn) { width: 100%; }
+  }
+  .thanks { display: grid; gap: var(--space-3); padding: var(--space-4) 0; justify-items: center; }
+  .summary { list-style: none; padding: 0; margin: 0; display: grid; gap: var(--space-1); }
+  /* Grid layouts would otherwise override the hidden attribute on the follow-ups. */
+  .form [hidden] { display: none !important; }
+  .check { display: flex; align-items: flex-start; gap: .6em; min-height: 2.75rem; cursor: pointer; font-weight: var(--text-strong); }
+  .check input { width: 1.25rem; height: 1.25rem; margin: .2em 0 0; flex: none; accent-color: var(--accent); }
+  .step-error { color: var(--text); font-weight: var(--text-strong); border-left: 3px solid var(--focus); padding-left: var(--space-3); }
+  .counter { display: grid; gap: var(--space-2); }
+  .count-field.field--missing { box-shadow: inset 5px 0 0 var(--focus); background: color-mix(in srgb, var(--ornament) 22%, transparent); padding: .6em .9em .4em 1.1em; }
+  /* The same round "!" that marks an open question in Field, so the mark doesn't rely on color. */
+  .count-field.field--missing .counter__label::before {
+    content: '!' / ''; display: inline-grid; place-items: center; width: 1.25em; height: 1.25em; margin-right: .45em;
+    border-radius: 50%; background: var(--focus); color: var(--background); font-weight: var(--text-strong); font-size: .85em; line-height: 1; vertical-align: .1em;
+  }
+  .count-field input[aria-invalid='true'] { border: 2px solid var(--focus); }
+  .count-field .counter__row { max-width: 14rem; }
+  .counter__label { font-weight: var(--text-weight); }
+  .counter__row { display: grid; grid-template-columns: 2.75rem minmax(3rem, 1fr) 2.75rem; gap: var(--space-2); align-items: center; }
+  /* Without JavaScript the plus and minus stay hidden, and the number box takes the whole row. */
+  .counter__row:has(.counter__btn[hidden]) { grid-template-columns: minmax(3rem, 1fr); }
+  .counter__row input { text-align: center; font: inherit; color: var(--text); background: var(--background); border: 1px solid var(--edge); border-radius: var(--radius); min-height: 2.75rem; padding: .5rem; width: 100%; -moz-appearance: textfield; }
+  .counter__row input::-webkit-outer-spin-button, .counter__row input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+  .counter__btn { font: 500 1.35rem/1 var(--font-text); color: var(--text); background: transparent; border: 1px solid var(--edge); border-radius: var(--radius); width: 2.75rem; height: 2.75rem; cursor: pointer; }
+  .counter__btn:hover { background: color-mix(in srgb, var(--ornament) 18%, transparent); }
+</style>

@@ -1,0 +1,40 @@
+---
+/** The front door used by every sign-in step: the frame, the site's name, then the form. */
+import Base from '../layouts/Base.astro';
+import Frame from './Frame.astro';
+import Rule from './Rule.astro';
+import DemoBanner from './DemoBanner.astro';
+import { site } from '../lib/config';
+interface Props { title?: string; label?: string; heading?: string; }
+const { title, label = site.doorLabel ?? 'Welcome', heading } = Astro.props;
+const [main, sub] = site.siteNameLines ?? [site.siteName, ''];
+---
+<Base title={title ? `${title} · ${site.siteName}` : site.siteName} theme="dark" bodyClass="door-page">
+  <DemoBanner />
+  <main class="door" id="main">
+    <Frame variant="border" size="lg" class="door-frame">
+      <div class="door-inner center">
+        <p class="label">{label}</p>
+        <h1 class="name">{main}{sub && <>{' '}<span class="sub">{sub}</span></>}</h1>
+        <Rule />
+        {heading && <p class="intro">{heading}</p>}
+        <slot />
+      </div>
+    </Frame>
+  </main>
+</Base>
+<style>
+  :global(body.door-page) { min-height: 100svh; display: grid; place-items: center; align-content: center; gap: var(--space-3); padding: var(--space-3); }
+  .door { width: min(100%, 34rem); }
+  .door-inner { display: grid; gap: var(--space-4); justify-items: center; padding-block: var(--space-3); }
+  .name { font-size: clamp(2.4rem, 11vw, 4.25rem); overflow-wrap: anywhere; hyphens: auto; }
+  .sub { display: block; }
+  .door-inner :global(.rule) { margin-block: 0; }
+  .door-inner :global(form) { width: 100%; display: grid; gap: var(--space-3); text-align: left; }
+  .door-inner :global(.btn) { width: 100%; }
+  .door-inner :global(.message) { border-left: 3px solid var(--edge); padding-left: var(--space-3); text-align: left; width: 100%; }
+  @media (max-width: 30rem) {
+    .door :global(.door-frame) { --frame-corner: 4.25rem; }
+    :global(body.door-page) { padding: var(--space-2); }
+  }
+</style>

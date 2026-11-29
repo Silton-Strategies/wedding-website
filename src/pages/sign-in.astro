@@ -1,0 +1,55 @@
+---
+/**
+ * The front door, shown in place of any page to anyone not signed in. One shared password opens
+ * the public events. The admin password only works on /admin/, so a crowd of mistyped guest
+ * passwords can never use up the admin's daily tries.
+ */
+import Door from '../components/Door.astro';
+import Field from '../components/Field.astro';
+import Button from '../components/Button.astro';
+import { clientBucket, countTry, normalizePassword, passwordMatches, startSession, underLimit } from '../lib/auth';
+import { guestPassword, isDemo } from '../lib/env';
+
+// The setup guide asks for at least 8 characters, two or three words. A shorter one is too easy to guess.
+const GUEST_MIN_LENGTH = 8;
+const guestLength = (s: string) => normalizePassword(s).length;
+
+const session = Astro.locals.session;
+if (session && Astro.request.method === 'GET') return Astro.redirect('/');
+
+let message = '';
+const returnTo = Astro.locals.returnTo ?? '/';
+const posted = Astro.request.method === 'POST' ? await Astro.request.formData().catch(() => null) : null;
+// A guest whose visit ran out can send another form (the RSVP, say) and land here. That isn't a password try.
+if (posted?.has('password')) {
+  const typed = String(posted.get('password') ?? '');
+  const guestBucket = await clientBucket(Astro.request, 'guest-pw');
+  const secret = guestPassword();
+  if (!secret) {
+    message = 'The site isn’t open to guests yet. Please try again soon.';
+  } else if (!isDemo() && guestLength(secret) < GUEST_MIN_LENGTH) {
+    // Guests can't fix this, so they get a plain message and the reason goes to the logs.
+    console.error(`Guest sign-in is switched off: GUEST_PASSWORD is shorter than ${GUEST_MIN_LENGTH} characters once spaces are left out. See guides/01-setup.md.`);
+    message = 'The guest password isn’t set up yet. Please check with the hosts.';
+  } else if (!(await underLimit(guestBucket, 25))) {
+    message = 'Too many tries today. Please use the personal link we sent you, or try again tomorrow.';
+  } else if (await passwordMatches(typed, secret, 'guest')) {
+    await startSession(Astro.cookies, Astro.url, 'guest');
+    return Astro.redirect(returnTo.startsWith('/admin') ? '/' : returnTo);
+  } else {
+    await countTry(guestBucket);
+    message = 'That password didn’t work. Please check it and try again.';
+    Astro.response.status = 401;
+  }
+}
+---
+<Door>
+  <form method="post" action={returnTo}>
+    {message && <p class="message note" id="password-error" role="alert">{message}</p>}
+    <Field label="Password" name="password" type="password" autocomplete="current-password" required
+      invalid={!!message} describedBy={message ? 'password-error' : undefined} autofocus={!!message} />
+    <Button type="submit">Enter</Button>
+  </form>
+  <p class="note">Have a personal link from us? Open it to see your own invitation and reply.</p>
+  <p class="note"><a href="/lost-link/">Lost your personal link?</a></p>
+</Door>

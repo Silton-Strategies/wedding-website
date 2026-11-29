@@ -1,0 +1,38 @@
+---
+/**
+ * A household's personal link. Opening it only shows a button, and the tap signs the household in.
+ * That way a message preview (iMessage, WhatsApp, Slack) that fetches the link can't sign anyone in
+ * or see a name. The code itself is only stored as a hash.
+ */
+import Door from '../../components/Door.astro';
+import Button from '../../components/Button.astro';
+import { clientBucket, countTry, sha256, startSession, underLimit } from '../../lib/auth';
+import { db } from '../../lib/db';
+
+const code = Astro.params.code ?? '';
+let message = '';
+if (Astro.request.method === 'POST') {
+  const bucket = await clientBucket(Astro.request, 'link');
+  if (!(await underLimit(bucket, 60))) {
+    message = 'Too many tries today. Please try again tomorrow.';
+  } else {
+    const hash = await sha256(`link:${code}`);
+    const h = await db().prepare("SELECT id FROM households WHERE code_hash = ? AND status = 'invited'").bind(hash).first<{ id: string }>();
+    if (h) {
+      await db().prepare("UPDATE households SET opened_at = COALESCE(opened_at, datetime('now')) WHERE id = ?").bind(h.id).run();
+      await startSession(Astro.cookies, Astro.url, 'household', h.id, hash);
+      return Astro.redirect('/');
+    }
+    await countTry(bucket);
+    message = 'This personal link isn’t working. It may have been replaced by a newer one.';
+    Astro.response.status = 404;
+  }
+}
+---
+<Door title="Your invitation" label="You’re invited">
+  <form method="post">
+    {message && <p class="message note" id="link-error" role="alert">{message}</p>}
+    <Button type="submit">Open your invitation</Button>
+  </form>
+  {message && <p class="note"><a href="/lost-link/">Lost your personal link?</a></p>}
+</Door>

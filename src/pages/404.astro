@@ -1,0 +1,13 @@
+---
+import Site from '../layouts/Site.astro';
+import Button from '../components/Button.astro';
+import SectionHeading from '../components/SectionHeading.astro';
+Astro.response.status = 404;
+---
+<Site title="Not found">
+  <section class="narrow center block">
+    <SectionHeading label="Not found" title="That page isn’t here" level="h1" />
+    <div><Button href="/">Back home</Button></div>
+  </section>
+</Site>
+<style>.block { padding-block: var(--space-6); display: grid; gap: var(--space-4); }</style>

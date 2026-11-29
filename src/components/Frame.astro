@@ -1,0 +1,62 @@
+---
+/**
+ * The frame around the hero, cards and sign-in. Its look comes from the theme:
+ *  deco    art deco corners, and with variant border, corners joined by a double line
+ *  simple  one thin line set inside the edge
+ *  none    just the space, no lines
+ * Sizes: sm, md, lg.
+ */
+import Corner from './Corner.astro';
+import { theme } from '../tokens';
+interface Props { variant?: 'corners' | 'border'; size?: 'sm' | 'md' | 'lg'; class?: string; }
+const { variant = 'corners', size = 'md', class: cls = '' } = Astro.props;
+const style = theme.ornament;
+---
+<div class:list={['frame', `frame--${variant}`, `frame--${size}`, `frame--${style}`, cls]}>
+  {style === 'simple' && <div class="frame__line" aria-hidden="true" />}
+  {style === 'deco' && <div class="frame__art" aria-hidden="true">
+    {(['tl', 'tr', 'br', 'bl'] as const).map((p) => <Corner position={p} size="var(--corner)" class={`frame__c frame__c--${p}`} />)}
+    {variant === 'border' && (
+      <>
+        <span class="edge edge--top edge--a" /><span class="edge edge--top edge--b" />
+        <span class="edge edge--bottom edge--a" /><span class="edge edge--bottom edge--b" />
+        <span class="edge edge--left" /><span class="edge edge--right" />
+        <span class="key key--top" /><span class="key key--bottom" />
+      </>
+    )}
+  </div>}
+  <div class="frame__body"><slot /></div>
+</div>
+<style>
+  .frame { position: relative; isolation: isolate; }
+  .frame--sm { --corner: var(--frame-corner, 3.25rem); }
+  .frame--md { --corner: var(--frame-corner, 5rem); }
+  .frame--lg { --corner: var(--frame-corner, 7.5rem); }
+  .frame { --inset: var(--frame-inset, calc(var(--corner) * 0.2)); }
+  .frame__art { position: absolute; inset: var(--inset); pointer-events: none; z-index: -1; }
+  :global(.frame__c) { position: absolute; }
+  :global(.frame__c--tl) { top: 0; left: 0; }
+  :global(.frame__c--tr) { top: 0; right: 0; }
+  :global(.frame__c--br) { bottom: 0; right: 0; }
+  :global(.frame__c--bl) { bottom: 0; left: 0; }
+  .frame__body { position: relative; padding: calc(var(--inset) + var(--corner) * 0.8) calc(var(--inset) + var(--corner) * 0.5); }
+  .frame--simple .frame__body, .frame--none .frame__body { padding: calc(var(--corner) * 0.6) calc(var(--corner) * 0.45); }
+  .frame__line { position: absolute; inset: calc(var(--corner) * 0.15); border: var(--line) solid var(--ornament); border-radius: var(--radius); pointer-events: none; z-index: -1; }
+
+  /* Double line: the same offsets as the corner's outer and middle lines */
+  .edge { position: absolute; border: 0 solid var(--ornament); }
+  .edge--top, .edge--bottom { height: calc(var(--corner) * 0.11); border-top-width: var(--line); border-bottom-width: var(--line); }
+  /* Top and bottom lines stop short of the keystone and close into a box end */
+  .edge--a { left: calc(var(--corner) * 0.96); right: calc(50% + var(--corner) * 0.355); border-right-width: var(--line); }
+  .edge--b { right: calc(var(--corner) * 0.96); left: calc(50% + var(--corner) * 0.355); border-left-width: var(--line); }
+  .edge--top { top: calc(var(--corner) * 0.04 - var(--line) / 2); }
+  .edge--bottom { bottom: calc(var(--corner) * 0.04 - var(--line) / 2); }
+  .edge--left, .edge--right { top: calc(var(--corner) * 0.96); bottom: calc(var(--corner) * 0.96); width: calc(var(--corner) * 0.11); border-left-width: var(--line); border-right-width: var(--line); }
+  .edge--left { left: calc(var(--corner) * 0.04 - var(--line) / 2); }
+  .edge--right { right: calc(var(--corner) * 0.04 - var(--line) / 2); }
+
+  /* Keystone: a short closed box at center, with a small gap on each side */
+  .key { position: absolute; left: 50%; translate: -50% 0; width: calc(var(--corner) * 0.55); height: calc(var(--corner) * 0.11); border: var(--line) solid var(--ornament); border-radius: 1px; }
+  .key--top { top: calc(var(--corner) * 0.04 - var(--line) / 2); }
+  .key--bottom { bottom: calc(var(--corner) * 0.04 - var(--line) / 2); }
+</style>

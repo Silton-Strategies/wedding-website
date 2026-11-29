@@ -1,0 +1,11 @@
+# These files are served straight from Cloudflare without passing through the site's code,
+# so they get their own safety headers here.
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: same-origin
+
+/*.svg
+  Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'
+
+/favicon.svg
+  Cache-Control: public, max-age=86400

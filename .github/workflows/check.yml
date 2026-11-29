@@ -1,0 +1,31 @@
+# Builds the site on every push. It fails if a file would be public without a sign-in, if a
+# guest's email or phone slipped into the code, if event.config.ts has a mistake, or if a theme
+# color is too faint to read.
+# Cloudflare Workers Builds does the deploy itself, so this needs no secrets.
+name: Check
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: npm
+      # Your event's details live in the code, so the repository should be private.
+      - if: ${{ !github.event.repository.private }}
+        run: echo "::warning::This repository is public, so anyone can read your event details in event.config.ts and content. Make it private in Settings, General, Danger Zone."
+      - run: npm ci
+      - run: npm run build
+      - run: npm run check
+      # The guest list import page must never be skipped by .gitignore.
+      - run: test -f src/pages/admin/guest-list.astro

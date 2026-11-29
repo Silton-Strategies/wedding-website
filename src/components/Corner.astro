@@ -1,0 +1,24 @@
+---
+/**
+ * The deco corner. Used inside Frame, and alone as a small mark.
+ * Drawn for the top-left and rotated for the others. The line stays one weight at any size.
+ */
+interface Props { position?: 'tl' | 'tr' | 'br' | 'bl'; size?: string; class?: string; }
+const { position = 'tl', size = '3rem', class: cls = '' } = Astro.props;
+const rotate = { tl: 0, tr: 90, br: 180, bl: 270 }[position];
+const paths = [
+  'M4 96V22A18 18 0 0 1 22 4H96V27A3 3 0 0 1 93 30H42A12 12 0 0 0 30 42V93A3 3 0 0 1 27 96Z',
+  'M15 96V30A15 15 0 0 1 30 15H96',
+  'M82 4V41A3 3 0 0 1 79 44H58',
+  'M4 82H41A3 3 0 0 0 44 79V58',
+  'M58 30V55A3 3 0 0 1 55 58H30',
+  'M45 30V42A3 3 0 0 1 42 45H30',
+];
+---
+<svg class:list={['corner', cls]} viewBox="0 0 100 100" style={`width:${size};height:${size};transform:rotate(${rotate}deg)`}
+  aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+  {paths.map((d) => <path vector-effect="non-scaling-stroke" d={d} />)}
+</svg>
+<style>
+  .corner { color: var(--ornament); stroke-width: var(--line); flex: none; }
+</style>

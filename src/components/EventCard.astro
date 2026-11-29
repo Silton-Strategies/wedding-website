@@ -1,0 +1,42 @@
+---
+/** One event: label, title, when, where, and ways to get there. */
+import Frame from './Frame.astro';
+import Rule from './Rule.astro';
+import { mapLinks, type ShownEvent } from '../lib/events';
+import { clock, longDate } from '../lib/config';
+import { livestreamLink, env } from '../lib/env';
+interface Props { event: ShownEvent; theme?: 'light' | 'dark'; level?: 'h2' | 'h3' | 'h4'; actions?: boolean; }
+const { event: e, theme = 'light', level = 'h3', actions = true } = Astro.props;
+const H = level;
+const maps = mapLinks(e);
+const stream = e.livestream ? livestreamLink() : undefined;
+---
+<article class:list={['event-card', `theme-${theme}`]}>
+  <Frame variant={theme === 'dark' ? 'border' : 'corners'} size="sm">
+    <div class="center inner">
+      {(!e.public || e.label) && <p class="label">{e.label ?? 'By invitation'}</p>}
+      <H class="heading">{e.title}</H>
+      <Rule />
+      <p class="date">{longDate(e.date)}<br />{e.endTime ? <>{clock(e.time)} to {clock(e.endTime)}</> : <>at {clock(e.time)}</>}</p>
+      <p>{e.place}{e.address.map((l) => (<><br />{l}</>))}</p>
+      {e.note && <p class="note">{e.note}</p>}
+      {stream && <p class="note"><a href={stream} rel="noopener">Join online</a>{env.LIVESTREAM_NOTE && <> · {env.LIVESTREAM_NOTE}</>}</p>}
+      {actions && (
+        <p class="links note">
+          {maps?.google && <a href={maps.google} rel="noopener" aria-label={`${e.place} in Google Maps`}>Google Maps</a>}
+          {maps?.apple && <a href={maps.apple} rel="noopener" aria-label={`${e.place} in Apple Maps`}>Apple Maps</a>}
+          <a href={`/calendar/${e.slug}.ics`}>Add to calendar<span class="visually-hidden">: {e.title}</span></a>
+        </p>
+      )}
+    </div>
+  </Frame>
+</article>
+<style>
+  .event-card { height: 100%; border: 1px solid var(--card-edge, color-mix(in srgb, var(--ornament) 80%, transparent)); }
+  .event-card.theme-dark { border-color: transparent; }
+  .event-card { border-radius: var(--radius); overflow: hidden; }
+  .event-card :global(.frame) { height: 100%; }
+  .inner { display: grid; gap: var(--space-3); --rule-space: var(--space-2); --rule-width: 3rem; }
+  .links { display: flex; justify-content: center; flex-wrap: wrap; gap: 0 var(--space-4); margin-top: var(--space-2); }
+  .links a { display: inline-flex; align-items: center; min-height: 2.75rem; }
+</style>

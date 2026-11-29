@@ -1,0 +1,24 @@
+---
+import Corner from './Corner.astro';
+import { site, dateSpan } from '../lib/config';
+import { visibleFor } from '../lib/events';
+import { theme } from '../tokens';
+interface Props { signedIn?: boolean; }
+const { signedIn = true } = Astro.props;
+// Only the days this visitor can see, so the footer never hints at an invite-only event.
+const { events } = signedIn && Astro.locals.session ? await visibleFor(Astro.locals) : { events: [] };
+---
+<footer class="site-footer theme-deep">
+  <div class="container inner">
+    {theme.ornament === 'deco' && <Corner size="2rem" />}
+    <p class="heading">{site.siteName}</p>
+    <p class="note">{events.length ? `${dateSpan(events)} · ` : ''}{site.placeLine}</p>
+    {signedIn && <form method="post" action="/sign-out/"><button class="out note" type="submit">Sign out</button></form>}
+  </div>
+</footer>
+<style>
+  .site-footer { background: var(--background); color: var(--text); padding: var(--space-6) 0; }
+  .inner { display: grid; justify-items: center; gap: var(--space-2); text-align: center; }
+  .out { font: inherit; color: inherit; background: none; border: 0; text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: .22em; cursor: pointer; min-height: 2.75rem; }
+  @media print { .site-footer { display: none; } }
+</style>

@@ -1,0 +1,66 @@
+---
+/**
+ * One form question. Text fields get a plain label above.
+ * Give `choices` for a set of radio buttons. `value` fills in an earlier answer.
+ * `ask` names the question in an error message ("Sam for the Ceremony"), so the page can list what is still open.
+ * `invalid` and `describedBy` tie a text field to an error shown above it.
+ */
+interface Choice { value: string; label: string }
+interface Props {
+  label: string; name: string;
+  type?: 'text' | 'number' | 'email' | 'tel' | 'password' | 'textarea';
+  choices?: Choice[]; value?: string | number | null; hint?: string; required?: boolean;
+  autocomplete?: string; id?: string; min?: number; max?: number; class?: string; legendClass?: string;
+  ask?: string; invalid?: boolean; describedBy?: string; autofocus?: boolean;
+}
+const { label, name, type = 'text', choices, value, hint, required = false, autocomplete, min, max, class: cls = '', legendClass = '', ask, invalid = false, describedBy, autofocus = false } = Astro.props;
+const id = Astro.props.id ?? `f-${name.replace(/[^a-z0-9]+/gi, '-')}`;
+const hintId = hint ? `${id}-hint` : undefined;
+const describe = [describedBy, hintId].filter(Boolean).join(' ') || undefined;
+const v = value === null || value === undefined ? undefined : String(value);
+---
+{choices ? (
+  <fieldset class:list={['field', cls]} aria-describedby={hintId} data-ask={ask}>
+    {/* The page's script shows the flag when the question is left open, so a screen reader hears it with the question. */}
+    <legend class:list={['field__label', legendClass]}>{label}<span class="visually-hidden" data-flag hidden> (needs an answer)</span></legend>
+    {hint && <p class="note field__hint" id={hintId}>{hint}</p>}
+    <div class="choices">
+      {choices.map((c, i) => (
+        <label class="choice"><input type="radio" name={name} value={c.value} checked={v === c.value} required={required && i === 0} /> <span>{c.label}</span></label>
+      ))}
+    </div>
+  </fieldset>
+) : (
+  <div class:list={['field', cls]} data-ask={ask}>
+    <label class="field__label" for={id}>{label}</label>
+    {hint && <p class="note field__hint" id={hintId}>{hint}</p>}
+    {type === 'textarea'
+      ? <textarea id={id} name={name} rows="3" required={required} aria-describedby={describe} aria-invalid={invalid ? 'true' : undefined} autofocus={autofocus} maxlength="1000">{v}</textarea>
+      : <input id={id} name={name} type={type} value={v} required={required} autocomplete={autocomplete} aria-describedby={describe} aria-invalid={invalid ? 'true' : undefined} autofocus={autofocus}
+          {...(type === 'number' ? { min: min ?? 0, max: max ?? 20, inputmode: 'numeric' } : { maxlength: 200 })}
+          {...(type === 'password' ? { autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false' } : {})} />}
+  </div>
+)}
+<style>
+  .field { display: grid; gap: var(--space-2); border: 0; padding: 0; margin: 0; min-width: 0; }
+  .field__label { font-weight: var(--text-strong); padding: 0; }
+  /* A floated legend lays out like a label, so it stays inside a marked question's panel. */
+  legend.field__label { float: left; width: 100%; }
+  .field__hint { margin-top: -0.25em; }
+  fieldset.field .field__hint { margin: 0.15em 0 0.35em; }
+  /* A question left open after sending: a tinted panel with a bar, easy to spot while scrolling a phone. */
+  .field:global(.field--missing) { box-shadow: inset 5px 0 0 var(--focus); background: color-mix(in srgb, var(--ornament) 22%, transparent); padding: .6em .9em .4em 1.1em; }
+  /* Color alone can be missed, so an open question or a field with an error also gets a round "!" before its label. */
+  .field:global(.field--missing) > .field__label::before,
+  .field:has(> [aria-invalid='true']) > .field__label::before {
+    content: '!' / ''; display: inline-grid; place-items: center; width: 1.25em; height: 1.25em; margin-right: .45em;
+    border-radius: 50%; background: var(--focus); color: var(--background); font-weight: var(--text-strong); font-size: .85em; line-height: 1; vertical-align: .1em;
+  }
+  input:not([type='radio']):not([type='checkbox']), textarea { font: inherit; color: var(--text); background: var(--background); border: 1px solid var(--edge); border-radius: var(--radius); padding: .7rem .9rem; min-height: 2.75rem; width: 100%; }
+  textarea { resize: vertical; }
+  input[aria-invalid='true'], textarea[aria-invalid='true'] { border: 2px solid var(--focus); }
+  input:focus-visible, textarea:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .choices { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); }
+  .choice { display: inline-flex; align-items: center; gap: .6em; min-height: 2.75rem; cursor: pointer; }
+  .choice input { width: 1.25rem; height: 1.25rem; margin: 0; accent-color: var(--accent); }
+</style>

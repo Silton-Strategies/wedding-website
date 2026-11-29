@@ -1,0 +1,9 @@
+# Copy this file to .dev.vars to run the site on your own computer. .dev.vars is never uploaded.
+# On Cloudflare, set the same values as secrets instead (see guides/01-setup.md).
+GUEST_PASSWORD="pick-a-guest-password"
+ADMIN_PASSWORD="pick-a-long-admin-password"
+# Optional: a livestream link (must start with https://) and a short note shown beside it.
+# LIVESTREAM_LINK="https://example.com/your-stream"
+# LIVESTREAM_NOTE="Meeting ID 000 000 0000"
+# Set to "true" to show the demo with made-up guests.
+DEMO_MODE="false"

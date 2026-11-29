@@ -1,0 +1,122 @@
+---
+/**
+ * The home page after sign-in. A household sees its own events and where its reply stands.
+ * The shared password shows the public events only.
+ */
+import Site from '../layouts/Site.astro';
+import Frame from '../components/Frame.astro';
+import Rule from '../components/Rule.astro';
+import Button from '../components/Button.astro';
+import EventCard from '../components/EventCard.astro';
+import SectionHeading from '../components/SectionHeading.astro';
+import { site, rsvpBy, dateSpan, clock, weekday, longDate } from '../lib/config';
+import { visibleFor, invitedTo } from '../lib/events';
+import { pages, pageVisible } from '../lib/pages';
+import { rsvpOpen } from '../lib/rsvp';
+
+const session = Astro.locals.session!;
+const { household, people, invitations, replies, events } = await visibleFor(Astro.locals);
+// Answered means every question on the form has a reply, so a household invited to one more event
+// after replying is asked again.
+const answered = !!household && people.filter((p) => !p.plus_one_of)
+  .every((p) => events.every((e) => !invitedTo(invitations, p, e.slug) || replies.some((r) => r.person_id === p.id && r.event === e.slug)));
+const open = await rsvpOpen();
+const guide = site.guide && pages.find((p) => p.slug === site.guide!.page && pageVisible(p, events.map((e) => e.slug), session.r === 'admin'));
+// A household of one or two is greeted by first names, a bigger one by its household name.
+const adults = people.filter((p) => !p.is_child && !p.plus_one_of && !household?.headcount);
+const greeting = household ? (adults.length && adults.length <= 2 ? adults.map((p) => p.first).join(' and ') : household.name) : '';
+// The short schedule, one line per day, so a weekend reads at a glance.
+const days = [...new Set(events.map((e) => e.date))].map((date) => ({ date, items: events.filter((e) => e.date === date) }));
+const layout = events.length === 1 ? 'one' : events.length === 2 ? 'two' : events.length === 4 ? 'four' : 'many';
+const changed = household?.changed_at ? new Date(`${household.changed_at}Z`).toLocaleDateString('en-US', { month: 'long', day: 'numeric', timeZone: site.timeZone }) : '';
+---
+<Site current="/">
+  <header class="theme-dark hero-wrap">
+    <div class="container">
+      <Frame variant="border" size="lg" class="hero-frame">
+        <div class="center hero">
+          {household && <p class="label">Welcome, {greeting}</p>}
+          <p class="intro">{site.hero.before}</p>
+          <h1 class="name">{site.hero.name}</h1>
+          <p class="intro">{site.hero.after}</p>
+          <Rule />
+          {events.length > 0 && <p class="date">{dateSpan(events)}<br />{site.placeLine}</p>}
+          {open && household && !answered && <div><Button href="/rsvp/">RSVP</Button></div>}
+          {open && household && !answered && <p class="note">Please reply by <span class="nowrap">{rsvpBy.long}</span>.</p>}
+          {household && answered && <p class="note">Thank you for your reply{changed && `, last changed${household.changed_by ? ` by ${household.changed_by}` : ''} on ${changed}`}. {open && <a href="/rsvp/">Change it</a>}</p>}
+          {open && !household && session.r !== 'admin' && events.length > 0 && <div><Button href="/rsvp/">RSVP</Button></div>}
+          {open && !household && session.r !== 'admin' && events.length > 0 && <p class="note">Please reply by <span class="nowrap">{rsvpBy.long}</span>.</p>}
+        </div>
+      </Frame>
+    </div>
+  </header>
+
+  <section class="container block" aria-labelledby="events-title">
+    <SectionHeading label={events.length > 1 ? 'The schedule' : 'The details'} title="Where and when" id="events-title" />
+    {events.length > 1 && (
+      <dl class="glance" aria-label="Schedule">
+        {days.map((d) => (
+          <div class="day">
+            <dt>{days.length > 1 ? weekday(d.date) : longDate(d.date)}</dt>
+            {d.items.map((e) => <dd><span class="time">{clock(e.time)}</span> {e.title}</dd>)}
+          </div>
+        ))}
+      </dl>
+    )}
+    <div class:list={['cards', layout]}>
+      {events.map((e) => <EventCard event={e} />)}
+    </div>
+    {events.length === 0 && <p class="center">The details are on their way. Check back soon.</p>}
+    <p class="center print-it" hidden data-print><button class="btn-link note" type="button" onclick="window.print()">Print this page</button></p>
+    <script is:inline>document.querySelector('[data-print]')?.removeAttribute('hidden');</script>
+  </section>
+
+  {guide && (
+    <section class="theme-dark band">
+      <div class="narrow center block">
+        <SectionHeading label={site.guide!.label} title={site.guide!.title} />
+        <Rule />
+        <p class="intro">{site.guide!.text}</p>
+        <div><Button href={`/${guide.slug}/`} variant="outline">{site.guide!.button}</Button></div>
+      </div>
+    </section>
+  )}
+</Site>
+<style>
+  .hero-wrap { padding: var(--space-4) 0 var(--space-5); }
+  .hero { display: grid; gap: var(--space-4); justify-items: center; padding-block: var(--space-4); }
+  .hero .name { font-size: clamp(2.6rem, 8.5vw, 4.75rem); overflow-wrap: anywhere; hyphens: auto; }
+  .hero :global(.rule) { margin-block: var(--space-2); }
+  .block { padding-block: var(--space-6); display: grid; gap: var(--space-4); }
+  .glance { margin: 0 auto; display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-3) var(--space-6); text-align: center; }
+  .glance dt { font-weight: 600; color: var(--title); }
+  .glance dd { margin: 0; }
+  .glance .time { white-space: nowrap; }
+  .nowrap { white-space: nowrap; }
+  .hero-wrap :global(.hero-frame) { max-width: 56rem; margin-inline: auto; }
+  /* The cards are laid out by how many there are, so one never sits alone on a row under two. */
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(17.5rem, 100%), 1fr)); gap: var(--space-4); margin-top: var(--space-3); }
+  .cards.one { max-width: 28rem; margin-inline: auto; width: 100%; }
+  .cards.two { max-width: 52rem; margin-inline: auto; width: 100%; }
+  @media (min-width: 48rem) {
+    .cards.two, .cards.four { grid-template-columns: repeat(2, 1fr); }
+    .cards.four { max-width: 52rem; margin-inline: auto; width: 100%; }
+  }
+  @media (min-width: 64rem) { .cards.many { grid-template-columns: repeat(3, 1fr); } }
+  .band .block { --rule-space: var(--space-3); }
+  .btn-link { font: inherit; color: inherit; background: none; border: 0; text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: .22em; cursor: pointer; min-height: 2.75rem; }
+  @media (max-width: 30rem) {
+    .hero-wrap { padding: var(--space-3) 0 var(--space-4); }
+    .hero-wrap :global(.frame) { --frame-corner: 4.25rem; }
+    .hero { padding-inline: 0; gap: var(--space-3); }
+    .hero .name { font-size: clamp(2.1rem, 10.5vw, 3rem); }
+    .glance { flex-direction: column; gap: var(--space-3); }
+  }
+  @media print {
+    .hero-wrap, .band, .print-it { display: none; }
+    .block { padding-block: 0; }
+    .cards { grid-template-columns: 1fr; gap: 1rem; }
+    :global(.event-card) { break-inside: avoid; }
+    :global(.event-card .links) { display: none; }
+  }
+</style>

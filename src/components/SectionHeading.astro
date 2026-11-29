@@ -1,0 +1,13 @@
+---
+/** A label over a heading. The one way every section and card opens. */
+interface Props { label?: string; title: string; level?: 'h1' | 'h2' | 'h3' | 'h4'; size?: 'title' | 'heading'; id?: string; }
+const { label, title, level = 'h2', size = 'title', id } = Astro.props;
+const H = level;
+---
+<header class="section-heading">
+  {label && <p class="label">{label}</p>}
+  <H class={size} id={id}>{title}</H>
+</header>
+<style>
+  .section-heading { display: grid; gap: var(--space-2); justify-items: center; text-align: center; }
+</style>
