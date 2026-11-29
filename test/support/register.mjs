@@ -7,6 +7,9 @@ import { fileURLToPath } from 'node:url';
 for (const k of Object.keys(process.env)) {
   if (/^(WORKERS_CI|WRANGLER_|REPO_PRIVATE_CONFIRMED$|DEPLOY_OUTSIDE_MAIN$|KEEP_SAMPLE_WORDS$|ALLOW_UNKNOWN_BRANCH$|ALLOW_LIVE_NOT_ON_MAIN$|CLOUDFLARE_ACCOUNT_ID$)/.test(k)) delete process.env[k];
 }
+// Git Bash on Windows sets MSYSTEM, and the deploy check then words its ways past for Git Bash. The tests
+// read the Command Prompt wording unless they set MSYSTEM themselves, whichever terminal runs them.
+delete process.env.MSYSTEM;
 
 // A host's computer may sign every commit with a key that asks for approval, or run a company hook before
 // each commit, and the tests make commits of their own in throwaway folders. Leaving out the computer's own

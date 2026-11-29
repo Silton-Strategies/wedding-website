@@ -5,6 +5,9 @@
  * and error line is cleaned the same way 500.astro cleans its own line before it is written. Lines on
  * the hosts' own computer during a build are left whole, because only the hosts see them there.
  */
+// Astro's own console logger, the one `logHandlers.console()` from astro/config names. Astro lists this
+// path in its package's exports for custom loggers to build on. logHandlers only names a logger for the
+// config and can't be wrapped, so this is the public way to pass lines on after cleaning them.
 import consoleLog from 'astro/logger/console';
 
 type Destination = ReturnType<typeof consoleLog>;

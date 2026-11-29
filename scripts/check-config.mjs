@@ -26,17 +26,18 @@
  *   node scripts/check-config.mjs --summary          only whether the site is ready to publish, as npm run check ends
  *   node scripts/check-config.mjs --test-without-sample-check   only for the kit's own tests, which check the sample
  */
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join, resolve, basename } from 'node:path';
 import { tmpdir } from 'node:os';
 
-// Node reads the site's .ts files by itself only from version 22.18 on. An older one stops at the first of
-// them with ERR_UNKNOWN_FILE_EXTENSION, which doesn't say what to do, so this is checked before they load.
+// Node reads the site's .ts files by itself only from version 22.18 on, and in version 23 only from 23.6 on.
+// An older one stops at the first of them with ERR_UNKNOWN_FILE_EXTENSION, which doesn't say what to do, so
+// this is checked before they load.
 const [major, minor] = process.versions.node.split('.').map(Number);
-if (major < 22 || (major === 22 && minor < 18)) {
-  console.error(`This site needs Node.js 22.18 or newer, and this terminal has Node.js ${process.versions.node}. Install the LTS version from nodejs.org, then close this terminal, open a new one in the same folder and try again (START-HERE.md, step 8B).`);
+if (major < 22 || (major === 22 && minor < 18) || (major === 23 && minor < 6)) {
+  console.error(`This site needs Node.js 22.18 or newer${major === 23 ? ' (in version 23, 23.6 or newer)' : ''}, and this terminal has Node.js ${process.versions.node}. Install Node.js 24, or the newest LTS version, from nodejs.org, then close this terminal, open a new one in the same folder and try again (START-HERE.md, step 8B).`);
   process.exit(1);
 }
 const { validateConfig, configWarnings, parseJsonc, readPageFor, readPageKeys, readPageTitle, pageSettings, pageSettingProblems, unquotedColonProblems, RESERVED_PAGES } = await import('../src/lib/validate.ts');
@@ -91,7 +92,7 @@ if (fromWrangler) {
       console.error(`Nothing was published from this build, because a newer publish is on its way. The ${moved.branch} branch has moved on to commit ${moved.tip.slice(0, 7)} since this build of ${moved.building.slice(0, 7)} started, and Cloudflare builds that newer commit too. Publishing this older one now could replace it. Nothing needs fixing: under your Worker's Deployments, check that the build of ${moved.tip.slice(0, 7)} finishes.`);
       endBuild();
     }
-    if (moved?.unread) console.warn(`Warning: GitHub's ${moved.branch} branch couldn't be read from Cloudflare's copy of the repository, so nothing checked that this build is of its newest commit. The build goes on. If two merges into ${moved.branch} landed minutes apart, check under your Worker's Deployments that the newest one is the one live.`);
+    if (moved?.unread) console.warn(loudly(`GitHub's ${moved.branch} branch couldn't be read from Cloudflare's copy of the repository, so nothing checked that this build is of its newest commit. The build goes on. If two merges into ${moved.branch} landed minutes apart, check under your Worker's Deployments that the newest one is the one live.`));
   }
   // Cloudflare's GitHub deploys and `npm run deploy` ran every other check before the build.
   if (ci || process.env.npm_lifecycle_event === 'deploy') process.exit(0);
@@ -123,10 +124,31 @@ const pages = (existsSync(pagesDir) ? readdirSync(pagesDir) : []).filter((f) => 
   return { slug: f.replace(/\.md$/, ''), for: readPageFor(head), keys: readPageKeys(head), title: readPageTitle(head) };
 });
 
+// The site shows only the files right inside content/pages whose names end in .md, in lowercase
+// (src/lib/pages.ts). A page saved as our-story.md.txt, as Notepad does, or as things.MD, x.markdown, or with no
+// ending, as GitHub's website allows, would pass every check and never appear. A name that starts with a dot,
+// like a Mac's .DS_Store, belongs to the computer, not to the site.
+const notPages = [];
+for (const f of existsSync(pagesDir) ? readdirSync(pagesDir) : []) {
+  if (f.startsWith('.') || f.endsWith('.md')) continue;
+  let folder = false;
+  try {
+    folder = statSync(join(pagesDir, f)).isDirectory();
+  } catch {
+    // A file that can't be looked at is still named as one.
+  }
+  const stem = f.replace(/\.(txt|text|rtf)$/i, '').replace(/\.(md|markdown|mdown|mkd)$/i, '');
+  notPages.push(folder
+    ? `content/pages/${f} is a folder, and the site shows only the pages right inside content/pages, so nothing in it appears. Move its pages up into content/pages (guides/07-pages.md).`
+    : `content/pages/${f} doesn't appear on the site, because only files whose names end in .md, in lowercase, are pages. If it's a page, rename it to ${stem || 'its-name'}.md. If it isn't, move it out of content/pages (guides/07-pages.md).`);
+}
+
 const problems = validateConfig(config, themes, pages);
 for (const [f, text] of Object.entries(pageText)) problems.push(...pageSettingProblems(basename(f, '.md'), pageSettings(text) ?? ''));
 problems.push(...await settingsMistakes());
-const warnings = configWarnings(config, pages);
+const warnings = [...configWarnings(config, pages), ...notPages];
+/** Warnings that a safety check couldn't run on a Cloudflare build, printed last, in a box (loudly). */
+const loud = [];
 
 // A link to a page that was renamed or deleted, like [gifts](/gifts/) once gifts.md is gone, shows guests
 // the page-not-found page. The site's own addresses, like /rsvp/, and the files in public/ are fine.
@@ -233,7 +255,11 @@ const WAIVERS = {
   ALLOW_UNKNOWN_BRANCH: `the check that Cloudflare says the build is for the ${LIVE_BRANCH} branch`,
   ALLOW_LIVE_NOT_ON_MAIN: `the check that the ${LIVE_BRANCH} branch holds only what main holds`,
 };
-const waiving = Object.keys(WAIVERS).filter((k) => (k === 'KEEP_SAMPLE_WORDS' ? (process.env[k] ?? '').trim() !== '' : process.env[k] === '1'));
+// Typed in Command Prompt as set KEEP_SAMPLE_WORDS="Quillmere", or pasted with its quote marks into Cloudflare's
+// Build variables, the value keeps its quote marks, and a word with them never matches the sample's.
+const QUOTES = /^["'“”‘’]+|["'“”‘’]+$/g;
+const keepWords = (process.env.KEEP_SAMPLE_WORDS ?? '').split(',').map((w) => w.trim().replace(QUOTES, '').trim()).filter(Boolean);
+const waiving = Object.keys(WAIVERS).filter((k) => (k === 'KEEP_SAMPLE_WORDS' ? keepWords.length > 0 : process.env[k] === '1'));
 // These only pass checks a deploy from a computer makes, so on Cloudflare they turn nothing off.
 const COMPUTER_ONLY = ['DEPLOY_OUTSIDE_MAIN', 'DEPLOY_FROM_COMPUTER', 'EXISTING_NAME_CONFIRMED'];
 const onCloudflare = waiving.filter((k) => !COMPUTER_ONLY.includes(k));
@@ -250,7 +276,7 @@ if (deploying) {
   // The demo publishes its passwords and links, so a demo and a real site must never be mistaken for each other.
   if (demo && !DEMO_WORD.test(name ?? '')) problems.push(`${file}: set DEMO_MODE to "false". DEMO_MODE "true" turns a site into the kit's demo, with published passwords and made-up guests. Only the kit's own demo uses it, and its "name" includes the word demo.`);
   if (!demo && DEMO_WORD.test(name ?? '')) problems.push(`${file}: "name" (${name}) includes the word demo, but DEMO_MODE is "false". For your event, pick a name without "demo". Only the kit's own demo uses that word, with DEMO_MODE "true".`);
-  if (dbId !== undefined && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(dbId))) problems.push(`${file}: "database_id" (${dbId || 'empty'}) isn’t a real database id. Paste the id Cloudflare showed when you made the database, or remove the line to let Wrangler make one.`);
+  if (dbId !== undefined && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(dbId))) problems.push(`${file}: "database_id" (${dbId || 'empty'}) isn’t a real database id. Paste the id Cloudflare showed when you made the database${ci ? ', which the D1 page of the Cloudflare dashboard shows too' : ', or remove the line to let Wrangler make one'}.`);
   // Wrangler publishes into whichever account it is signed in to, and the demo must never land in an account
   // that holds a real event (CONTRIBUTING.md). The id is read from the environment, so none is ever committed.
   if (demo && !ACCOUNT_ID.test(process.env.CLOUDFLARE_ACCOUNT_ID ?? '')) problems.push(`A demo deploy needs CLOUDFLARE_ACCOUNT_ID set to the 32-character id of the demo's own Cloudflare account, the one with no real event site in it, so Wrangler can't publish the demo into another account it's signed in to. Set it in this terminal before deploying, and never write it into a file in the repository.`);
@@ -275,13 +301,21 @@ const notReady = [];
 // The kit's own tests check this folder, which holds the sample on purpose. They turn the sample check off with
 // this argument, which a Build variable can't add, where a variable would turn it off for every later build.
 if (!demo && !args.includes('--test-without-sample-check')) {
-  const keep = (process.env.KEEP_SAMPLE_WORDS ?? '').split(',');
   const texts = { 'event.config.ts': configText(config) };
   for (const [f, text] of Object.entries(pageText)) texts[f] = visibleText(text);
   const photosDir = join(root, 'content/photos');
   const photos = existsSync(photosDir) ? readdirSync(photosDir) : [];
-  const found = findSampleLeftovers(texts, { photos, keep });
-  if (deploying && found.length) problems.push(describeLeftovers(found));
+  const found = findSampleLeftovers(texts, { photos, keep: keepWords });
+  if (deploying && found.length) {
+    // The message's example is written the way a Mac or Linux terminal takes it, so where the variable is set
+    // another way, as on Windows or in Cloudflare's dashboard, that way is shown too.
+    const said = describeLeftovers(found);
+    const example = [...said.matchAll(/KEEP_SAMPLE_WORDS="([^"]+)"/g)].at(-1)?.[1];
+    let how = '';
+    if (example && ci) how = ` On Cloudflare, add it under your Worker's Settings, Build, Variables and secrets, with the name KEEP_SAMPLE_WORDS and the value ${example}, with no quote marks.`;
+    else if (example && !/[&|<>^%"]/.test(example)) how = ` To keep ${example.includes(',') ? 'them' : 'it'} for one deploy, run it as ${runWith(['KEEP_SAMPLE_WORDS', example])}.`;
+    problems.push(`${said}${how}`);
+  }
   // A plain check passes a copy that still holds the sample, so it says what a deploy would stop on, and
   // an assistant asked whether the checks passed doesn't report the site as ready.
   if (!deploying) {
@@ -300,8 +334,6 @@ if (!demo && !args.includes('--test-without-sample-check')) {
 // on any branch, because pulling or pushing fixes it and a deploy without that would put an older site back
 // or skip GitHub.
 let gitCopy = true;
-/** The branch this deploy is for: the folder's own, or the one Cloudflare names. */
-let deployBranch;
 /** Why the terminal's Git can't be used, when it can't. */
 let gitProblem;
 const INSTALL_GIT = 'Git isn\'t installed for the terminal, so this folder can\'t be compared with your copy on GitHub. GitHub Desktop keeps its own Git, which the terminal can\'t use. Install Git from git-scm.com, then close this terminal, open a new one in the same folder and deploy again (START-HERE.md, step 8B).';
@@ -329,7 +361,6 @@ if (deploying && !ci) {
   }
   const onMain = branch === 'main';
   if (branch !== undefined && !onMain) stop(`This folder is on the branch "${branch}", not main. A deploy publishes whatever is in this folder, so only main goes live. Merge your change into main, then switch to main (\`git switch main\`, or the Current branch menu in GitHub Desktop) and deploy again.`, `This folder is on the branch "${branch}", not main`);
-  deployBranch = branch;
   // A bare `npx wrangler deploy` publishes the last build, which may have been made on another branch or
   // before changes were undone, so the folder passing these checks says nothing about what goes live.
   // npm run deploy always builds fresh, so it is the way past, and no variable is.
@@ -375,7 +406,6 @@ if (ci) {
   // and a free private repository can't protect a branch. So main never publishes: only a deliberate
   // push or merge to the live branch does, and a build for any other branch stops here.
   const branch = process.env.WORKERS_CI_BRANCH;
-  deployBranch = branch;
   // A staging Worker is a second Worker with its own empty database, so its own branch may publish it.
   const staging = branch === STAGING_BRANCH && STAGING_SUFFIX.test(name ?? '');
   if (!branch && process.env.ALLOW_UNKNOWN_BRANCH === '1') warnings.push(`Cloudflare didn't say which branch this build is for, so the check that only the ${LIVE_BRANCH} branch publishes was skipped, because ALLOW_UNKNOWN_BRANCH is 1.`);
@@ -394,7 +424,7 @@ if (ci) {
     // Cloudflare's copy may hold only the live branch and be unable to fetch main, and stopping there would
     // stop every publish and teach the hosts to waive this check for good. So only a main that was read
     // and doesn't match stops the build.
-    else if (onMain === undefined) warnings.push(`GitHub's main couldn't be read from Cloudflare's copy of the repository, so nothing checked that the ${LIVE_BRANCH} branch holds only what main holds. The build goes on. Make every change on main and publish it by merging main into ${LIVE_BRANCH} (START-HERE.md, step 8A-3).`);
+    else if (onMain === undefined) loud.push(`GitHub's main couldn't be read from Cloudflare's copy of the repository, so nothing checked that the ${LIVE_BRANCH} branch holds only what main holds. The build goes on. Make every change on main and publish it by merging main into ${LIVE_BRANCH} (START-HERE.md, step 8A-3), and check under your Worker's Deployments that what went live is what you merged.`);
   }
 
   // Workers Builds deploys under the Worker name typed in the dashboard, whatever wrangler.jsonc says,
@@ -418,8 +448,8 @@ if (ci) {
 // the branch can't be told, it runs too, so no variable gets past it.
 const staged = [['name', name], ['database_name', dbName]].filter(([, v]) => STAGING_SUFFIX.test(v ?? ''));
 if (staged.length) {
-  const branch = deployBranch || (ci ? process.env.WORKERS_CI_BRANCH : currentBranch());
-  const where = branch ? `the branch "${branch}"` : 'a branch that couldn\'t be told';
+  const { branch, pullRequest } = ci ? { branch: process.env.WORKERS_CI_BRANCH } : folderBranch();
+  const where = pullRequest ?? (branch ? `the branch "${branch}"` : 'a branch that couldn\'t be told');
   if (branch !== STAGING_BRANCH) problems.push(`${file}: ${staged.map(([k, v]) => `"${k}" (${v})`).join(' and ')} ${staged.length === 1 ? 'ends' : 'end'} in -staging, which belongs only to the staging branch, but this ${deploying ? 'deploy' : 'build'} is for ${where}. If the staging branch's ${file} was merged in, put back the "name", "database_name" and "database_id" this branch had before, the ones of your live site's own database. If you picked this name for your live site, pick one that doesn't end in -staging, since that ending is kept for a staging Worker. The staging branch is never merged into main or ${LIVE_BRANCH} (guides/01-setup.md).`);
 }
 
@@ -549,8 +579,21 @@ async function settingsMistakes() {
  * one run instead of staying set in the window for the next deploy.
  */
 function runWith(...variables) {
-  if (process.platform === 'win32') return `\`cmd /c "${variables.map((v) => `set ${v}=1&& `).join('')}npm run deploy"\` (in Command Prompt or PowerShell)`;
-  return `\`${variables.map((v) => `${v}=1 `).join('')}npm run deploy\``;
+  const set = variables.map((v) => (Array.isArray(v) ? v : [v, '1']));
+  // Git Bash, where an AI assistant on Windows often runs its commands, sets MSYSTEM. It takes the Mac and
+  // Linux form, and it may turn the /c of cmd /c into a folder name, so cmd would open and wait instead.
+  if (process.platform === 'win32' && !process.env.MSYSTEM) return `\`cmd /c "${set.map(([k, v]) => `set ${k}=${v}&& `).join('')}npm run deploy"\` (in Command Prompt or PowerShell)`;
+  return `\`${set.map(([k, v]) => `${k}=${/^[\w.,-]+$/.test(v) ? v : `"${v}"`} `).join('')}npm run deploy\`${process.platform === 'win32' ? ' (in Git Bash)' : ''}`;
+}
+
+/**
+ * A warning that a safety check couldn't run on a Cloudflare build, framed so it stands out in a build log of
+ * thousands of lines. The build goes on past them, so a change that check would have stopped may go live,
+ * and the hosts need to see that it wasn't checked.
+ */
+function loudly(text) {
+  const bar = '!'.repeat(72);
+  return `${bar}\n!! READ THIS: one of the site's safety checks couldn't run on this build.\n!! Warning: ${text}\n${bar}`;
 }
 
 /** The command for one stop's way past, noted so a deploy that stops on several can also give one for all. */
@@ -565,6 +608,43 @@ function currentBranch() {
     return git('rev-parse', '--abbrev-ref', 'HEAD');
   } catch {
     return undefined;
+  }
+}
+
+/**
+ * The branch this folder's commit is for, as { branch }, with { pullRequest } describing it when it is GitHub's
+ * check of a pull request, or {} when it can't be told. GitHub checks a pull request on the commit that merging
+ * it would make, and a copy may be checked out at a commit rather than on a branch, so neither is on a branch of
+ * its own. Then the branch is the one a pull request goes into, as GitHub's run names it, or else the one branch
+ * whose newest commit this is.
+ */
+function folderBranch() {
+  const own = currentBranch();
+  if (own && own !== 'HEAD') return { branch: own };
+  const run = process.env;
+  // Only the folder GitHub's run checked out, never a copy made inside the run, like the kit's own tests make.
+  if (run.GITHUB_ACTIONS === 'true' && run.GITHUB_WORKSPACE && samePath(run.GITHUB_WORKSPACE, process.cwd())) {
+    if (run.GITHUB_BASE_REF) return { branch: run.GITHUB_BASE_REF, pullRequest: `a pull request${run.GITHUB_HEAD_REF ? ` from the branch "${run.GITHUB_HEAD_REF}"` : ''} into the branch "${run.GITHUB_BASE_REF}"` };
+    if (run.GITHUB_REF_TYPE === 'branch' && run.GITHUB_REF_NAME) return { branch: run.GITHUB_REF_NAME };
+  }
+  if (own !== 'HEAD') return {};
+  try {
+    const names = new Set(git('for-each-ref', '--points-at', 'HEAD', '--format=%(refname)', 'refs/heads', 'refs/remotes/origin').split('\n')
+      .filter(Boolean).map((r) => r.replace(/^refs\/(?:heads|remotes\/origin)\//, '')).filter((n) => n !== 'HEAD'));
+    // When main and staging are at the same commit, it can't be told which one this is for.
+    return names.size === 1 ? { branch: [...names][0] } : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Whether two paths name the same folder, however each is written. */
+function samePath(a, b) {
+  try {
+    const [x, y] = [realpathSync(a), realpathSync(b)];
+    return process.platform === 'win32' ? x.toLowerCase() === y.toLowerCase() : x === y;
+  } catch {
+    return false;
   }
 }
 
@@ -818,22 +898,52 @@ function lastFetchOfMain(origin, before) {
   return recent[0];
 }
 
+/**
+ * The computer's own Git settings for reaching the internet, like a proxy, the certificates a company or school
+ * network adds, or Windows' own certificate store (http.sslBackend schannel), as the text of a Git settings file.
+ * Without them, Git on such a network can't reach GitHub at all, and every deploy would stop at the privacy check.
+ * Only http settings are kept, and none that signs in: an extra header can carry a token, a cookie file a
+ * signed-in session, and proactiveAuth asks for a password before GitHub has said anything.
+ */
+function networkSettings(cwd) {
+  const SIGNS_IN = new Set(['extraheader', 'cookiefile', 'savecookies', 'proactiveauth']);
+  const quote = (v) => `"${v.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n').replace(/\t/g, '\\t')}"`;
+  let text = '';
+  // The system's settings first, then the user's own, so the user's win, as they do for Git itself.
+  for (const scope of ['--system', '--global']) {
+    const r = spawnSync('git', ['config', scope, '--includes', '-z', '--get-regexp', '^http\\.'], { cwd, encoding: 'utf8', timeout: 15000 });
+    if (r.status !== 0) continue;
+    for (const entry of r.stdout.split('\0').filter(Boolean)) {
+      const cut = entry.indexOf('\n');
+      const key = cut === -1 ? entry : entry.slice(0, cut);
+      const value = cut === -1 ? undefined : entry.slice(cut + 1);
+      // http.<name>, or http.<address>.<name> for one site, where the address may hold dots of its own.
+      const name = key.slice(key.lastIndexOf('.') + 1);
+      const site = key.slice('http.'.length, key.lastIndexOf('.'));
+      if (SIGNS_IN.has(name.toLowerCase()) || !/^[a-z][a-z0-9-]*$/i.test(name)) continue;
+      text += `[http${site ? ` ${quote(site)}` : ''}]\n\t${name}${value === undefined ? '' : ` = ${quote(value)}`}\n`;
+    }
+  }
+  return text;
+}
+
 /** Whether GitHub lists the repository to someone who isn't signed in: public, private or undefined. */
 function listedWithoutSignIn(repo) {
   // The address is built from the owner and name alone, never the copy's own remote, which may carry a
   // sign-in token that would make a private repository look public. The user's Git settings are left out
-  // for the same reason, since a saved sign-in there would do the same.
+  // for the same reason, since a saved sign-in there would do the same, all but the ones for reaching the
+  // internet at all (networkSettings).
   const base = (process.env.GITHUB_GIT_URL || 'https://github.com').replace(/\/$/, '');
   // Settings can also reach Git through the environment, like a token passed as GIT_CONFIG_PARAMETERS, and a
   // saved password in ~/.netrc is read from the home folder, so both are left out too.
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_CONFIG/i.test(k)));
   const home = mkdtempSync(join(tmpdir(), 'repo-check-'));
-  // An empty settings file, not the null device, because some Git builds on Windows can't open the null
+  // A settings file of its own, not the null device, because some Git builds on Windows can't open the null
   // device as a settings file and then never answer, which would stop every Windows deploy.
   const settings = join(home, 'gitconfig');
   let r;
   try {
-    writeFileSync(settings, '');
+    writeFileSync(settings, networkSettings(home));
     r = spawnSync('git', ['-c', 'credential.helper=', 'ls-remote', '--heads', `${base}/${repo}.git`], {
       cwd: home,
       encoding: 'utf8',
@@ -844,8 +954,50 @@ function listedWithoutSignIn(repo) {
     rmSync(home, { recursive: true, force: true });
   }
   if (r.status === 0) return 'public';
-  if (/terminal prompts disabled|could not read Username|Authentication failed|Repository not found/i.test(r.stderr ?? '')) return 'private';
+  if (/Repository not found/i.test(r.stderr ?? '')) return 'private';
+  // A proxy that wants its own password asks for it the same way, and that says nothing about the repository,
+  // so only GitHub's own request to sign in counts.
+  const asked = /(?:could not read (?:Username|Password) for|Authentication failed for) '([^']+)'/i.exec(r.stderr ?? '')?.[1];
+  try {
+    if (asked && new URL(asked).host === new URL(base).host) return 'private';
+  } catch {
+    // Not an address, so not GitHub's.
+  }
   return undefined;
+}
+
+/**
+ * GitHub's API answer for one address, as { status, remaining, body }, where remaining is how many more
+ * questions GitHub will answer this hour. Node's own fetch ignores HTTPS_PROXY, so on a network that reaches the
+ * internet only through a proxy, as at many offices and schools, it never gets an answer. Node goes through the
+ * proxy only when NODE_USE_ENV_PROXY is set as it starts, so there the question is asked from a Node started
+ * that way. A Node too old to know that setting asks directly, as it would with no proxy.
+ */
+async function askApi(url) {
+  const ask = async (address) => {
+    const res = await fetch(address, { headers: { accept: 'application/vnd.github+json', 'user-agent': 'event-site-check' }, signal: AbortSignal.timeout(8000) });
+    const body = res.status === 200 ? await res.json().catch(() => ({})) : {};
+    return { status: res.status, remaining: res.headers.get('x-ratelimit-remaining'), body: { private: body?.private, fork: body?.fork } };
+  };
+  const proxy = url.startsWith('https:') && (process.env.HTTPS_PROXY || process.env.https_proxy);
+  const already = process.env.NODE_USE_ENV_PROXY === '1' || process.execArgv.includes('--use-env-proxy') || /--use-env-proxy/.test(process.env.NODE_OPTIONS ?? '');
+  if (!proxy || already) return ask(url);
+  const code = `const ask = ${ask.toString()};\nprocess.stdout.write(JSON.stringify(await ask(process.argv[1])));`;
+  return new Promise((done, fail) => {
+    const child = spawn(process.execPath, ['--no-warnings', '--input-type=module', '-e', code, url], { env: { ...process.env, NODE_USE_ENV_PROXY: '1' }, stdio: ['ignore', 'pipe', 'ignore'] });
+    let out = '';
+    child.stdout.on('data', (d) => (out += d));
+    const timer = setTimeout(() => child.kill(), 15000);
+    child.on('error', fail);
+    child.on('close', () => {
+      clearTimeout(timer);
+      try {
+        done(JSON.parse(out));
+      } catch {
+        fail(new Error('GitHub couldn\'t be reached through the proxy'));
+      }
+    });
+  });
 }
 
 /**
@@ -877,20 +1029,20 @@ async function repoVisibility() {
   for (let tries = 0; tries < 2; tries++) {
     if (tries) await new Promise((r) => setTimeout(r, 2000));
     try {
-      const res = await fetch(`${api}/repos/${repo}`, { headers: { accept: 'application/vnd.github+json', 'user-agent': 'event-site-check' }, signal: AbortSignal.timeout(8000) });
+      const res = await askApi(`${api}/repos/${repo}`);
       if (res.status === 404 && listed === 'public') return { public: true, repo };
       // GitHub's API answers 404 for a private repository, but so does a proxy or a sign-in page on a
       // public network that blocks GitHub, and Git, which would have told them apart, got no answer either.
       if (res.status === 404) return { unknown: 'GitHub didn\'t say whether this repository is private (Git got no answer, and GitHub\'s API answered 404, which a private repository and a network that blocks GitHub both give)', asked: true, repo };
       if (res.status === 200) {
-        const body = await res.json().catch(() => ({}));
+        const { body } = res;
         if (body.private === true && listed !== 'public') return { repo };
         // Only a signed-in request is told about a private repository, so something on this computer signed
         // in for this check, and Git's answer may have been signed in too.
         if (body.private === true) return { unknown: 'GitHub gave two answers: its API says this repository is private, but Git could list it without a sign-in. Something on this computer may sign in to GitHub on its own, like a coding tool\'s connection or a token in the environment, so there is no way to tell what a stranger would see', asked: true, repo };
         return { public: true, fork: body.fork === true, repo };
       }
-      rateLimited = res.status === 429 || (res.status === 403 && res.headers.get('x-ratelimit-remaining') === '0');
+      rateLimited = res.status === 429 || (res.status === 403 && res.remaining === '0');
       unknown = `GitHub didn't say whether this repository is private (GitHub answered ${res.status})`;
     } catch {
       rateLimited = false;
@@ -903,10 +1055,13 @@ async function repoVisibility() {
 
 if (!summary) for (const w of warnings) console.warn(`Warning: ${w}`);
 if (problems.length) {
+  if (!summary) for (const w of loud) console.warn(loudly(w));
   console.error(`Found ${problems.length} thing${problems.length === 1 ? '' : 's'} to fix:\n${problems.map((p) => `  - ${p}`).join('\n')}`);
   if (!ci && offered.size > 1) console.error(`To pass all ${offered.size} of the checks above that name a variable, on purpose and in one run, run it as ${runWith(...offered)}.`);
   if (fromWrangler) endBuild();
   process.exit(1);
 }
 if (!summary) console.log(`event.config.ts, the pages and ${file} look right.`);
+// Last, so it is what the build's log shows just before Astro's own long output.
+if (!summary) for (const w of loud) console.warn(loudly(w));
 if (notReady.length) console.warn(`Not ready to publish yet. That's expected until your own details replace the sample's, and a deploy stops until they do. Still there: ${notReady.join(', ')} (START-HERE.md, steps 4 and 6).`);

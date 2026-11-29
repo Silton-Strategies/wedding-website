@@ -1,5 +1,7 @@
 <!--
-STOP. Pull requests are public. Anyone on the internet can read them.
+Before you write: if this repository is public, anyone on the internet can
+read this pull request. The kit's own repositories are public. In a family's
+private copy, only the people with access can read it.
 
 Never include real guest names, emails, phone numbers, home addresses,
 personal links or passwords. Not in the code, the docs, a screenshot or

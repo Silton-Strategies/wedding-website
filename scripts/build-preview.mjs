@@ -1,7 +1,7 @@
 // Builds a read-only copy of the kit's sample site, with its made-up guests, as plain HTML files for
 // GitHub Pages. Anyone can then see what guests and hosts see without a server, a sign-in or a database.
 //
-//   node scripts/build-preview.mjs <out-folder> [--base /brit-mitzvah-website/]
+//   node scripts/build-preview.mjs <out-folder> [--base /brit-mitzvah-website/] [--allow-uncommitted]
 //
 // Without --base, the pages are built for the repository's own GitHub Pages address, /<repository name>/,
 // taken from GITHUB_REPOSITORY or else from the origin remote. Pass --base / for a site at the root.
@@ -13,11 +13,16 @@
 //
 // The site is built and run in a throwaway copy of this folder, so this folder's own build, local database
 // and .dev.vars passwords are never read or changed. PORT picks the local port, otherwise a free one is used.
+//
+// The copy takes the folder as it is, so the script refuses to run while Git shows a change that isn't
+// committed, and writes the commit it was built from into the preview. publish-preview.mjs names that
+// commit on the gh-pages branch. --allow-uncommitted builds anyway, for a look on this computer only, and
+// publish-preview.mjs then turns the preview down.
 import { spawn, spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { dirname, join, relative, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -75,6 +80,48 @@ export async function previewRefusals({ config, pages, demoGuests }) {
   const phones = rows.map((r) => r.phone).filter((p) => p && !SAFE_PHONE.test(p));
   if (emails.length || phones.length) why.push(`src/demo/guests.csv holds ${emails.length + phones.length} email address${emails.length + phones.length === 1 ? '' : 'es'} or phone number${emails.length + phones.length === 1 ? '' : 's'} that could belong to a real person. The demo guests use only example.com addresses and 555-01xx numbers.`);
   return why;
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Which commit the preview shows.
+
+/**
+ * The file in the preview folder that names the commit it was built from. publish-preview.mjs reads it and
+ * leaves it off the gh-pages branch, whose commit message names the commit instead.
+ */
+export const PREVIEW_SOURCE = '.preview-source.json';
+
+/**
+ * The commit `dir` is at, or null outside a Git repository or before its first commit, and the paths Git
+ * shows as changed or new there, outside the folder named by `exclude`. Ignored files, like .dev.vars and
+ * the preview itself, don't count, since the copy for the build leaves them out or never shows them.
+ */
+export function sourceState(dir, { exclude } = {}) {
+  const git = (args) => spawnSync('git', args, { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024 });
+  // Git's own words, when it refused for a reason other than there being no repository or no commit yet.
+  const said = (r) => (r.error ? `Git didn't run (${r.error.code ?? r.error.message}).` : /not a git repository/i.test(r.stderr ?? '') ? undefined : (r.stderr ?? '').trim().split('\n')[0] || undefined);
+  const head = git(['rev-parse', '--verify', '-q', 'HEAD^{commit}']);
+  const commit = head.status === 0 && /^[0-9a-f]{40,64}$/.test(head.stdout.trim()) ? head.stdout.trim() : null;
+  if (!commit) return { commit: null, changes: [], git: said(head) };
+  const status = git(['status', '--porcelain', '-z', '--untracked-files=all', '--', '.', ...(exclude ? [`:(exclude)${exclude}`] : [])]);
+  if (status.status !== 0) return { commit: null, changes: [], git: said(status) ?? 'Git couldn\'t list the changes.' };
+  // Each entry is two status letters, a space and a path. A renamed file is followed by its old path.
+  const parts = status.stdout.split('\0').filter(Boolean);
+  const changes = [];
+  for (let i = 0; i < parts.length; i++) {
+    changes.push(parts[i].slice(3));
+    if (/^[RC]/.test(parts[i])) i++;
+  }
+  return { commit, changes };
+}
+
+/** Why a preview can't be made from this state, or an empty list. */
+export function sourceRefusals({ commit, changes, git }) {
+  if (!commit && git) return [`Git couldn't say which commit this folder is at, so the preview couldn't name the commit it shows. Git said: ${git}`];
+  if (!commit) return ['This folder isn\'t a Git repository with a commit in it, so the preview couldn\'t say which commit it shows.'];
+  if (!changes.length) return [];
+  const shown = changes.slice(0, 5).join(', ') + (changes.length > 5 ? ` and ${changes.length - 5} more` : '');
+  return [`Git shows changes that aren't committed, and the preview would show them under the name of commit ${commit.slice(0, 12)}: ${shown}. Commit them, or put them aside with git stash -u, then run this again.`];
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -222,7 +269,9 @@ export function makeStatic(html, { base = '/', origin, lookup, files, assets = n
   // After the charset line, which a browser looks for first.
   if (/<meta charset[^>]*>/i.test(out)) out = out.replace(/<meta charset[^>]*>/i, (m) => m + head);
   else out = /<head\b[^>]*>/i.test(out) ? out.replace(/<head\b[^>]*>/i, (h) => h + head) : head + out;
-  if (banner) out = /<body\b[^>]*>/i.test(out) ? out.replace(/<body\b[^>]*>/i, (b) => b + banner) : banner + out;
+  // A page's own skip link stays the first thing on it, so a keyboard user's first Tab still jumps past
+  // everything to the page, and checkers still know it as a skip link. The banner comes right after it.
+  if (banner) out = /<body\b[^>]*>/i.test(out) ? out.replace(/(<body\b[^>]*>)((?:\s*<a\b[^>]*\shref="#[^"]*"[^>]*>[\s\S]*?<\/a\s*>)*)/i, (_, b, skips) => b + skips + banner) : banner + out;
   return out;
 }
 
@@ -324,6 +373,8 @@ function originRemote() {
 
 function readArgs(argv) {
   const args = [...argv];
+  const allowUncommitted = args.includes('--allow-uncommitted');
+  if (allowUncommitted) args.splice(args.indexOf('--allow-uncommitted'), 1);
   let base;
   const at = args.indexOf('--base');
   if (at !== -1) {
@@ -333,8 +384,8 @@ function readArgs(argv) {
   }
   const eq = args.findIndex((a) => a.startsWith('--base='));
   if (eq !== -1) base = args.splice(eq, 1)[0].slice(7);
-  if (args.length !== 1 || args[0].startsWith('-')) throw new Error('Usage: node scripts/build-preview.mjs <out-folder> [--base /brit-mitzvah-website/]');
-  return { out: resolve(args[0]), base: base === undefined ? undefined : normalizeBase(base) };
+  if (args.length !== 1 || args[0].startsWith('-')) throw new Error('Usage: node scripts/build-preview.mjs <out-folder> [--base /brit-mitzvah-website/] [--allow-uncommitted]');
+  return { out: resolve(args[0]), base: base === undefined ? undefined : normalizeBase(base), allowUncommitted };
 }
 
 /** The --base given, or else the repository's own GitHub Pages path. */
@@ -366,6 +417,11 @@ async function main() {
   const rel = relative(out, root);
   if (out === root || (rel && !rel.startsWith('..') && !rel.startsWith(sep))) throw new Error('The out folder must not be the site\'s own folder or one around it.');
   if (existsSync(out) && readdirSync(out).length && !existsSync(join(out, '.nojekyll'))) throw new Error(`${out} already holds files this script didn't write. Pick a new or empty folder.`);
+  const outInside = relative(root, out);
+  const source = sourceState(root, { exclude: outInside && !outInside.startsWith('..') && !isAbsolute(outInside) ? outInside.split(sep).join('/') : undefined });
+  const dirty = sourceRefusals(source);
+  if (dirty.length && !args.allowUncommitted) throw new Error(`Nothing was built. ${dirty.join(' ')}\nTo build anyway, only to look at on this computer, add --allow-uncommitted. A preview built that way can't be published.`);
+  if (dirty.length) console.log(`Building anyway, as --allow-uncommitted asks. ${dirty.join(' ')} This preview can't be published.`);
 
   const slugs = pageFiles.map((f) => f.replace(/\.md$/, ''));
   for (const own of ['home', 'household']) if (slugs.includes(own)) throw new Error(`content/pages/${own}.md has the name the preview uses for its own pages.`);
@@ -531,6 +587,7 @@ async function main() {
       }
     }
     write('.nojekyll', '');
+    write(PREVIEW_SOURCE, `${JSON.stringify({ commit: source.commit, uncommitted: dirty.length > 0 })}\n`);
 
     // 6. A last look for anyone's address that isn't made up.
     for (const file of written.filter((f) => /\.(html|ics|css)$/.test(f))) {

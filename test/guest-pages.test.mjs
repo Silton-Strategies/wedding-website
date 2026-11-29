@@ -9,7 +9,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { satteri } from '@astrojs/markdown-satteri';
 import astroConfig from '../astro.config.mjs';
-import { kitWorkspace } from './support/sample-shape.mjs';
+import { kitVariants, kitWorkspace, variantsDir } from './support/sample-shape.mjs';
 import { theEvent } from './support/event-words.mjs';
 import { atTime, noonOn } from './support/clock.mjs';
 
@@ -20,8 +20,7 @@ test('a note to the hosts in a page never reaches the page a guest is sent', asy
   for (const i of astroConfig.integrations ?? []) await i.hooks['astro:config:setup']?.({ config: { markdown: { processor } } });
   const renderer = await processor.createRenderer({});
   const dirs = [fileURLToPath(new URL('../content/pages/', import.meta.url))];
-  const variants = fileURLToPath(new URL('../../variants/', import.meta.url));
-  if (existsSync(variants)) for (const kit of readdirSync(variants)) dirs.push(`${variants}${kit}/content/pages/`);
+  for (const kit of kitVariants) dirs.push(`${variantsDir}${kit}/content/pages/`);
   // A page with nothing but a note, so the check runs even on a site with no pages, or none with a note.
   const bodies = [['a page with only a note', '<!-- Hosts: a note of our own -->\n']];
   // GitHub drops the pages folder once its last page is deleted.

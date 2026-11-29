@@ -60,9 +60,10 @@ export const GET: APIRoute = async ({ params }) => {
         // Someone on the guest list who also replied with the shared password would be counted twice.
         const from = o.onList ? `Shared password reply, same email or phone as ${o.onList} on the guest list, so check it isn't counted twice` : 'Shared password reply, not on the guest list';
         // The guest typed their name in one box, so it goes whole under first, where a place card reads it as typed.
-        // Splitting it at a space would guess wrong for names written family name first.
+        // Splitting it at a space would guess wrong for names written family name first. The reply names only the
+        // guest who sent it, so the others in the group are that guest's guests, and no two place cards read alike.
         if (!o.attending || !group.length) rows.push(['', o.name, from, '', o.attending ? 'yes' : 'no', '', '']);
-        else group.forEach((who, i) => rows.push(['', o.name, group.length > 1 ? `${from} (${i + 1} of ${group.length})` : from, who, 'yes', i === 0 ? o.access_note : '', '']));
+        else group.forEach((who, i) => rows.push(['', i === 0 ? o.name : `${o.name}’s guest`, group.length > 1 ? `${from} (${i + 1} of ${group.length})` : from, who, 'yes', i === 0 ? o.access_note : '', '']));
       }
     }
   } else if (kind === 'open') {

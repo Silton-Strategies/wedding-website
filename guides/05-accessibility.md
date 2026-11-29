@@ -15,7 +15,7 @@ Accessibility means a site works for people with different abilities and devices
 - **Focus rings.** A clear outline shows which item the keyboard is on, in a color from your theme.
 - **Large touch targets.** Buttons, links in the menu, yes and no choices and the plus and minus buttons are at least 44 pixels tall, so they're easy to tap.
 - **Reduced motion.** If a guest has asked their phone or computer for less motion, the site uses none.
-- **Clear form errors.** If a reply is missing an answer, the site says exactly what's missing, marks each open question and moves to it. Screen readers announce the message out loud.
+- **Clear form errors.** If a reply is missing an answer, the site says exactly what's missing, marks each open question in words, like "(needs an answer)", not by color alone, and moves to it. Screen readers announce the message out loud.
 - **Readable sizes.** On the guest pages, reading text starts at about 17 pixels and small print never goes below about 15 pixels. Text grows when a guest zooms in or sets large text. The frames around the cards stop growing at their usual size, so large text keeps room on a phone, and the very large names on the sign-in page and the home page stop growing at the width of the screen, so each word has room on its line.
 - **Real labels.** Every question has a label a screen reader can read, and each group of yes and no choices is named after the person and the event.
 - **A contrast check** for every theme color. See [guide 4](04-design-and-themes.md).

@@ -26,7 +26,7 @@ import type { Person } from '../lib/db';
 
 const session = Astro.locals.session!;
 let view = await visibleFor(Astro.locals);
-const open = await rsvpOpen();
+let open = await rsvpOpen();
 let missing: string[] = [];
 let saved = false;
 let limited = false;
@@ -68,6 +68,15 @@ const justSaved = (value: string, to: string) => {
 // A reply sent after replies closed is never saved, so the page says so instead of only saying they're closed.
 let unsaved = Astro.request.method === 'POST' && !open && session.r !== 'admin';
 if (unsaved) Astro.response.status = 409;
+/** What a guest sent after replies closed, shown back to them as plain text so they can send it to the hosts another way. */
+let unsent: FormData | null = unsaved ? await Astro.request.formData().catch(() => null) : null;
+// Replies closed while the form was being sent, so nothing was saved and the page says so, as above.
+const closedOnSend = (form: FormData) => {
+  open = false;
+  unsaved = true;
+  unsent = form;
+  Astro.response.status = 409;
+};
 
 if (Astro.request.method === 'POST' && open && session.r !== 'admin') {
   posted = await Astro.request.formData().catch(() => new FormData());
@@ -86,11 +95,10 @@ if (Astro.request.method === 'POST' && open && session.r !== 'admin') {
     at = invalid;
     if (result.stale && took) await giveBackReplySave(household.id);
     if (result.limited) { limited = true; Astro.response.status = 429; }
-    // A fresh page says that replies have closed.
-    if (result.stale === 'closed') return Astro.redirect('/rsvp/?unsaved=1', 303);
+    if (result.stale === 'closed') closedOnSend(posted);
     // Someone else saved first. The page shows their newer reply and keeps what this guest typed in the
     // form, now tied to the newer version, so sending it again replaces the newer reply knowingly.
-    if (result.stale === 'changed') {
+    else if (result.stale === 'changed') {
       changed = true;
       Astro.response.status = 409;
       Astro.locals.visible = undefined;
@@ -107,32 +115,33 @@ if (Astro.request.method === 'POST' && open && session.r !== 'admin') {
     const attempt = checked.missing.length ? null : await openReplyTry(Astro.request);
     const result = attempt ? await saveOpenReply(posted, attempt.allowed, session.i) : checked;
     if (attempt && !result.created) await attempt.giveBack();
-    // Replies closed while the form was being filled in, so nothing was saved. A fresh page says so.
-    if (result.stale === 'closed') return Astro.redirect('/rsvp/?unsaved=1', 303);
-    missing = result.missing;
-    invalid = result.invalid ?? [];
-    at = result.at ?? [];
-    limited = !!result.limited;
-    siteFull = attempt?.refused?.siteWide ? (attempt.refused.soon ? 'soon' : 'today') : null;
-    if (limited) Astro.response.status = 429;
-    // Showing the thank-you on a fresh page means a refresh can't send the same reply twice.
-    else if (!missing.length) {
-      const said = posted.get('attending') === 'no' ? 'no' : 'yes';
-      // A guest can change their reply from anywhere only with an email or a whole phone number. Without one,
-      // or with a shorter number, like one typed without its area code, a newer reply surely counts in its place
-      // only when it comes from the same browser with the same name (markLatest), so the thank-you says that.
-      const reachable = !!(clean(posted.get('email')) || phoneMatchesAlone(clean(posted.get('phone'))));
-      if (session.i && !isDemo()) Astro.cookies.set(repliedCookie.name, repliedValue(session.i, reachable), { ...repliedCookie.options, expires: new Date(session.exp) });
-      // The thank-you repeats how many are coming, the need and the note, as a household's does. A cookie
-      // holds about 4 KB, so very long words are only said to be saved.
-      const form = posted;
-      const num = (name: string) => Math.max(0, Math.floor(Number(form.get(name)) || 0));
-      const words: Sent = said === 'yes'
-        ? { a: num('adults'), c: site.rsvp.askChildren ? num('children') : 0, n: accessNote(posted), t: clean(posted.get('note'), MAX.text) || null }
-        : { a: 0, c: 0, n: null, t: clean(posted.get('note'), MAX.text) || null };
-      const kept = encodeURIComponent(JSON.stringify(words)).length > 3000 ? { ...words, n: words.n ? true : null, t: words.t ? true : null } : words;
-      Astro.cookies.set(sentName, JSON.stringify(kept), { ...flashOptions, maxAge: 300 });
-      return justSaved(reachable ? said : `${said}-unreachable`, `/rsvp/?thanks=${said}`);
+    if (result.stale === 'closed') closedOnSend(posted);
+    else {
+      missing = result.missing;
+      invalid = result.invalid ?? [];
+      at = result.at ?? [];
+      limited = !!result.limited;
+      siteFull = attempt?.refused?.siteWide ? (attempt.refused.soon ? 'soon' : 'today') : null;
+      if (limited) Astro.response.status = 429;
+      // Showing the thank-you on a fresh page means a refresh can't send the same reply twice.
+      else if (!missing.length) {
+        const said = posted.get('attending') === 'no' ? 'no' : 'yes';
+        // A guest can change their reply from anywhere only with an email or a whole phone number. Without one,
+        // or with a shorter number, like one typed without its area code, a newer reply surely counts in its place
+        // only when it comes from the same browser with the same name (markLatest), so the thank-you says that.
+        const reachable = !!(clean(posted.get('email')) || phoneMatchesAlone(clean(posted.get('phone'))));
+        if (session.i && !isDemo()) Astro.cookies.set(repliedCookie.name, repliedValue(session.i, reachable), { ...repliedCookie.options, expires: new Date(session.exp) });
+        // The thank-you repeats how many are coming, the need and the note, as a household's does. A cookie
+        // holds about 4 KB, so very long words are only said to be saved.
+        const form = posted;
+        const num = (name: string) => Math.max(0, Math.floor(Number(form.get(name)) || 0));
+        const words: Sent = said === 'yes'
+          ? { a: num('adults'), c: site.rsvp.askChildren ? num('children') : 0, n: accessNote(posted), t: clean(posted.get('note'), MAX.text) || null }
+          : { a: 0, c: 0, n: null, t: clean(posted.get('note'), MAX.text) || null };
+        const kept = encodeURIComponent(JSON.stringify(words)).length > 3000 ? { ...words, n: words.n ? true : null, t: words.t ? true : null } : words;
+        Astro.cookies.set(sentName, JSON.stringify(kept), { ...flashOptions, maxAge: 300 });
+        return justSaved(reachable ? said : `${said}-unreachable`, `/rsvp/?thanks=${said}`);
+      }
     }
   }
   if (missing.length) Astro.response.status = 400;
@@ -219,7 +228,7 @@ const errorFor = (field: string) => {
   if (field.startsWith('a:') || field.startsWith('bring:') || field === 'attending') return 'Choose yes or no.';
   if (field === 'name') return 'Enter your name.';
   if (field === 'email' && missing.includes('a full email address')) return 'Enter a full email address, like name@example.com.';
-  if (field === 'phone' && missing.includes('a full phone number')) return 'Enter a whole phone number, with its area code, or leave it blank.';
+  if (field === 'phone' && missing.includes('a full phone number')) return 'Enter the whole phone number, or leave it blank.';
   const top = /^a (?:whole number from 0 to|number up to) (\d+)/.exec(what)?.[1];
   const group = /:(adults|children)$/.exec(field)?.[1];
   if (field.startsWith('n:') && top) return `Choose a ${what.startsWith('a whole') ? 'whole ' : ''}number from 0 to ${top}.`;
@@ -234,6 +243,41 @@ const savedAccess = preview ? (posted ? accessNote(posted) : null) : household?.
 const savedNote = preview ? (posted ? clean(posted.get('note'), MAX.text) || null : null) : household?.note ?? null;
 // Named nameOf, since the template's `who` is the list of people invited to an event.
 const nameOf = (p: Person) => nameIn(p, listed);
+/**
+ * The answers a guest sent after replies closed, line by line as plain text. Nothing was saved, so they can
+ * copy these into a message to the hosts instead of typing them again.
+ */
+const unsentLines = ((form: FormData | null): string[] => {
+  if (!form) return [];
+  const said = (v: FormDataEntryValue | null) => (v === 'yes' ? 'Yes' : v === 'no' ? 'No' : '');
+  const need = form.get('access') || clean(form.get('access_detail')) ? `Dietary or accessibility need: ${clean(form.get('access_detail'), MAX.text) || 'yes, with no details'}` : '';
+  const note = clean(form.get('note'), MAX.text) ? `Your note: ${clean(form.get('note'), MAX.text)}` : '';
+  if (household) {
+    const answers = eventsWithPeople.flatMap(({ e, who }) => (counted
+      ? countGroups(e.slug, e.title, who).map((g) => {
+        const n = clean(form.get(g.field));
+        return n ? `${n} ${n === '1' ? g.one : g.many}` : '';
+      })
+      : who.map((p) => (said(form.get(`a:${p.id}:${e.slug}`)) ? `${solo ? e.title : `${nameOf(p)}, ${e.title}`}: ${said(form.get(`a:${p.id}:${e.slug}`))}` : ''))));
+    const guests = listed.flatMap((p) => Array.from({ length: p.plus_ones }, (_, i) => (form.get(`bring:${p.id}:${i + 1}`) === 'yes'
+      ? `${solo ? 'Your' : `${nameOf(p)}’s`} ${guestOwn(i + 1)}: ${clean(form.get(`plus:${p.id}:${i + 1}`), MAX.guestName) || 'name not given yet'}` : '')));
+    return [...answers, ...guests, need, note].filter(Boolean);
+  }
+  if (!openRsvpEvent) return [];
+  const coming = said(form.get('attending'));
+  const count = (name: string, one: string, many: string) => {
+    const n = clean(form.get(name));
+    return n && n !== '0' ? `${n} ${n === '1' ? one : many}` : '';
+  };
+  const people = coming === 'Yes' ? joinNames([count('adults', site.rsvp.askChildren ? 'adult' : 'person', site.rsvp.askChildren ? 'adults' : 'people'), site.rsvp.askChildren ? count('children', 'child', 'children') : ''].filter(Boolean)) : '';
+  return [
+    coming && `${openRsvpEvent.title}: ${coming}${people ? `, ${people}` : ''}`,
+    clean(form.get('name'), MAX.name) && `Name: ${clean(form.get('name'), MAX.name)}`,
+    clean(form.get('email'), MAX.email) && `Email: ${clean(form.get('email'), MAX.email)}`,
+    clean(form.get('phone'), MAX.phone) && `Phone: ${clean(form.get('phone'), MAX.phone)}`,
+    coming === 'Yes' ? need : '', note,
+  ].filter(Boolean);
+})(unsaved ? unsent : null);
 // Who answered last, named in the line above the form. Replies saved before the site kept the person's id
 // match by first name, and only when that name fits one person. "Who is answering?" is never chosen ahead,
 // so whoever fills in the form says who they are, and a change isn't credited to the last person who answered.
@@ -297,6 +341,13 @@ const reach = await readContact();
           </div>
         )}
         {household && !hasReply && listed.length > 0 && <p>We don’t have a reply from {solo ? 'you' : 'your household'}.</p>}
+        {unsentLines.length > 0 && (
+          <div class="saved-reply">
+            <h2 class="heading">What you sent</h2>
+            <p>It wasn’t saved, so here it is to copy into a message to us.</p>
+            <ul class="summary typed">{unsentLines.map((l) => <li>{l}</li>)}</ul>
+          </div>
+        )}
       </div>
     )}
 
@@ -515,31 +566,48 @@ const reach = await readContact();
   // Buttons that only work with JavaScript stay hidden until now, so nothing on the page does nothing.
   document.querySelectorAll('[data-js]').forEach((el) => { el.hidden = false; });
 
-  // A question left open gets a panel and a spoken "(needs an answer)" on its legend. A number box is marked itself.
+  // A question left open gets a panel, a "!" and the same short words the server puts under it, which a screen
+  // reader hears with the question. A legend also gets a spoken "(needs an answer)". A number box is marked itself.
+  const showError = (f, words, { cls, styledAs, place, describes }) => {
+    let msg = f.querySelector('[data-error]');
+    if (!msg) {
+      msg = document.createElement('p');
+      // The page's styles are scoped to each component's own elements, so the new message takes the mark of the
+      // element it is styled beside, as an attribute or a class, whichever the build uses.
+      for (const a of styledAs.attributes) if (a.name.startsWith('data-astro-cid')) msg.setAttribute(a.name, '');
+      msg.className = [cls, ...[...styledAs.classList].filter((c) => c.startsWith('astro-'))].join(' ');
+      msg.id = `${describes.id}-error`;
+      msg.dataset.error = '';
+      place(msg);
+      describes.setAttribute('aria-describedby', [msg.id, describes.getAttribute('aria-describedby')].filter(Boolean).join(' '));
+    }
+    if (msg.textContent !== words) msg.textContent = words;
+  };
   // A number box with a number over its limit was answered, so it says what to change, as the server does,
   // instead of being counted as a question nobody answered.
   const countError = (f) => {
     const input = f.querySelector('input');
-    if (!input.value.trim()) return;
-    const words = `Choose a ${Number.isInteger(Number(input.value)) ? '' : 'whole '}number from 0 to ${input.max}.`;
-    let msg = f.querySelector('[data-error]');
-    if (!msg) {
-      msg = document.createElement('p');
-      // The page's styles are scoped to its own elements, so the new message takes the same mark, as an
-      // attribute or a class, whichever the build uses.
-      for (const a of input.attributes) if (a.name.startsWith('data-astro-cid')) msg.setAttribute(a.name, '');
-      msg.className = ['counter__error', ...[...input.classList].filter((c) => c.startsWith('astro-'))].join(' ');
-      msg.id = `${input.id}-error`;
-      msg.dataset.error = '';
-      f.querySelector('.counter__row').before(msg);
-      input.setAttribute('aria-describedby', [msg.id, input.getAttribute('aria-describedby')].filter(Boolean).join(' '));
-    }
-    if (msg.textContent !== words) msg.textContent = words;
+    const group = /:(adults|children)$/.exec(input.name)?.[1];
+    const words = !input.value.trim()
+      ? group ? `Enter how many ${group} are coming. Enter 0 if none of them can make it.` : 'Enter how many are coming. Enter 0 if no one can make it.'
+      : `Choose a ${Number.isInteger(Number(input.value)) ? '' : 'whole '}number from 0 to ${input.max}.`;
+    showError(f, words, { cls: 'counter__error', styledAs: input, place: (m) => f.querySelector('.counter__row').before(m), describes: input });
   };
-  const mark = (f) => {
+  // `explain` is false for a question marked only because it's new since the household replied, which the
+  // message above the form already names, so nothing reads as an error before the guest has sent anything.
+  const mark = (f, explain = true) => {
     f.classList.add('field--missing');
-    if (f.matches('.count-field')) { f.querySelector('input').setAttribute('aria-invalid', 'true'); countError(f); }
-    else { f.setAttribute('aria-invalid', 'true'); const flag = f.querySelector('[data-flag]'); if (flag) flag.hidden = false; }
+    if (f.matches('.count-field')) {
+      f.querySelector('input').setAttribute('aria-invalid', 'true');
+      if (explain) countError(f);
+    } else {
+      f.setAttribute('aria-invalid', 'true');
+      const flag = f.querySelector('[data-flag]');
+      if (flag) flag.hidden = false;
+      const legend = f.querySelector('legend');
+      const words = f.querySelector('input[type=radio]')?.name === 'by' ? 'Choose who is answering.' : 'Choose yes or no.';
+      if (explain && legend) showError(f, words, { cls: 'field__error', styledAs: legend, place: (m) => legend.after(m), describes: f });
+    }
   };
   // The message the server put under a question goes once it's answered, and nothing points to it any more.
   const unmark = (f) => {
@@ -610,7 +678,7 @@ const reach = await readContact();
       counts.forEach((i) => {
         const f = i.closest('.count-field');
         if (!isOpenCount(i)) unmark(f);
-        else if (f.classList.contains('field--missing')) countError(f);
+        else if (f.classList.contains('field--missing') && (i.value.trim() || f.querySelector('[data-error]'))) countError(f);
       });
       // The reminder above Send keeps count as questions are answered, and goes once none is left. It is
       // read out when Send is pressed, so it changes quietly here instead of speaking at every answer.
@@ -687,7 +755,7 @@ const reach = await readContact();
   // The questions new since the last reply are marked too, each one the message above the form links to.
   document.querySelectorAll('[data-new] a[href^="#"]').forEach((a) => {
     const f = document.getElementById(a.getAttribute('href').slice(1))?.closest('.count-field, fieldset.field');
-    if (f && !f.closest('[hidden]') && stillOpen(f)) mark(f);
+    if (f && !f.closest('[hidden]') && stillOpen(f)) mark(f, false);
   });
   if (err && err.hasAttribute('data-missing')) {
     err.closest('form')?.querySelectorAll('[data-count] input').forEach((i) => { if (isOpenCount(i)) mark(i.closest('.count-field')); });

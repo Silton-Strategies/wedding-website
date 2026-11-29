@@ -78,17 +78,20 @@ for (const f of files) {
 
 // 3. Plain files and the code should never hold a guest's email or phone number. The made-up demo guests
 // and the docs use example.com addresses and phone numbers set aside for examples: 555-0100 to 555-0199,
-// in any area code or after any country's own first digits, and the 555 area code, which no real phone has.
-// Any other number with 555 in the middle may be a real one, so it is caught. A number of zeros only is a
-// placeholder. Phone numbers are caught in three styles, with marks between the digits. A mark is a space, a
-// dot, a hyphen, or a dash or space a phone or word processor typed in its place.
+// alone or after a North American area code, with or without the +1 or 1 in front, and the 555 area code,
+// which no real phone has. Those are set aside only in North America. Elsewhere a number that ends in
+// 555 01xx can ring a real home, so it is caught, and so is any other number with 555 in the middle. A
+// number of zeros only is a placeholder. Phone numbers are caught in four styles, with marks between the
+// digits. A mark is a space, a dot, a hyphen, or a dash or space a phone or word processor typed in its place.
 // - The US style, like (555) 010-0100, (555)010-0100, 555 - 010 - 0100 or 5550100100. A US number has an
 //   area code and an exchange that start with 2 to 9, which keeps ids and times written as ten digits from
 //   being taken for one.
 // - The international style that starts with +, like +44 (0)20 7946 0000, with up to two marks between digits.
+// - The same number dialed with 00 or 011 in place of the +, as it is from Europe or North America, like
+//   00 44 20 7946 0000 or 011 44 20 7946 0000.
 // - The way most other countries write a number at home, starting with 0, with 9 to 12 digits in two to five
-//   groups, like 020 7946 0123 in the UK, 054-555-0123 in Israel, 0415 550 123 or (02) 9555 0123 in
-//   Australia, 06 15 55 01 23 in France, or 030 5550123 in Germany. A US ZIP code with its four extra digits,
+//   groups, like 020 7946 0123 in the UK, 05x-xxx-xxxx in Israel, 04xx xxx xxx or (02) xxxx xxxx in
+//   Australia, 06 xx xx xx xx in France, or 030 xxxxxxx in Germany. A US ZIP code with its four extra digits,
 //   like 02134-1234, and a date with a time, like 01.05.2027 10.00, 01.05.27 10.00 or 2027-05-01 09 00, look
 //   the same, so they pass. So do times and dates alone, which have too few digits.
 // Numbers written as digits alone, like 07700900123, look too much like an id or a date to tell apart, so
@@ -102,6 +105,8 @@ for (const f of files) {
 const email = /[A-Z0-9._%+-]+@(?!example\.(?:com|org|net)(?![\w-]|\.\w))[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 const noReply = /^(?:no-?reply|git)@/i;
 const phone = /(?<![\w.])\(?[2-9]\d{2}\)?[ .\-\u00a0\u2010-\u2015\u202f]{0,3}[2-9]\d{2}[ .\-\u00a0\u2010-\u2015\u202f]{0,3}\d{4}(?!\w)|(?<![\w+])\+\d(?:[ ().\-\u00a0\u2010-\u2015\u202f]{0,2}\d){7,14}(?!\d)/g;
+// After the 00 or 011 come a country code, which never starts with 0, and the rest of the number.
+const dialedAbroad = /(?<![\w.+\-\u2010-\u2015/])(?:00|011)[ .\-\u00a0\u2010-\u2015\u202f]{0,2}[1-9](?:[ ().\-\u00a0\u2010-\u2015\u202f]{0,2}\d){7,14}(?!\d|[.,/\-\u2010-\u2015]\d)/g;
 // The first group is the 0 and up to four digits, maybe in brackets. Nothing that continues the number, like
 // another digit after a dot, may follow, so the end of a longer run of digits is never taken alone.
 const homePhone = /(?<![\w.+\-\u2010-\u2015/])(?:\(0\d{1,4}\)|0\d{1,4})(?:[ .\-\u00a0\u2010-\u2015\u202f]{1,3}\d{2,8}){1,4}(?!\w|[.,/\-\u2010-\u2015]\d)/g;
@@ -114,14 +119,23 @@ const homeNumber = (m) => {
   return digits >= 9 && digits <= 12 && !zipPlusFour.test(m) && !dateInside.test(m);
 };
 const example = (m) => {
-  const d = m.replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '');
-  return /^\d{0,5}55501\d\d$/.test(d) || /^555\d{7}$/.test(d) || /^(44)?0?2079460\d{3}$/.test(d);
+  const digits = m.replace(/\D/g, '');
+  // A number dialed from abroad, after a + or the 00 or 011 that stands for it, is North American only when its
+  // country code is 1.
+  const abroad = m.startsWith('+') ? digits : /^0(?:0|11)/.test(m) ? digits.replace(/^0(?:0|11)/, '') : undefined;
+  const home = abroad === undefined ? digits : abroad.startsWith('1') ? abroad.slice(1) : '';
+  return /^(?:[2-9]\d{2})?55501\d\d$/.test(home) || /^555\d{7}$/.test(home) || /^(44)?0?2079460\d{3}$/.test(abroad ?? digits);
 };
 // A meeting ID, a booking's confirmation number or a door code can have as many digits as a phone number.
-// Written just after what it is, like "Zoom meeting ID: 912 345 6789", it is one of those and no guest's
-// number. An area code is part of a phone number, so it doesn't count.
-const labeled = (before) => /(?:\bmeeting\s+(?:id|number)|(?<!\barea\s)\bcode|\bpasscode|\bid|\bconfirmation(?:\s+(?:number|no\.?|code))?)\s*(?:#|no\.?|number)?\s*(?:is\s+)?[:#]?\s*$/i.test(before);
-const phoneMatches = (line) => [...line.matchAll(phone), ...[...line.matchAll(homePhone)].filter((m) => homeNumber(m[0]))];
+// Written just after what it is, like "Zoom meeting ID: 912 345 6789" or "Booking code: 912 345 6789", it is
+// one of those and no guest's number. A word like code or ID alone says less, as in "Gate code: 212-xxx-xxxx
+// (Dana's cell)", so a number after it passes only when its digits are written together, the way a code is
+// typed and a phone number rarely is. An area code is part of a phone number, so it doesn't count.
+const LABEL_END = String.raw`\s*(?:#|no\.?|number)?\s*(?:is\s+)?[:#]?\s*$`;
+const namedLabel = new RegExp(String.raw`(?:\bmeeting\s+(?:id|number)|\bpasscode|\bconfirmation(?:\s+(?:number|no\.?|code))?|\b(?:booking|reservation)\s+(?:code|id|number|no\.?|reference))${LABEL_END}`, 'i');
+const bareLabel = new RegExp(String.raw`(?:(?<!\barea\s)\bcode|\bid)${LABEL_END}`, 'i');
+const labeled = (before, m) => namedLabel.test(before) || (bareLabel.test(before) && /^\d+$/.test(m));
+const phoneMatches = (line) => [...line.matchAll(phone), ...line.matchAll(dialedAbroad), ...[...line.matchAll(homePhone)].filter((m) => homeNumber(m[0]))];
 // Pictures and fonts, which hold no typed words.
 const binary = /\.(png|jpe?g|gif|webp|avif|ico|heic|woff2?|ttf|otf|eot)$/i;
 
@@ -161,7 +175,7 @@ for (const f of files) {
   }
   text.split(/\r?\n/).forEach((line, i) => {
     if ((line.match(email) ?? []).some((m) => !noReply.test(m))) problems.push(`${f}, line ${i + 1}, has an email address. Remove it, or use one at example.com.`);
-    if (phoneMatches(line).some((m) => !example(m[0]) && /[1-9]/.test(m[0]) && !labeled(line.slice(0, m.index)))) problems.push(`${f}, line ${i + 1}, has what looks like a phone number. If it's a guest's, remove it. If it's a place guests may call, like a hotel, link to the place's own website instead, where guests find its number. If it's another kind of number, like a meeting ID or a confirmation number, write what it is just before it, like Meeting ID: or Confirmation number, and the check lets it pass.`);
+    if (phoneMatches(line).some((m) => !example(m[0]) && /[1-9]/.test(m[0]) && !labeled(line.slice(0, m.index), m[0]))) problems.push(`${f}, line ${i + 1}, has what looks like a phone number. If it's a guest's, remove it. If it's a place guests may call, like a hotel, link to the place's own website instead, where guests find its number. If it's another kind of number, like a meeting ID or a confirmation number, write what it is just before it, like Meeting ID: or Confirmation number, and the check lets it pass. After a word like code or ID alone, write the digits together with no spaces or marks between them.`);
   });
 }
 

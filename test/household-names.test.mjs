@@ -36,27 +36,27 @@ test('people who share a last name are named by first names with it, and a famil
   assert.equal(householdName([{ first: '', last: '' }], true, 'H3'), 'Household H3');
 });
 
-test('a name the site once made as "The Lee family" or "The Park and Ellis families" still counts as made', () => {
+test('only the names the site makes count as made, so "The Lee family" a host typed stays as typed', () => {
   const lees = [{ first: 'Ann', last: 'Lee' }, { first: 'Bo', last: 'Lee' }, { first: 'Cy', last: 'Lee' }];
-  assert.ok(madeName('The Lee family', lees, false));
   assert.ok(madeName('Ann, Bo and Cy Lee', lees, false));
-  assert.ok(madeName('The Park and Ellis families', [{ first: 'Ann', last: 'Park' }, { first: 'Bo', last: 'Ellis' }, { first: 'Cy', last: 'Ellis' }], false));
+  assert.ok(!madeName('The Lee family', lees, false));
+  assert.ok(!madeName('The Park and Ellis families', [{ first: 'Ann', last: 'Park' }, { first: 'Bo', last: 'Ellis' }, { first: 'Cy', last: 'Ellis' }], false));
   assert.ok(!madeName('Grandma Ann and family', lees, false));
 });
 
-test('a household saved with an older made name takes the new one on import, and the download leaves it blank', async () => {
+test('a household name like "The Park and Ellis families" is kept through the download and an import', async () => {
   await site();
   const head = ['household_id', 'person_id', 'first', 'last', ...slugs.map(col)].join(',');
   const rows = [['H1', 'H1-1', 'Jamie', 'Park'], ['H1', 'H1-2', 'Morgan', 'Ellis'], ['H1', 'H1-3', 'Sky', 'Ellis']].map((r) => [...r, ...all].join(','));
   const sheet = [head, ...rows].join('\n');
   await importGuests(sheet, origin);
   assert.equal(await nameOf('H1'), 'Jamie, Morgan and Sky');
-  // As a site saved it before the wording changed.
+  // A name a host set that reads like a family name the site could make.
   await db().prepare("UPDATE households SET name = 'The Park and Ellis families' WHERE id = 'H1'").run();
   const download = readSheet(await guestListSheet()).rows.filter((r) => r.cells.household_id === 'H1');
-  assert.ok(download.every((r) => r.cells.household_name === ''), 'the made name isn’t written out as one the host typed');
+  assert.ok(download.every((r) => r.cells.household_name === 'The Park and Ellis families'), 'the name is written out to keep');
   assert.ok(sheetColumns().includes('household_name'));
-  // A sheet without the household_name column lets the made name follow the people.
+  // A sheet without the household_name column keeps it too.
   await importGuests(sheet, origin);
-  assert.equal(await nameOf('H1'), 'Jamie, Morgan and Sky');
+  assert.equal(await nameOf('H1'), 'The Park and Ellis families');
 });

@@ -544,10 +544,11 @@ export const GUEST_ALL_PER_WINDOW = 30;
 /** Wrong guest passwords one IPv6 /48 may add to the cap across everyone in ten minutes. */
 export const GUEST_PER_NETWORK = 10;
 /**
- * Guests on one venue, hotel or phone network share an address. Each right sign-in from that
- * network today gives it a little more room for typos, up to a limit. A stranger can't earn that
- * room without the password, and one prankster using up a network's tries before anyone signs in
- * still holds it up, so the message points guests to their personal links.
+ * Guests on one venue, hotel or phone network share an address. Each right sign-in today from the same
+ * visitor, one IPv4 address or one IPv6 /64, gives that visitor a little more room for typos, in ten
+ * minutes and in the day, up to a limit. Sign-ins elsewhere in the same /48 don't add to it. A
+ * stranger can't earn that room without the password, and one prankster using up a network's tries
+ * before anyone signs in still holds it up, so the message points guests to their personal links.
  */
 const GUEST_ROOM_PER_SIGN_IN = 3;
 const GUEST_PER_VISITOR_MOST = 60;
@@ -770,8 +771,13 @@ export async function openReplyTry(request: Request): Promise<Try> {
  * gets 60 a day, and everyone together 60 in each ten minutes. That is at most 8,640 counted misses a
  * day across everyone. D1 counts a written row for the table and for each of its indexes, so a miss that
  * starts a new count writes 3 rows and one that adds to a count writes 1, about 4 in all for a miss from a
- * fresh address. So strangers with many addresses can use about 35,000 of the free plan's 100,000 daily
- * writes this way, about a third. A miss the cap refuses writes nothing.
+ * fresh address. The daily cleanup (`clearOldCounts`) later deletes each new count, one more written row.
+ * So strangers with thousands of addresses can use about 35,000 of the free plan's 100,000 daily writes
+ * this way, or about 44,000 with the cleanup. A miss the cap refuses writes nothing.
+ * The password doors take far fewer addresses to cost more. One machine moving through the /64s of five
+ * IPv6 /48s keeps both password caps across everyone full all day, about 110,000 written rows, or about
+ * 140,000 with the cleanup. That alone is past the free allowance, which is why guide 1 says to use
+ * Workers Paid from the first guest list import until after the event.
  */
 export const LINK_MISSES_PER_NETWORK_DAY = 60;
 export const LINK_MISSES_ALL_PER_WINDOW = 60;
@@ -844,8 +850,11 @@ export async function giveBackOpenReplies(sentAt: string[]): Promise<void> {
   }).length;
   const all = await resolveBucket('open-rsvp:all');
   // Every password's count across everyone is named "open-rsvp:all:" and that password's mark, and ";" comes right after ":".
+  // The "+" before day keeps SQLite off the index on day, which on a day strangers flood the doors holds
+  // tens of thousands of counts. Looked up by name instead, it reads only those few password counts, so a
+  // host removing junk replies one by one doesn't use up the free plan's daily reads.
   const take = `UPDATE attempts SET count = MAX(0, count - ?) WHERE bucket = ? AND day = ?
-    AND NOT EXISTS (SELECT 1 FROM attempts WHERE bucket >= 'open-rsvp:all:' AND bucket < 'open-rsvp:all;' AND bucket <> ? AND day = ? AND count > 0)`;
+    AND NOT EXISTS (SELECT 1 FROM attempts WHERE bucket >= 'open-rsvp:all:' AND bucket < 'open-rsvp:all;' AND bucket <> ? AND +day = ? AND count > 0)`;
   const steps = [
     ...(sentToday ? [d.prepare(take).bind(sentToday, all, day, all, day)] : []),
     ...(sentThisBlock ? [d.prepare(take).bind(sentThisBlock, all, block, all, block)] : []),

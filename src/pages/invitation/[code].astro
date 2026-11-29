@@ -28,7 +28,10 @@ if (Astro.request.method === 'POST') {
   if (h) {
     // The demo's links are public, so the demo keeps its made-up "opened" times as they are. Only the
     // first open is written, so a link opened over and over doesn't use up the database's daily writes.
-    if (!isDemo() && !asHost) await db().prepare("UPDATE households SET opened_at = datetime('now') WHERE id = ? AND opened_at IS NULL").bind(h.id).run();
+    // The code is checked again here, because the hosts may make a new link between the lookup and this
+    // step. The new link starts as not opened, and the old one mustn't mark it opened. Its sign-in ends
+    // at the next page anyway, because each page checks the session against the household's current link.
+    if (!isDemo() && !asHost) await db().prepare("UPDATE households SET opened_at = datetime('now') WHERE id = ? AND opened_at IS NULL AND code_hash = ?").bind(h.id, hash).run();
     await startSession(Astro.cookies, Astro.url, 'household', h.id, hash);
     // Opening a real link clears old counts, as guides/09-privacy-and-after.md says: this visitor's wrong
     // links from earlier days at once, and everyone's counts more than three days old once a day. Today's

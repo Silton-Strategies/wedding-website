@@ -9,13 +9,14 @@
  *   for:     a list of event slugs. Only guests invited to one of them see the page. Leave out for everyone.
  *   livestream: true adds the livestream link at the end of the page
  */
-import type { AstroComponentFactory } from 'astro/runtime/server/index.js';
+import type { MarkdownInstance } from 'astro';
 import { missingTitle, pageNameProblem, switchMessage } from './validate';
 
-export interface PageMeta { title: string; label?: string; menu?: string; order?: number; for?: string[]; livestream?: boolean }
-export interface ContentPage { slug: string; meta: PageMeta; Content: AstroComponentFactory }
+export type PageMeta = { title: string; label?: string; menu?: string; order?: number; for?: string[]; livestream?: boolean };
+type PageFile = MarkdownInstance<PageMeta>;
+export interface ContentPage { slug: string; meta: PageMeta; Content: PageFile['Content'] }
 
-const files = import.meta.glob<{ frontmatter: PageMeta; Content: AstroComponentFactory }>('../../content/pages/*.md', { eager: true });
+const files = import.meta.glob<PageFile>('../../content/pages/*.md', { eager: true });
 
 export const pages: ContentPage[] = Object.entries(files)
   .map(([path, mod]) => {

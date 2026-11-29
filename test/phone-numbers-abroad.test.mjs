@@ -51,8 +51,8 @@ test('a number written at home, starting with 0, is caught in the common ways ea
   }
 });
 
-test('the made-up numbers the kit uses abroad pass, as 555-01xx does at home', () => {
-  const r = run([`Call ${join3('054', '555', '0123', '-')}, ${join3('0415', '550', '123')}, ${join3('020', '7946', '0123')} or 06 15 55 01 23.`]);
+test('London\'s 020 7946 0xxx, set aside for drama and examples, passes, as 555-01xx does at home', () => {
+  const r = run([`Call ${join3('020', '7946', '0123')}.`]);
   assert.equal(r.code, 0, r.out);
 });
 

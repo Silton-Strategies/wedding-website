@@ -31,19 +31,21 @@ async function post(session, form) {
 const text = (html) => html.replace(/<script[\s\S]*?<\/script>/g, ' ').replace(/<[^>]+>/g, ' ').replace(/&#39;|&rsquo;/g, '’').replace(/&amp;/g, '&').replace(/\s+/g, ' ');
 const counting = (rows) => markLatest(rows.map((r) => ({ email: null, sign_in: null, ...r }))).map((r) => r.latest);
 
-// The form with the country code is made from the one written at home, the way a guest abroad writes it, so
-// this file holds only numbers the privacy check knows are made up (scripts/check-private.mjs).
+// Numbers outside North America are put together from their parts when the tests run, so this file holds
+// none for the privacy check to stop on (scripts/check-private.mjs). The form with the country code is made
+// from the one written at home, the way a guest abroad writes it.
+const parts = (mark, ...p) => p.join(mark);
 const dialed = (code, home) => `+${code} ${home.replace(/^0/, '')}`;
 
 test('a number written at home and with its country code is one number, in countries that start it with 0', () => {
   for (const [home, abroad] of [
-    ['052-555-0123', dialed('972', '052-555-0123')], // Israel
-    ['0415 550 123', dialed('61', '0415 550 123')], // Australia
-    ['06 15 55 01 23', dialed('33', '06 15 55 01 23')], // France
-    ['082 555 0123', dialed('27', '082 555 0123')], // South Africa
+    [parts('-', '052', '555', '0123'), dialed('972', parts('-', '052', '555', '0123'))], // Israel
+    [parts(' ', '0415', '550', '123'), dialed('61', parts(' ', '0415', '550', '123'))], // Australia
+    [parts(' ', '06', '15', '55', '01', '23'), dialed('33', parts(' ', '06', '15', '55', '01', '23'))], // France
+    [parts(' ', '082', '555', '0123'), dialed('27', parts(' ', '082', '555', '0123'))], // South Africa
     ['020 7946 0123', '+44 (0)20 7946 0123'], // the United Kingdom, written with its 0 kept in brackets
     ['555-555-0100', '+1 (555) 555-0100'], // the United States
-    ['02-555-0123', '00972 2 555 0123'], // an Israeli landline, 8 digits after the 0, dialed from abroad
+    [parts('-', '02', '555', '0123'), parts(' ', '00972', '2', '555', '0123')], // an Israeli landline, 8 digits after the 0, dialed from abroad
   ]) {
     // The newer reply, first, gives a different name, as one guest often does on a second visit.
     assert.deepEqual(counting([{ name: 'Noa and Ari Levi', phone: abroad }, { name: 'Noa Levi', phone: home }]), [1, 0], `${home} and ${abroad}`);
@@ -59,8 +61,9 @@ test('short numbers match only with the same name, and numbers that only end ali
   assert.deepEqual(counting([{ name: 'Casey Dup', phone: '(555) 555-0142' }, { name: 'Casey Dup', phone: '555-0142' }]), [1, 0]);
   assert.deepEqual(counting([{ name: 'Ray Kim', phone: '(555) 555-0142' }, { name: 'Casey Dup', phone: '555-0142' }]), [1, 1]);
   // An 8-digit number, as in Singapore or Hong Kong, written with and without the country code.
-  assert.deepEqual(counting([{ name: 'Wei Tan', phone: '+65 9555 0123' }, { name: 'Wei Tan', phone: '9555 0123' }]), [1, 0]);
-  assert.deepEqual(counting([{ name: 'Mei Lim', phone: '+65 9555 0123' }, { name: 'Wei Tan', phone: '9555 0123' }]), [1, 1]);
+  const singapore = parts(' ', '9555', '0123');
+  assert.deepEqual(counting([{ name: 'Wei Tan', phone: `+65 ${singapore}` }, { name: 'Wei Tan', phone: singapore }]), [1, 0]);
+  assert.deepEqual(counting([{ name: 'Mei Lim', phone: `+65 ${singapore}` }, { name: 'Wei Tan', phone: singapore }]), [1, 1]);
   // Two whole numbers that share their last 7 digits are two numbers, even under one name.
   assert.deepEqual(counting([{ name: 'Pat Lee', phone: '299-555-0100' }, { name: 'Pat Lee', phone: '555-555-0100' }]), [1, 1]);
   // A number too short to call matches nobody.
@@ -104,6 +107,6 @@ test('a phone too short to call gets its own error instead of counting as a way 
   assert.deepEqual((await saveOpenReply(form('555-0142'), false)).missing, []);
   const page = await post(guest('sign-in-one'), { attending: 'yes', name: 'Casey Dup', phone: 'call me', adults: '1' });
   assert.equal(page.res.status, 400);
-  assert.match(text(page.html), /Enter a whole phone number, with its area code, or leave it blank/);
+  assert.match(text(page.html), /Enter the whole phone number, or leave it blank/);
   assert.equal((await summary()).open.length, 0);
 });

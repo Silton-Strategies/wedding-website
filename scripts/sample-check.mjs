@@ -105,7 +105,9 @@ export const visibleText = (markdown) => markdown.replace(/<!--[\s\S]*?(-->|$)/g
  * could read from it. `keep` lists words the hosts chose to keep, as KEEP_SAMPLE_WORDS gives them.
  */
 export function findSampleLeftovers(texts, { photos = [], keep = [] } = {}) {
-  const kept = new Set(keep.map((k) => k.trim().toLowerCase()).filter(Boolean));
+  // Command Prompt keeps the quote marks in set KEEP_SAMPLE_WORDS="Quillmere", and a value pasted into
+  // Cloudflare's Build variables keeps any it was copied with, so they are taken off each word.
+  const kept = new Set(keep.map((k) => k.trim().replace(/^["'\u2018\u2019\u201c\u201d]+|["'\u2018\u2019\u201c\u201d]+$/g, '').trim().toLowerCase()).filter(Boolean));
   const found = [];
   const marked = Object.entries(texts).filter(([, text]) => flagged(text)).map(([file]) => file);
   if (marked.length) found.push({ word: SAMPLE_FLAG, where: marked });

@@ -168,7 +168,8 @@ test('a household sees its saved reply after replies close', async () => {
   if (second) assert.equal(lines[1].text, 'Pat');
   // The page tells the household its change wasn't saved and shows this summary while replies are closed.
   const page = readFileSync(new URL('../src/pages/rsvp.astro', import.meta.url), 'utf8');
-  assert.match(page, /'\/rsvp\/\?unsaved=1'/);
+  assert.match(page, /if \(result\.stale === 'closed'\) closedOnSend\(posted\)/);
+  assert.match(page, /Astro\.response\.status = 409/);
   assert.match(page, /your change wasn’t saved/);
   assert.match(page, /\{!open && session\.r !== 'admin' && \([\s\S]*?summaryLines\.map/);
 });

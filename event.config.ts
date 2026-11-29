@@ -49,6 +49,10 @@ export default {
       maps: false,
       // Sample promises: chairs for everyone, and a garden seat for anyone who comes early. Keep only what
       // your venue has confirmed, and say the same in content/pages/faq.md.
+      // Guests invited to the ceremony alone leave as the reception begins. That reads best when the
+      // reception is somewhere else or hours later. Here it follows at the same venue, so many guests
+      // would feel sent away. Invite them to both, or keep ceremony-only invitations to a courtesy few,
+      // like coworkers.
       note: 'Outdoors in the garden, with chairs for everyone. Please arrive 15 minutes early to find a seat.',
     },
     {

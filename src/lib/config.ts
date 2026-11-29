@@ -77,7 +77,7 @@ export interface EventConfig {
    * optional too, a name in any script shown under that, like { text: '하늘', lang: 'ko' }.
    */
   hero: { before: string; name: string; hebrewName?: string; otherName?: OtherName; after: string };
-  /** Who is hosting, as you'd sign a note. Used in "Only ___ see your answers." */
+  /** Who is hosting, as you'd sign a note. The RSVP form says "Your answers go to ___." */
   hosts: string;
   /** Who guests should contact if something is wrong, like "Dana or Chris". */
   contact: string;

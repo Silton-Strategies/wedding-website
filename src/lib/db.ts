@@ -114,7 +114,7 @@ async function missingColumns(): Promise<typeof ADDED_COLUMNS> {
 }
 
 async function missingParts(): Promise<{ columns: typeof ADDED_COLUMNS; indexes: typeof ADDED_INDEXES }> {
-  const { results } = await env.DB.prepare("SELECT type, name, sql FROM sqlite_master WHERE type IN ('table', 'index')").all<{ type: string; name: string; sql: string }>();
+  const { results } = await db().prepare("SELECT type, name, sql FROM sqlite_master WHERE type IN ('table', 'index')").all<{ type: string; name: string; sql: string }>();
   const tables = new Map(results.filter((t) => t.type === 'table').map((t) => [t.name, columnsIn(t.sql ?? '')]));
   const indexes = new Set(results.filter((t) => t.type === 'index').map((t) => t.name));
   return {
@@ -126,10 +126,10 @@ async function missingParts(): Promise<{ columns: typeof ADDED_COLUMNS; indexes:
 async function upgrade(): Promise<void> {
   const { columns: missing, indexes } = await missingParts();
   // IF NOT EXISTS, so two copies of the site waking at once can both run it.
-  for (const x of indexes) await env.DB.prepare(x.sql).run();
+  for (const x of indexes) await db().prepare(x.sql).run();
   for (const c of missing) {
     try {
-      await env.DB.prepare(`ALTER TABLE ${c.table} ADD COLUMN ${c.column} ${c.type}`).run();
+      await db().prepare(`ALTER TABLE ${c.table} ADD COLUMN ${c.column} ${c.type}`).run();
     } catch (err) {
       // Two copies of the site can wake at once on an older database and both add the same column.
       // If the other copy added it first, this one's failure is harmless.
@@ -137,15 +137,56 @@ async function upgrade(): Promise<void> {
     }
   }
   if (missing.length) {
-    await env.DB.prepare("INSERT INTO settings (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(String(SCHEMA_VERSION)).run();
+    await db().prepare("INSERT INTO settings (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(String(SCHEMA_VERSION)).run();
   }
 }
 
 // Kept for each database binding, so a test that swaps in a fresh database starts over.
 const ready = new WeakMap<D1Database, Promise<void>>();
 
+/**
+ * How long one database call may take. Cloudflare's database calls have no time limit of their own and wait
+ * as long as the database is out of reach, so without this a guest's page would spin until Cloudflare gives
+ * up on it, instead of showing the site's error page. A normal call takes a small part of a second, and a
+ * long guest list's Apply is saved in parts that each get this long.
+ */
+const DB_WAIT_MS = 10_000;
+const waited = <T>(p: Promise<T>): Promise<T> => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`The database didn’t answer within ${DB_WAIT_MS / 1000} seconds.`)), DB_WAIT_MS);
+  });
+  return Promise.race([p, late]).finally(() => clearTimeout(timer));
+};
+/** The statement Cloudflare made, behind each one handed out, because a batch takes only its own statements. */
+const own = new WeakMap<object, D1PreparedStatement>();
+const timedStatement = (s: D1PreparedStatement): D1PreparedStatement => {
+  const t = {
+    bind: (...values: unknown[]) => timedStatement(s.bind(...values)),
+    first: (column?: string) => waited(column === undefined ? s.first() : s.first(column)),
+    all: () => waited(s.all()),
+    run: () => waited(s.run()),
+    raw: (options?: { columnNames?: boolean }) => waited(s.raw(options as { columnNames: true })),
+  } as unknown as D1PreparedStatement;
+  own.set(t, s);
+  return t;
+};
+const timedDbs = new WeakMap<D1Database, D1Database>();
+const timed = (DB: D1Database): D1Database => {
+  let t = timedDbs.get(DB);
+  if (!t) {
+    t = {
+      prepare: (sql: string) => timedStatement(DB.prepare(sql)),
+      batch: (list: D1PreparedStatement[]) => waited(DB.batch(list.map((x) => own.get(x) ?? x))),
+      exec: (sql: string) => waited(DB.exec(sql)),
+    } as unknown as D1Database;
+    timedDbs.set(DB, t);
+  }
+  return t;
+};
+
 export function db(): D1Database {
-  return env.DB;
+  return timed(env.DB);
 }
 
 /**
@@ -176,33 +217,59 @@ export const SITE_NAME: string = siteName;
  * The mark lives in the database itself, so a changed setting or a new version of the Worker can't
  * point the wrong kind of site at it.
  */
+const wantedPurpose = () => (env.DEMO_MODE === 'true' ? 'demo' : 'event');
+/** The error for a database marked for the other kind of site, or nothing when the mark is missing or right. */
+function wrongPurpose(mark: string | undefined): SiteSetupError | null {
+  const wanted = wantedPurpose();
+  if (mark === undefined || mark === wanted) return null;
+  return wanted === 'demo'
+    ? new SiteSetupError('DEMO_MODE is "true", but this database belongs to a real event. Set DEMO_MODE to "false", or give the demo its own Worker and database.',
+      "This demo is connected to a real event's database, so it stopped before showing anything.")
+    : new SiteSetupError('This database was made for demo mode, so its sample passwords and links would still open it. Make a new D1 database for your event and put its id in wrangler.jsonc. If this is the local database on your own computer, from trying the demo with DEMO_MODE set to "true", delete the .wrangler/state folder in the site\'s folder instead, and the site makes a new, empty local database the next time it starts.',
+      "This site is connected to the demo's database, so it stopped before showing anything.");
+}
+/** The error for a database another Worker first used, or nothing when it is this site's or not marked yet. */
+function wrongOwner(owner: string | undefined): SiteSetupError | null {
+  if (!SITE_NAME || owner === undefined || owner === SITE_NAME) return null;
+  return new SiteSetupError(`This database belongs to the site "${owner}", but this Worker is "${SITE_NAME}". Give this site its own D1 database and put its id in wrangler.jsonc. If you renamed the Worker on purpose and want to keep this guest list, see guides/01-setup.md, "If something goes wrong".`,
+    'This site is connected to a database that belongs to another site, so it stopped before showing anything.');
+}
+
+/**
+ * The same two checks, made only by reading, before the site adds any table. A database id pasted from
+ * another site would otherwise get this site's empty tables before the checks turned it away.
+ */
+async function checkBeforeTables(): Promise<void> {
+  const settings = await db().prepare("SELECT 1 AS found FROM sqlite_master WHERE type = 'table' AND name = 'settings'").first<{ found: number }>();
+  if (!settings) return;
+  const { results } = await db().prepare("SELECT key, value FROM settings WHERE key IN ('purpose', 'site_name')").all<{ key: string; value: string }>();
+  const mark = (key: string) => results.find((r) => r.key === key)?.value;
+  const err = wrongPurpose(mark('purpose')) ?? wrongOwner(mark('site_name'));
+  if (err) throw err;
+}
+
 async function checkPurpose(): Promise<void> {
-  const wanted = env.DEMO_MODE === 'true' ? 'demo' : 'event';
-  const row = await env.DB.prepare("SELECT value FROM settings WHERE key = 'purpose'").first<{ value: string }>();
-  if (row && row.value !== wanted) {
-    throw wanted === 'demo'
-      ? new SiteSetupError('DEMO_MODE is "true", but this database belongs to a real event. Set DEMO_MODE to "false", or give the demo its own Worker and database.',
-        "This demo is connected to a real event's database, so it stopped before showing anything.")
-      : new SiteSetupError('This database was made for demo mode, so its sample passwords and links would still open it. Make a new D1 database for your event and put its id in wrangler.jsonc. If this is the local database on your own computer, from trying the demo with DEMO_MODE set to "true", delete the .wrangler/state folder in the site\'s folder instead, and the site makes a new, empty local database the next time it starts.',
-        "This site is connected to the demo's database, so it stopped before showing anything.");
-  }
+  const wanted = wantedPurpose();
+  const row = await db().prepare("SELECT value FROM settings WHERE key = 'purpose'").first<{ value: string }>();
+  const wrong = wrongPurpose(row?.value);
+  if (wrong) throw wrong;
   if (row) return;
   if (wanted === 'demo') {
     // A database with anything in it may already be someone's guest list, even without a purpose mark.
-    const [a, b, c, d] = await env.DB.batch([
-      env.DB.prepare('SELECT COUNT(*) AS n FROM households'),
-      env.DB.prepare('SELECT COUNT(*) AS n FROM open_replies'),
-      env.DB.prepare('SELECT COUNT(*) AS n FROM people'),
-      env.DB.prepare("SELECT COUNT(*) AS n FROM settings WHERE key LIKE 'address:%'"),
+    const [a, b, c, d] = await db().batch([
+      db().prepare('SELECT COUNT(*) AS n FROM households'),
+      db().prepare('SELECT COUNT(*) AS n FROM open_replies'),
+      db().prepare('SELECT COUNT(*) AS n FROM people'),
+      db().prepare("SELECT COUNT(*) AS n FROM settings WHERE key LIKE 'address:%'"),
     ]);
     if ([a, b, c, d].some((r) => ((r.results[0] as { n: number })?.n ?? 0) > 0)) {
       throw new SiteSetupError('DEMO_MODE is "true", but this database already holds guests, replies or addresses. Give the demo its own Worker and database.',
         'This demo is connected to a database that already holds guests, so it stopped before showing anything.');
     }
   }
-  await env.DB.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('purpose', ?)").bind(wanted).run();
+  await db().prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('purpose', ?)").bind(wanted).run();
   // Two copies of the site starting at once could both get here, so read the mark back.
-  const now = await env.DB.prepare("SELECT value FROM settings WHERE key = 'purpose'").first<{ value: string }>();
+  const now = await db().prepare("SELECT value FROM settings WHERE key = 'purpose'").first<{ value: string }>();
   if (now?.value !== wanted) {
     throw new SiteSetupError('This database was just marked for a different kind of site. Check DEMO_MODE and the database id in wrangler.jsonc.',
       'This site is connected to a database that belongs to another site, so it stopped before showing anything.');
@@ -217,12 +284,10 @@ async function checkPurpose(): Promise<void> {
  */
 async function checkOwner(): Promise<void> {
   if (!SITE_NAME) return;
-  await env.DB.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('site_name', ?)").bind(SITE_NAME).run();
-  const owner = await env.DB.prepare("SELECT value FROM settings WHERE key = 'site_name'").first<{ value: string }>();
-  if (owner && owner.value !== SITE_NAME) {
-    throw new SiteSetupError(`This database belongs to the site "${owner.value}", but this Worker is "${SITE_NAME}". Give this site its own D1 database and put its id in wrangler.jsonc. If you renamed the Worker on purpose and want to keep this guest list, see guides/01-setup.md, "If something goes wrong".`,
-      'This site is connected to a database that belongs to another site, so it stopped before showing anything.');
-  }
+  await db().prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('site_name', ?)").bind(SITE_NAME).run();
+  const owner = await db().prepare("SELECT value FROM settings WHERE key = 'site_name'").first<{ value: string }>();
+  const wrong = wrongOwner(owner?.value);
+  if (wrong) throw wrong;
 }
 
 /** Runs the schema once per Worker instance. Every statement is safe to run again. */
@@ -230,7 +295,8 @@ export function ensureSchema(): Promise<void> {
   const DB = env.DB;
   let p = ready.get(DB);
   if (!p) {
-    p = DB.batch(SCHEMA.map((s) => DB.prepare(s))).then(async () => {
+    p = checkBeforeTables().then(() => db().batch(SCHEMA.map((s) => db().prepare(s)))).then(async () => {
+      // Run again once the tables are there, because they also mark a new database as this site's.
       await checkPurpose();
       await checkOwner();
       // After the checks, so a database that belongs to another site is never changed.

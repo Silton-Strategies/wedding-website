@@ -222,6 +222,9 @@ const listOf = (names: string[]) => (names.length > 20 ? `${names.slice(0, 20).j
        An email still breaks if it's longer than its column. */
     .table-wrap td[data-label='Phone'], .table-wrap .phone { white-space: nowrap; }
     .table-wrap td[data-label='Email'], .table-wrap td[data-label='Contact'] { overflow-wrap: break-word; }
+    /* A reply like "Coming" split across two lines reads as two words, so the Reply column is at least as
+       wide as its longest word. */
+    .table-wrap td[data-label='Reply'] { overflow-wrap: break-word; }
     .panel, form { display: none; }
   }
 </style>

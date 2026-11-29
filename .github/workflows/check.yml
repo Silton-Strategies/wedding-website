@@ -70,7 +70,7 @@ jobs:
           ${{ github.repository == 'Silton-Strategies/brit-mitzvah-website' ||
           github.repository == 'Silton-Strategies/wedding-website' }}
         run: |
-          npm run preview:pages -- --base /x/
+          npm run preview:pages -- --base /x/ --allow-uncommitted
           rm -rf static-preview
       # The guest list import page must never be skipped by .gitignore.
       - run: test -f src/pages/admin/guest-list.astro
@@ -94,9 +94,8 @@ jobs:
       ${{ github.repository == 'Silton-Strategies/brit-mitzvah-website' ||
       github.repository == 'Silton-Strategies/wedding-website' }}
     runs-on: windows-latest
-    # On Windows, npm test builds 2 of the 8 made-up host copies the Linux job builds (test/support/host-shapes.mjs).
-    # With all 8, GitHub's own runs of this job took about 33 minutes, against about 21 for the Linux one, so 75
-    # leaves room for a slower Windows runner.
+    # On Windows, npm test builds 2 of the 9 made-up host copies the Linux job builds (test/support/host-shapes.mjs),
+    # because each one takes far longer there. 75 minutes leaves room for a slower Windows runner.
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -109,4 +108,52 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: node scripts/check-config.mjs
+      - run: npm test
+
+  # Hosts on a Mac build and deploy from their own computer too (START-HERE.md, step 8B), where temporary
+  # folders sit under /private/var and Git may be Apple's own. This runs the kit's own two repositories on macOS
+  # before each release. A family's private copy skips it, because GitHub counts macOS minutes ten times
+  # against a private repository's free allowance.
+  macos:
+    if: >-
+      ${{ github.repository == 'Silton-Strategies/brit-mitzvah-website' ||
+      github.repository == 'Silton-Strategies/wedding-website' }}
+    runs-on: macos-latest
+    # npm test builds all 9 made-up host copies here, as on Linux, on a runner with fewer cores, so this has
+    # the Windows job's room.
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: node scripts/check-config.mjs
+      - run: npm test
+
+  # START-HERE.md sends hosts to nodejs.org for the version marked LTS, which can be newer than the one in
+  # .node-version that the other jobs use. This runs the kit's own two repositories on that newest LTS, so a
+  # Node release that breaks the site shows here first. A family's copy skips it, since it runs the version
+  # its own computer has.
+  newest-lts:
+    if: >-
+      ${{ github.repository == 'Silton-Strategies/brit-mitzvah-website' ||
+      github.repository == 'Silton-Strategies/wedding-website' }}
+    runs-on: ubuntu-latest
+    # The same run as the Linux check job's tests, which take about 21 minutes there.
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: lts/*
+          cache: npm
+      - run: npm ci
+      - run: npm run build
       - run: npm test

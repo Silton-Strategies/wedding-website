@@ -36,7 +36,7 @@ Astro.response.status = 500;
   <Door title="This site isn't ready yet" label="Sorry" name="This site isn't ready yet">
     <p>{setup.shown}</p>
     {local
-      ? <p>If you're the host, the terminal where the site is running says what to change. On your own computer, deleting the <code>.wrangler/state</code> folder starts the local site over with an empty test database. Nothing was shown or saved.</p>
+      ? <p>If you're the host, the terminal where the site is running says what to change. If your AI assistant started the site, ask it to run <code>npx astro dev logs</code>, which shows the same. On your own computer, deleting the <code>.wrangler/state</code> folder starts the local site over with an empty test database. Nothing was shown or saved.</p>
       : <p>If you're the host, the Worker's logs in the Cloudflare dashboard say what to change: open Workers &amp; Pages, then this site's Worker, then Logs. Nothing was shown or saved.</p>}
   </Door>
 ) : dailyLimit ? (

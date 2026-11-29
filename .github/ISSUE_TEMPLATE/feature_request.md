@@ -5,7 +5,9 @@ labels: enhancement
 ---
 
 <!--
-STOP. This page is public. Anyone on the internet can read it.
+Before you write: if this repository is public, anyone on the internet can
+read this page. The kit's own repositories are public. In a family's private
+copy, only the people with access can read it.
 
 Never paste real guest names, emails, phone numbers, home addresses,
 personal links or passwords here. Use made-up examples instead.

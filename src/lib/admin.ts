@@ -1,7 +1,7 @@
 import { db, type Household, type Person } from './db';
 import { giveBackOpenReplies, randomToken, replaceSigningKey, replySaves, sha256 } from './auth';
 import { site, SLUGS, openRsvpEvent } from './config';
-import { readSheet, planImport, householdRenames, madeName, toCsv, textPhone, unreadablePhone, phoneLostFormat, yes, markLatest, normName, normEmail, phoneDigits, samePhone, placeNumber, type ExistingPerson } from './sheet';
+import { readSheet, planImport, householdRenames, householdName, inNameOrder, lettersLost, madeName, toCsv, textPhone, unreadablePhone, phoneLostFormat, yes, markLatest, normName, normEmail, phoneDigits, samePhone, placeNumber, type ExistingPerson } from './sheet';
 
 export { parseCsv, readSheet, toCsv, householdName } from './sheet';
 
@@ -49,10 +49,14 @@ export async function guestListSheet(): Promise<string> {
     const people = peopleOf.get(hh.id) ?? [];
     if (!people.length) continue;
     // A name the site made from the people is left blank, so it keeps following them when someone is renamed.
-    // It is the name an import would make from these same rows.
-    const made = madeName(hh.name, hh.headcount ? [{ first: '', last: people.find((x) => x.status === 'invited')?.last ?? people[0].last }] : people, !!hh.headcount, hh.id);
+    // It is the name an import would make from these same rows: the ones marked invited, or all of them when
+    // the whole household is off the list. Any other name was typed by the host, and is written out to keep.
+    const listedNow = people.filter((x) => hh.status === 'invited' && x.status === 'invited');
+    const made = madeName(hh.name, hh.headcount ? [{ first: '', last: people.find((x) => x.status === 'invited')?.last ?? people[0].last }] : listedNow.length ? listedNow : people, !!hh.headcount, hh.id);
     const name = made ? '' : hh.name;
     const contact = { household_name: name, email: hh.email ?? '', phone: textPhone(hh.phone), group: hh.grouping ?? '' };
+    // The contact goes on the first row still invited, so deleting the uninvited rows to tidy the sheet keeps it.
+    const contactRow = Math.max(0, people.findIndex((x) => listedNow.includes(x)));
     const row = (vals: Record<string, string>) => sheetColumns().map((c) => vals[c] ?? '');
     if (hh.headcount) {
       // A family listed by size is one row. Its places share their invitations, so the first place gives them.
@@ -70,7 +74,7 @@ export async function guestListSheet(): Promise<string> {
     people.forEach((x, n) => rows.push(row({
       household_id: hh.id, person_id: x.id, first: x.first, last: x.last, adult_or_child: x.is_child ? 'child' : 'adult', ...yn(x.id),
       plus_ones_allowed: String(x.plus_ones), status: hh.status === 'invited' && x.status === 'invited' ? 'invited' : 'uninvited',
-      ...(n === 0 ? contact : { household_name: name }),
+      ...(n === contactRow ? contact : { household_name: name }),
     })));
   }
   return toCsv(rows);
@@ -761,12 +765,27 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
     glued(stmts.slice(householdStart));
   }
 
+  /**
+   * The new names of households the sheet leaves out whose made name still names someone who moved out. They
+   * are saved before the moves, so an Apply that stops between the two still ends with the name the preview
+   * showed: run again, the name no longer matches the people it was made from, so it is left alone.
+   */
+  const renamedOutside = new Map<string, string>();
+  const outsideRenames: D1PreparedStatement[] = [];
   // A household whose people all moved to other households would keep a working link to an empty invitation.
   for (const k of known) {
     if (k.status !== 'invited' || sheetIds.has(k.id)) continue;
     const stays = (listedIn.get(k.id) ?? []).filter((p) => p.status === 'invited' && !movedAway.has(p.id));
     if (stays.length) {
       if (leaving.has(k.id) && answererLeft(k, new Set(stays.map((p) => p.id)))) clearFor(k, new Set(stays.map((p) => p.id)));
+      // A name the host typed stays. One the site made from the people follows the ones still in the household.
+      const listedBefore = (listedIn.get(k.id) ?? []).filter((p) => p.status === 'invited');
+      const nameNow = householdName(inNameOrder(stays), false, k.id);
+      if (leaving.has(k.id) && !k.headcount && nameNow !== k.name && madeName(k.name, listedBefore, false, k.id)) {
+        renamedOutside.set(k.id, nameNow);
+        outsideRenames.push(d.prepare('UPDATE households SET name = ? WHERE id = ? AND name = ?').bind(nameNow, k.id, k.name));
+        result.detailChanges.push({ id: k.id, name: nameNow, changes: [`name from “${k.name}” to “${nameNow}”`] });
+      }
       // A household outside the sheet can still be given a new link when someone moved out of it.
       if (opts.newLinksFor?.includes(k.id)) {
         result.newLinks++;
@@ -787,7 +806,7 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
     const k = byId.get(id);
     const planned = plan.households.find((h) => h.id === id);
     if (!k || k.status !== 'invited' || restartedIds.has(id) || emptiedIds.has(id) || planned?.status === 'uninvited') continue;
-    result.lostPeople.push({ id, name: planned?.name ?? k.name, who: people.map(fullName), noteCleared: cleared.has(id) });
+    result.lostPeople.push({ id, name: planned?.name ?? renamedOutside.get(id) ?? k.name, who: people.map(fullName), noteCleared: cleared.has(id) });
     lostIds.set(id, people.map((p) => p.id));
   }
   // An import that stopped partway may have saved the moves but not shown who still holds a link. Those
@@ -845,6 +864,15 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
   }
 
   const one = (n: number, a: string, b: string) => (n === 1 ? a : b);
+  // A file Excel saved as "CSV (Comma delimited)" reads as plain text with nothing odd in it, except question
+  // marks where a name's letters were. Applying it would greet those guests as "??? ???".
+  const garbled = [...new Map([
+    ...plan.renames.map((r) => [r.from, r.to]),
+    ...plan.households.map((h) => [byId.get(h.id)?.name ?? '', h.name]),
+  ].filter(([from, to]) => from && lettersLost(from, to)).map(([from, to]) => [`${from}\u0000${to}`, [from, to]] as const)).values()];
+  if (garbled.length) {
+    blockers.push(`${garbled.length === 1 ? 'A name comes' : `${garbled.length} names come`} back with question marks where ${garbled.length === 1 ? 'its' : 'their'} letters were, like “${garbled[0][0]}”, which this sheet has as “${garbled[0][1]}”. Excel does that when it saves a sheet as CSV (Comma delimited), which keeps only Western European letters. Save the sheet again as CSV UTF-8 and import that file. In Excel, that’s File, then Save As, then CSV UTF-8 (Comma delimited). If your copy shows the question marks too, download the guest list sheet again and make your changes there.`);
+  }
   // A sheet whose ids a spreadsheet changed, such as 1-1 turned into a date, matches none of the saved people,
   // so most households would start over and every link sent so far would stop working.
   const alreadyListed = plan.households.filter((h) => (listedIn.get(h.id) ?? []).length > 0).length;
@@ -905,7 +933,7 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
   // Kept until every part is saved, so a run that stops partway still names these households next time.
   const lostNow = result.lostPeople.map((h) => ({ id: h.id, name: h.name, who: h.who, ids: lostIds.get(h.id) ?? [] }));
   const setPending = d.prepare(`INSERT INTO settings (key, value) VALUES ('${PENDING_LOST}', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).bind(JSON.stringify(lostNow));
-  const all = [...repairs, ...(lostNow.length ? [setPending] : []), ...renameStmts, ...early, ...stmts];
+  const all = [...repairs, ...(lostNow.length ? [setPending] : []), ...renameStmts, ...early, ...outsideRenames, ...stmts];
   if (lostNow.length || pending.length) all.push(d.prepare(`DELETE FROM settings WHERE key = '${PENDING_LOST}'`));
   if (linkParts.length && opts.markUnshown) {
     result.unshown = `${UNSHOWN}${batch}`;

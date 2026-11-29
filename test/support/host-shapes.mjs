@@ -16,7 +16,10 @@ import { availableParallelism } from 'node:os';
  * - open-rsvp: every optional setting left out, rsvp included, so there is no note box, no question about
  *   children and no event note, and one public event takes replies from the shared password;
  * - late-replies and after-event: "renamed" with the tests' clock moved past the reply-by date, and a
- *   month past the last event, when hosts still publish fixes.
+ *   month past the last event, when hosts still publish fixes;
+ * - staging: "renamed" on the optional staging branch, whose Worker and database names end in -staging
+ *   (guides/01-setup.md), checked and tested as Cloudflare's staging build does it, with the branch's
+ *   name in its variables and the checkout on no branch of its own.
  */
 export const SHAPES = {
   renamed: 'with the sample\'s pages rewritten, one event renamed, one added and no notes to the hosts left',
@@ -27,6 +30,7 @@ export const SHAPES = {
   'open-rsvp': 'with every optional setting left out and the shared password taking replies for one event',
   'late-replies': 'run the day after its reply-by date',
   'after-event': 'run a month after its last event',
+  staging: 'on the staging branch, built and tested as Cloudflare\'s staging build does',
 };
 
 /** The longest one copy took on a busy Linux machine with 4 cores. Two copies there ran out of a 600 s limit. */
@@ -40,7 +44,7 @@ export const CONCURRENCY = 2;
  * shapes differ in their settings, dates and words, which Linux checks the same way. "renamed" rewrites and
  * renames every page and adds an event, as most hosts do, and "minimal" has no content folder at all, so
  * between them they cover a copy full of the host's own files and one with none. They run side by side, in
- * the time of one. With all eight, the whole Windows job took about 33 minutes of its 45.
+ * the time of one, well inside the Windows job's own 75 minutes (.github/workflows/check.yml).
  */
 export const WINDOWS_SHAPES = ['renamed', 'minimal'];
 

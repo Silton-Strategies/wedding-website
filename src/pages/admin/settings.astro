@@ -95,7 +95,7 @@ const savedContact = done ? '' : await contactValue();
     <form method="post" class="form">
       <Field label="How guests can reach you" name="contact" value={contactTyped ?? savedContact} maxlength={CONTACT_MAX} autocomplete="off"
         error={contactError || undefined} autofocus={!!contactError}
-        hint={`One email address or phone number. Guests who are signed in see it wherever the site asks them to get in touch with ${site.contact}. It’s kept in the site’s database, not in your files, and Delete everything removes it. Leave it empty to show only the names.`} />
+        hint={`One email address or phone number. Every guest who is signed in sees it, including anyone with the guest password, wherever the site asks them to get in touch with ${site.contact}. It’s kept in the site’s database, not in your files, and Delete everything removes it. Leave it empty to show only the names.`} />
       <input type="hidden" name="was:contact" value={savedContact} />
       {addresses.map(({ e, value }) => (
         <>

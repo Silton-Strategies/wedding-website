@@ -15,7 +15,14 @@ export const demoCode = (householdId: string) => `demo-${householdId.toLowerCase
 export async function seedDemo() {
   // db.ts has already checked that this database was made for the demo and nothing else.
   if (await getSetting('demo_seeded')) return;
-  await importGuests(guests, 'https://demo.invalid', { codeFor: demoCode });
+  const added = await importGuests(guests, 'https://demo.invalid', { codeFor: demoCode });
+  // The made-up guests are invited by the sample's event names. A copy with events of its own has none of
+  // those columns, so nothing is added. Saying so in the terminal beats a demo whose links all fail, and
+  // leaving demo_seeded unset tries again once the events match.
+  if (added.blockers.length) {
+    console.error(`Demo mode couldn’t add its made-up guests, because they’re written for the sample’s events and this site’s events are different. The demo’s personal links and replies won’t work until they match. The import said: ${added.blockers.join(' ')} To try your own site instead, set DEMO_MODE to "false" in .dev.vars.`);
+    return;
+  }
   const rows = parseCsv(guests);
   const d = db();
   const stmts: D1PreparedStatement[] = [];

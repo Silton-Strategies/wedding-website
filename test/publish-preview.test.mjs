@@ -9,7 +9,7 @@ import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { makeStatic, previewBanner } from '../scripts/build-preview.mjs';
+import { makeStatic, previewBanner, PREVIEW_SOURCE } from '../scripts/build-preview.mjs';
 import { publish } from '../scripts/publish-preview.mjs';
 import { cleanEnv } from './support/site-copy.mjs';
 
@@ -21,6 +21,7 @@ Object.assign(process.env, who);
 let home;
 let repo;
 let origin;
+let built;
 const git = (...args) => {
   const r = spawnSync('git', args, { cwd: repo, encoding: 'utf8' });
   assert.equal(r.status, 0, `git ${args.join(' ')}:\n${r.stderr}`);
@@ -33,7 +34,7 @@ const css = 'body { color: #222; }\r\n';
 /** A folder laid out the way build-preview.mjs writes one. */
 function preview(name, { skip = [], extra = {} } = {}) {
   const dir = join(home, name);
-  const files = { '.nojekyll': '', 'index.html': page, '404.html': page, 'home/index.html': page, '_astro/site.css': css, 'calendar/party.ics': 'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n', ...extra };
+  const files = { '.nojekyll': '', 'index.html': page, '404.html': page, 'home/index.html': page, '_astro/site.css': css, 'calendar/party.ics': 'BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n', [PREVIEW_SOURCE]: `${JSON.stringify({ commit: built, uncommitted: false })}\n`, ...extra };
   for (const [f, text] of Object.entries(files)) {
     if (skip.includes(f)) continue;
     mkdirSync(join(dir, f, '..'), { recursive: true });
@@ -60,6 +61,10 @@ before(() => {
   git('add', '.');
   git('commit', '-q', '-m', 'Start');
   git('remote', 'add', 'origin', origin);
+  // GitHub's main has the commit the previews are built from.
+  built = git('rev-parse', 'HEAD');
+  git('push', '-q', 'origin', 'HEAD:refs/heads/main');
+  git('fetch', '-q', 'origin', '+main:refs/remotes/origin/main');
   // A change the maintainer has staged and one they haven't, which must both still be there afterwards.
   writeFileSync(join(repo, 'README.md'), 'The kit, edited.\n');
   git('add', 'README.md');
@@ -98,7 +103,7 @@ test('run from the command line, it prints the push command and pushes nothing',
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.match(r.stdout, /git push --force origin gh-pages/);
   assert.match(r.stdout, /\.nojekyll included/);
-  assert.equal(spawnSync('git', ['--git-dir', origin, 'branch', '--list'], { encoding: 'utf8' }).stdout.trim(), '');
+  assert.equal(spawnSync('git', ['--git-dir', origin, 'branch', '--list', 'gh-pages'], { encoding: 'utf8' }).stdout.trim(), '');
 });
 
 test('a folder that isn\'t a finished preview is turned down and gh-pages is left as it was', () => {

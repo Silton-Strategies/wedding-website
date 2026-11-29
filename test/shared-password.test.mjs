@@ -168,10 +168,10 @@ test('a shared-password reply sent just as replies closed says it wasn’t saved
   };
   const sent = await render('rsvp', { path: '/rsvp/', method: 'POST', session: guest(), form: { attending: 'yes', name: 'Robin Example', email: 'robin@example.com', adults: '1' } });
   DB.prepare = prepare;
-  assert.equal(sent.res.status, 303);
-  assert.equal(sent.res.headers.get('location'), '/rsvp/?unsaved=1');
+  // The page comes back with what was sent, so nothing is lost on the way to the hosts.
+  assert.equal(sent.res.status, 409);
   assert.equal(count('SELECT COUNT(*) AS n FROM open_replies'), 0);
-  const page = text((await render('rsvp', { path: '/rsvp/?unsaved=1', session: guest() })).html);
+  const page = text(sent.html);
   assert.match(page, /Replies closed before you sent this, so your reply wasn’t saved/);
   assert.doesNotMatch(page, /Thank you|We have your reply/);
 });

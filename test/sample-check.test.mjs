@@ -2,8 +2,9 @@
 // visible note to the hosts could reach guests again, or if a real host's own words were refused.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { readdirSync, readFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+import { kitVariants, kitWorkspace, variantsDir } from './support/sample-shape.mjs';
 import { configText, describeLeftovers, findSampleLeftovers, visibleText, SAMPLE_FLAG, SAMPLE_WORDS, SAMPLE_NAMES } from '../scripts/sample-check.mjs';
 
 const words = (found) => found.map((f) => f.word);
@@ -57,12 +58,12 @@ test('the sample’s own page file is found by its name next to the sample’s o
 // variants folder next to the engine (CONTRIBUTING.md, "How the two kits are made"). There, check that
 // every sample's own config and the pages that name a sample place are caught. A kit's own repository
 // holds one sample, which the other tests cover, so this one is skipped there.
-const variants = fileURLToPath(new URL('../../variants/', import.meta.url));
-test('both kits\' untouched samples are caught', { skip: !existsSync(variants) && 'only in the kit\'s own workspace' }, async () => {
-  for (const kit of readdirSync(variants)) {
-    const { default: config } = await import(pathToFileURL(`${variants}${kit}/event.config.ts`).href);
+test('both kits\' untouched samples are caught', { skip: !kitWorkspace && 'only in the kit\'s own workspace' }, async () => {
+  assert.ok(kitVariants.length >= 2, kitVariants.join(', '));
+  for (const kit of kitVariants) {
+    const { default: config } = await import(pathToFileURL(`${variantsDir}${kit}/event.config.ts`).href);
     assert.ok(findSampleLeftovers({ 'event.config.ts': configText(config) }).length > 0, `${kit} event.config.ts`);
-    const dir = `${variants}${kit}/content/pages/`;
+    const dir = `${variantsDir}${kit}/content/pages/`;
     const texts = Object.fromEntries(readdirSync(dir).map((f) => [f, visibleText(readFileSync(dir + f, 'utf8'))]));
     assert.ok(findSampleLeftovers(texts).length > 0, kit);
     // Every sample file is marked, so none can go live unread.

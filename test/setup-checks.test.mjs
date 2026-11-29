@@ -315,7 +315,7 @@ test('an older Node is told which version to install, before any .ts file is rea
   assert.match(r.out, /This site needs Node\.js 22\.18 or newer, and this terminal has Node\.js 22\.11\.0/);
   assert.doesNotMatch(r.out, /ERR_UNKNOWN_FILE_EXTENSION/);
   const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
-  assert.equal(pkg.engines.node, '>=22.18');
+  assert.equal(pkg.engines.node, '>=22.18 <23 || >=23.6');
 });
 
 test('GitHub\'s check runs once for each pull request commit and stops a run a newer push replaced', () => {

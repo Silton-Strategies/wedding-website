@@ -104,6 +104,18 @@ export const phoneLostFormat = (saved: string | null | undefined, typed: string 
   return /^\d+$/.test(t) && t !== s && !!normPhone(s) && normPhone(s).replace(/^0+/, '') === t.replace(/^0+/, '');
 };
 
+/**
+ * Whether a saved name came back with a question mark where some of its letters were, as Excel writes it when
+ * it saves "CSV (Comma delimited)": that keeps only Western European letters, so "דנה כהן" comes back as
+ * "??? ???". Letters it can't keep may also come back plain, like ł as l, so only those places may differ.
+ */
+export function lettersLost(saved: string, typed: string): boolean {
+  const a = [...saved.normalize('NFC')];
+  const b = [...typed.normalize('NFC')];
+  if (a.length !== b.length) return false;
+  return a.every((c, i) => c === b[i] || /[^\x00-\x7f]/.test(c)) && a.some((c, i) => c !== b[i] && b[i] === '?');
+}
+
 /** A Y in an event column, as people type it. */
 export const yes = (v: string | undefined) => /^(y|yes|1|true|x)$/i.test((v ?? '').trim());
 /** An N in an event column, as people type it. A blank cell means not invited too. */
@@ -137,17 +149,19 @@ export function householdName(members: { first?: string; last?: string }[], fami
 }
 
 /**
- * Whether a saved household name is one the site made from these people, in its own wording or in the older
- * "The Lee family" and "The Park and Ellis families" a guest list saved before may still hold. A name the site
- * made keeps following the people, and is never kept as if the host had typed it.
+ * The people a household's name is made from, in the order of their person_ids. The name follows the ids
+ * rather than the rows, so sorting the sheet by first name doesn't turn "Gus and Di" into "Di and Gus".
  */
-export function madeName(name: string, members: { first?: string; last?: string }[], family: boolean, id = ''): boolean {
-  if (name === householdName(members, family, id)) return true;
-  const people = members.filter((m) => m.first);
-  if (family || people.length < 3) return false;
-  const lasts = [...new Set(people.map((m) => (m.last ?? '').trim()).filter(Boolean))];
-  const list = (names: string[]) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
-  return lasts.length === 1 ? name === `The ${lasts[0]} family` : lasts.length > 1 && name === `The ${list(lasts)} families`;
+const byPersonId = new Intl.Collator('en', { numeric: true });
+export const inNameOrder = <T extends { id?: string }>(people: T[]): T[] => [...people].sort((a, b) => byPersonId.compare(a.id ?? '', b.id ?? ''));
+
+/**
+ * Whether a saved household name is the one the site makes from these people, who should be the ones still
+ * invited. A name the site made keeps following the people, and is never kept as if the host had typed it.
+ * Any other name, like "The Rivera family" typed in household_name, is the host's and stays.
+ */
+export function madeName(name: string, members: { id?: string; first?: string; last?: string }[], family: boolean, id = ''): boolean {
+  return name === householdName(family ? members : inNameOrder(members), family, id);
 }
 
 /** The name of a household the sheet gives no name at all. */
@@ -158,7 +172,18 @@ export const isUnnamedHousehold = (name: string) => /^Household \S+$|^Your house
 /** Names and contacts as people type them differently from one visit to the next. */
 export const normName = (v: string | null | undefined) => (v ?? '').normalize('NFC').trim().toLowerCase().replace(/\s+/g, ' ');
 export const normEmail = (v: string | null | undefined) => (v ?? '').trim().toLowerCase();
-export const normPhone = (v: string | null | undefined) => (v ?? '').replace(/\D/g, '');
+/**
+ * Digits typed in another script, like the Arabic ٠٥٤ or the Persian ۰۹۱۲, as 0 to 9, so a phone number from
+ * a phone set to Arabic or Persian keeps its digits. Unicode puts each script's ten digits in a row from 0 to 9,
+ * so a digit's value is how far it is from the start of its row.
+ */
+const asciiDigits = (s: string) => s.replace(/(?![0-9])\p{Nd}/gu, (d) => {
+  const at = d.codePointAt(0)!;
+  let start = at;
+  while (/\p{Nd}/u.test(String.fromCodePoint(start - 1))) start--;
+  return String((at - start) % 10);
+});
+export const normPhone = (v: string | null | undefined) => asciiDigits(v ?? '').replace(/\D/g, '');
 /**
  * A phone number's digits without the zeros in front, or '' when fewer than 7 are left. A leading 0 is how many
  * countries write a number at home (052 in Israel, 020 in London) and 00 starts an international call, so
@@ -378,6 +403,22 @@ export function planImport(rows: SheetRow[], existing: ExistingPerson[], eventKe
   const blankNames = new Map<string, number[]>();
   type Draft = Omit<PlannedPerson, 'id'> & { id: string | null };
   const drafts = new Map<string, { rows: SheetRow[]; people: Draft[]; family: number | null }>();
+  // A family listed by size is one row. Any other row with its household_id, a second family row or a named
+  // person, leaves the site unsure whether to count the household or name it, and either guess would show a
+  // greeting, a number of places and a guest list sheet that disagree.
+  const listedRows = new Map<string, number[]>();
+  const familyAt = new Map<string, number>();
+  for (const r of rows) {
+    const hid = r.cells.household_id ?? '';
+    if (!hid || (!r.cells.first && !familyRow(r))) continue;
+    listedRows.set(hid, [...(listedRows.get(hid) ?? []), r.row]);
+    if (familyRow(r) && !familyAt.has(hid)) familyAt.set(hid, r.row);
+  }
+  const mixed = new Set([...familyAt.keys()].filter((hid) => listedRows.get(hid)!.length > 1));
+  for (const hid of mixed) {
+    const others = listedRows.get(hid)!.filter((n) => n !== familyAt.get(hid));
+    blockers.push(`Row ${familyAt.get(hid)} lists household ${hid} as a family by its family_size, and ${rowList(others).replace(/^R/, 'r')} ${others.length === 1 ? 'lists' : 'list'} household ${hid} too. A family listed by size is one row with no first name. Keep only that row, or list everyone in household ${hid} by name and leave family_size empty.`);
+  }
 
   for (const r of rows) {
     const c = r.cells;
@@ -387,6 +428,7 @@ export function planImport(rows: SheetRow[], existing: ExistingPerson[], eventKe
       skipped.push(r.row);
       continue;
     }
+    if (mixed.has(hid)) continue;
     const h = drafts.get(hid) ?? { rows: [], people: [], family: null };
     // Only blank or invited counts as invited, so a status like "declined" or "removed" never adds someone by mistake.
     if (!knownStatus(c.status)) oddStatus.push({ row: r.row, value: c.status.trim() });
@@ -404,7 +446,8 @@ export function planImport(rows: SheetRow[], existing: ExistingPerson[], eventKe
       const ids = Array.from({ length: places }, (_, n) => `${prefix}-${n + 1}`);
       const clash = ids.find((id) => claimed.has(id));
       if (clash) {
-        problems.push(`Row ${r.row} lists a family whose numbered places are already used by row ${claimed.get(clash)}, so row ${r.row} was skipped.`);
+        // Skipping the family would take its places off the guest list, with their answers, for one id.
+        blockers.push(`Row ${r.row} lists a family in household ${hid}, which numbers its places ${ids[0]} to ${ids[ids.length - 1]}. But row ${claimed.get(clash)} already uses ${clash} as a person_id. Give that row a person_id nobody has used, or give this family another household_id.`);
         continue;
       }
       // A numbered place can carry the id of someone who has since moved to another household. Taking it
@@ -517,9 +560,11 @@ export function planImport(rows: SheetRow[], existing: ExistingPerson[], eventKe
     }
     const cells = h.rows.map((r) => r.cells);
     const people = h.people as PlannedPerson[];
+    // A made name greets the people still invited, so someone marked uninvited drops out of it.
+    const invited = people.filter((p) => p.status === 'invited');
     households.push({
       id: hid,
-      name: cells.find((m) => m.household_name)?.household_name || householdName(cells, Boolean(h.family), hid),
+      name: cells.find((m) => m.household_name)?.household_name || householdName(h.family ? cells : inNameOrder(invited.length ? invited : people), Boolean(h.family), hid),
       email: absent.includes('email') ? null : cells.find((m) => m.email)?.email ?? '',
       phone: absent.includes('phone') ? null : cells.find((m) => m.phone)?.phone ?? '',
       group: absent.includes('group') ? null : cells.find((m) => m.group)?.group || cells.find((m) => m.side)?.side || '',

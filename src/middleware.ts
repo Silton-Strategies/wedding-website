@@ -56,6 +56,11 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
   }
 
   // A form sent from another website (a trick page that posts to this one) is refused before it is read.
+  // This is the check that counts, so keep it even though astro.config.mjs turns on Astro's own. Astro's
+  // looks only at bodies a form can send, so anything else sent from another site reaches the page. A
+  // request with neither Sec-Fetch-Site nor Origin gets past both checks. That is a program, not a
+  // browser, because current browsers send at least one of them with every form, and the sign-in cookies are
+  // SameSite=Lax, so a browser doesn't attach them to another site's POST anyway.
   if (isForeignPost(ctx.request, url)) return withHeaders(new Response('This form can only be sent from this website.', { status: 403 }), false);
 
   let session: Session | null;

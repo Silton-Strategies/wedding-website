@@ -54,7 +54,7 @@ async function personalize(dir, shape) {
   const sorted = [...config.events].sort(byDate);
   const [first] = sorted;
   const last = sorted.at(-1);
-  const asRenamed = ['renamed', 'late-replies', 'after-event'].includes(shape);
+  const asRenamed = ['renamed', 'late-replies', 'after-event', 'staging'].includes(shape);
   const renamed = asRenamed ? { [first.slug]: 'host-welcome-supper' } : {};
   if (shape === 'minimal') {
     Object.assign(config, { kind: 'other', siteName: 'Our Garden Party', siteNameLines: ['Our Garden', 'Party'], rsvp: {} });
@@ -119,6 +119,25 @@ async function personalize(dir, shape) {
   return { now };
 }
 
+/**
+ * Moves the copy onto the optional staging branch the way guides/01-setup.md has it: a branch of its own
+ * whose wrangler.jsonc names the staging Worker and its own database, both ending in -staging. Cloudflare's
+ * staging build then checks out that branch's commit on no branch of its own and names the branch only in
+ * its variables, which are what it hands the checks and the tests.
+ */
+function toStaging(dir, git, env) {
+  const wrangler = join(dir, 'wrangler.jsonc');
+  let text = readFileSync(wrangler, 'utf8').replace(/("(?:name|database_name)"\s*:\s*)"[^"]*"/g, '$1"spring-celebration-staging"');
+  // Cloudflare's builds can't make the database, so its id is written down first. This one is made up.
+  if (!/"database_id"\s*:/.test(text)) text = text.replace(/("database_name"\s*:\s*"[^"]*")/, '$1, "database_id": "0123abcd-4567-89ab-cdef-0123456789ab"');
+  git('switch', '-q', '-c', 'staging');
+  writeFileSync(wrangler, text);
+  git('commit', '-q', '-am', 'our staging site');
+  git('push', '-q', 'origin', 'staging');
+  git('checkout', '-q', '--detach');
+  return { ...env, WORKERS_CI: '1', WORKERS_CI_BRANCH: 'staging', WRANGLER_CI_OVERRIDE_NAME: 'spring-celebration-staging' };
+}
+
 function run(cmd, args, { cwd, env }) {
   const child = spawn(cmd, args, { cwd, env });
   let out = '';
@@ -145,7 +164,7 @@ async function checkCopy(shape) {
     git('remote', 'add', 'origin', remote);
     git('push', '-q', 'origin', 'main');
 
-    const env = cleanEnv(github.env);
+    const env = shape === 'staging' ? toStaging(dir, git, cleanEnv(github.env)) : cleanEnv(github.env);
     for (const script of ['check-config.mjs', 'check-private.mjs', 'check-contrast.mjs']) {
       const r = await run(process.execPath, [join('scripts', script)], { cwd: dir, env });
       assert.equal(r.code, 0, `${shape}, ${script}:\n${r.out}`);

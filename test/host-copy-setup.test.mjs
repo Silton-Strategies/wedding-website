@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { githubStub } from './support/github-stub.mjs';
-import { copySite, cleanEnv } from './support/site-copy.mjs';
+import { copySite, cleanEnv, liveNames } from './support/site-copy.mjs';
 import { findSampleLeftovers, describeLeftovers, configText, SAMPLE_PHRASES } from '../scripts/sample-check.mjs';
 import { buildChecks } from '../scripts/site-name.mjs';
 
@@ -269,7 +269,12 @@ test('an apostrophe that breaks event.config.ts gets a plain explanation with th
 });
 
 test('a plain check of the untouched sample passes, but says the site isn\'t ready to publish', async () => {
-  const r = await run(process.execPath, [script], { cwd: fileURLToPath(new URL('..', import.meta.url)), sampleCheck: true });
+  // On the staging branch this copy's names end in -staging, which stops the check wherever it can't tell
+  // the branch, and the tests leave out the variables that tell it. The live names stand in there.
+  const own = readFileSync(new URL('../wrangler.jsonc', import.meta.url), 'utf8');
+  const live = join(home, 'live-wrangler.jsonc');
+  if (liveNames(own) !== own) writeFileSync(live, liveNames(own));
+  const r = await run(process.execPath, [script, ...(liveNames(own) === own ? [] : ['--config', live])], { cwd: fileURLToPath(new URL('..', import.meta.url)), sampleCheck: true });
   assert.equal(r.code, 0, r.out);
   const sample = readFileSync(new URL('../wrangler.jsonc', import.meta.url), 'utf8').includes('"my-event-site"');
   // A host's own copy has its own name and words, so only the kit's sample gets the note.
