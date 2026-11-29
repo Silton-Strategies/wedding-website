@@ -6,6 +6,8 @@ menu: Registry
 order: 40
 ---
 
+<!-- Hosts: this page has no for: line, so every signed-in guest sees it, including everyone with only the shared guest password and anyone they pass it on to. If you'd rather only households invited to the reception saw your registry, add the line for: [reception] under order: 40 above. This note doesn't show on the page. -->
+
 Having you there is the best gift. If you'd like to give something, here are a few ideas.
 
 - **[Our honeymoon fund](https://example.com/honeymoon):** we're saving for a trip to the coast.

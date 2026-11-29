@@ -767,8 +767,11 @@ export async function openReplyTry(request: Request): Promise<Try> {
  * Personal-link codes that match no household. A code is 16 random bytes, so no cap is needed against
  * guessing, and a real link is looked up before any of these and never counted, so they never hold up a
  * real guest. They are there because each miss writes to the database: one IPv4 address or IPv6 /48
- * gets 60 a day, and everyone together 60 in each ten minutes, so strangers with many addresses can use
- * less than a fifth of the free plan's daily writes this way. A miss the cap refuses writes nothing.
+ * gets 60 a day, and everyone together 60 in each ten minutes. That is at most 8,640 counted misses a
+ * day across everyone. D1 counts a written row for the table and for each of its indexes, so a miss that
+ * starts a new count writes 3 rows and one that adds to a count writes 1, about 4 in all for a miss from a
+ * fresh address. So strangers with many addresses can use about 35,000 of the free plan's 100,000 daily
+ * writes this way, about a third. A miss the cap refuses writes nothing.
  */
 export const LINK_MISSES_PER_NETWORK_DAY = 60;
 export const LINK_MISSES_ALL_PER_WINDOW = 60;
@@ -823,6 +826,10 @@ export async function resolveBucket(bucket: string): Promise<string> {
  * by the time each was sent: today's count for one sent today, and this ten-minute block's for one sent
  * in it. Earlier days and blocks have already started fresh. Counts per visitor and per network stay,
  * because a reply doesn't record where it came from.
+ * A reply doesn't record which guest password it was sent under either, and each password has its own
+ * counts. So a place goes back only while no other password's count holds a reply for that day or block.
+ * After GUEST_PASSWORD changes partway through a day, removing that day's replies gives nothing back until
+ * the counts start fresh, so the new password never gets more room than its caps allow.
  */
 export async function giveBackOpenReplies(sentAt: string[]): Promise<void> {
   if (isDemo() || !sentAt.length) return;
@@ -836,10 +843,12 @@ export async function giveBackOpenReplies(sentAt: string[]): Promise<void> {
     return !Number.isNaN(at.getTime()) && windowOf(at) === block;
   }).length;
   const all = await resolveBucket('open-rsvp:all');
-  const take = 'UPDATE attempts SET count = MAX(0, count - ?) WHERE bucket = ? AND day = ?';
+  // Every password's count across everyone is named "open-rsvp:all:" and that password's mark, and ";" comes right after ":".
+  const take = `UPDATE attempts SET count = MAX(0, count - ?) WHERE bucket = ? AND day = ?
+    AND NOT EXISTS (SELECT 1 FROM attempts WHERE bucket >= 'open-rsvp:all:' AND bucket < 'open-rsvp:all;' AND bucket <> ? AND day = ? AND count > 0)`;
   const steps = [
-    ...(sentToday ? [d.prepare(take).bind(sentToday, all, day)] : []),
-    ...(sentThisBlock ? [d.prepare(take).bind(sentThisBlock, all, block)] : []),
+    ...(sentToday ? [d.prepare(take).bind(sentToday, all, day, all, day)] : []),
+    ...(sentThisBlock ? [d.prepare(take).bind(sentThisBlock, all, block, all, block)] : []),
   ];
   if (steps.length) await d.batch(steps);
 }

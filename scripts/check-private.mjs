@@ -11,7 +11,14 @@ const walk = (dir, fn) => {
   if (!existsSync(dir)) return;
   for (const name of readdirSync(dir)) {
     const p = join(dir, name);
-    if (statSync(p).isDirectory()) walk(p, fn);
+    let isDir;
+    try {
+      isDir = statSync(p).isDirectory();
+    } catch {
+      // A shortcut whose file is gone holds nothing to read.
+      continue;
+    }
+    if (isDir) walk(p, fn);
     else fn(p, name);
   }
 };
@@ -27,62 +34,134 @@ walk('dist/client', (p, name) => {
 
 // The files in the repository. GitHub's Upload files button ignores .gitignore, so a guest list
 // dropped in that way is in Git even though .gitignore lists it. A new file that isn't added to Git yet is
-// built and can be deployed all the same, so every file .gitignore doesn't leave out is checked too. Without
-// Git, as in a downloaded copy, the site's own folders are checked instead.
-let files;
+// built and can be deployed all the same, so every file .gitignore doesn't leave out is checked too.
+// The folders the site is built from are read straight from the disk as well, whatever Git says, because a
+// setting on the host's own computer, like a global ignore list, can hide a page from Git that the build
+// still publishes. Paths are written with forward slashes, as Git writes them, so the rules below read the
+// same on Windows.
+const BUILT = ['content', 'src', 'public'];
+let listed = [];
 try {
-  files = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 * 1024 * 1024 }).split('\0').filter(Boolean);
+  listed = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 * 1024 * 1024 }).split('\0').filter(Boolean);
 } catch {
-  files = [];
-  // Written with forward slashes, as Git writes them, so the rules below read the same on Windows.
-  for (const dir of ['content', 'src', 'public']) walk(dir, (p) => files.push(p.split(sep).join('/')));
-  if (existsSync('event.config.ts')) files.push('event.config.ts');
+  // Without Git, as in a downloaded copy, the site's own folders below are all there is to check.
 }
+const inGit = new Set(listed);
+// Files a computer adds by itself, like a Mac's folder settings, which hold no words anyone typed.
+const systemFile = /(^|\/)(\.DS_Store|\._[^/]*|Thumbs\.db|desktop\.ini)$/i;
+const onDisk = [];
+for (const dir of BUILT) walk(dir, (p) => onDisk.push(p.split(sep).join('/')));
+if (existsSync('event.config.ts')) onDisk.push('event.config.ts');
+const files = [...new Set([...listed, ...onDisk])].filter((f) => !systemFile.test(f));
+/** How a host gets a file out: from the repository, or, for one Git leaves out, from the folders the site is built from. */
+const takeOut = (f) => (inGit.has(f) ? 'Delete it from the repository.' : `Move it out of the ${f.split('/')[0]}/ folder, which the site is built from.`);
 
 // 2. A guest list belongs in the admin page's import, never in the repository. The made-up demo guests in
-// src/demo/guests.csv are the one exception. A document, a zip file or another archive, like a .tar.gz, can
-// hold a guest list too, as one saved as a PDF or in Word, and the check below can't read inside it. The site
-// never shows one to guests, so nothing is lost by stopping. A file in public/ is stopped above once it is
-// built, as a file anyone could open.
+// src/demo/guests.csv are the one exception. A document, a slide deck, a saved email or contact card, a zip
+// file or another archive, like a .tar.gz, can hold a guest list too, as one saved as a PDF or in Word, and
+// the check below can't read inside most of them. The site never shows one to guests, so nothing is lost by
+// stopping. A file in public/ is stopped above once it is built, as a file anyone could open.
+const SPREADSHEET = /\.(csv|tsv|xls|xlsx|xlsm|xlsb|xlt|xltx|xltm|numbers|ods|ots|fods)$/i;
+const DOCUMENT = /\.(pdf|doc|docx|docm|dot|dotx|dotm|pages|odt|ott|fodt|rtf|ppt|pptx|pptm|pps|ppsx|pot|potx|key|odp|fodp|zip|7z|rar|gz|tgz|tar|bz2|xz)$/i;
+const MAIL = /\.(msg|eml|mbox|vcf)$/i;
+// Files stopped here aren't read again below, so each gets one message.
+const stopped = new Set();
+const stop = (f, why) => {
+  stopped.add(f);
+  problems.push(`${f} ${why}`);
+};
 for (const f of files) {
-  if (/\.(csv|tsv|xlsx?|xlsm|numbers|ods)$/i.test(f) && f !== 'src/demo/guests.csv') problems.push(`${f} looks like a spreadsheet, and the repository should never hold one. Delete it from the repository, then import your guest list on the site's admin page instead (guides/02-guest-list.md).`);
-  else if (/\.(pdf|docx?|pages|odt|rtf|zip|7z|rar|gz|tgz|tar|bz2|xz)$/i.test(f) && !f.startsWith('public/')) problems.push(`${f} is a document or a zip file, which the privacy check can't read inside and the site never shows to guests. Delete it from the repository. If it holds your guest list, import the list on the site's admin page instead (guides/02-guest-list.md). If guests should read it, put its words on a page in content/pages (guides/07-pages.md).`);
+  if (SPREADSHEET.test(f) && f !== 'src/demo/guests.csv') stop(f, `looks like a spreadsheet, and the repository should never hold one. ${takeOut(f).replace(/\.$/, '')}, then import your guest list on the site's admin page instead (guides/02-guest-list.md).`);
+  else if (DOCUMENT.test(f) && !f.startsWith('public/')) stop(f, `is a document or a zip file, which the privacy check can't read inside and the site never shows to guests. ${takeOut(f)} If it holds your guest list, import the list on the site's admin page instead (guides/02-guest-list.md). If guests should read it, put its words on a page in content/pages (guides/07-pages.md).`);
+  else if (MAIL.test(f) && !f.startsWith('public/')) stop(f, `is a saved email or contact card, which holds people's addresses and phone numbers and which the site never shows to guests. ${takeOut(f)}`);
 }
 
 // 3. Plain files and the code should never hold a guest's email or phone number. The made-up demo guests
 // and the docs use example.com addresses and phone numbers set aside for examples: 555-0100 to 555-0199,
-// in any area code, and the 555 area code, which no real phone has. Any other number with 555 in the
-// middle may be a real one, so it is caught. A number of zeros only is a placeholder. Phone numbers are
-// caught in the US style, like (555) 010-0100, (555)010-0100, 555 - 010 - 0100 or 5550100100, and in the
-// international style that starts with +, like +44 (0)20 7946 0000, with up to two marks between digits. A
-// mark is a space, a dot, a hyphen, or a dash or space a phone or word processor typed in its place.
-// London's 020 7946 0000 to 0999 is set aside for examples too, as 555-01xx is. A US number has an area
-// code and an exchange that start with 2 to 9, which keeps ids and times written as ten digits from being
-// taken for one. Other numbers written as digits alone, like
-// 07700900123, look too much like an id or a date to tell apart, so they are not caught.
+// in any area code or after any country's own first digits, and the 555 area code, which no real phone has.
+// Any other number with 555 in the middle may be a real one, so it is caught. A number of zeros only is a
+// placeholder. Phone numbers are caught in three styles, with marks between the digits. A mark is a space, a
+// dot, a hyphen, or a dash or space a phone or word processor typed in its place.
+// - The US style, like (555) 010-0100, (555)010-0100, 555 - 010 - 0100 or 5550100100. A US number has an
+//   area code and an exchange that start with 2 to 9, which keeps ids and times written as ten digits from
+//   being taken for one.
+// - The international style that starts with +, like +44 (0)20 7946 0000, with up to two marks between digits.
+// - The way most other countries write a number at home, starting with 0, with 9 to 12 digits in two to five
+//   groups, like 020 7946 0123 in the UK, 054-555-0123 in Israel, 0415 550 123 or (02) 9555 0123 in
+//   Australia, 06 15 55 01 23 in France, or 030 5550123 in Germany. A US ZIP code with its four extra digits,
+//   like 02134-1234, and a date with a time, like 01.05.2027 10.00, 01.05.27 10.00 or 2027-05-01 09 00, look
+//   the same, so they pass. So do times and dates alone, which have too few digits.
+// Numbers written as digits alone, like 07700900123, look too much like an id or a date to tell apart, so
+// they are not caught. Neither is a number written at home without a 0 first, as in India or Brazil.
+// London's 020 7946 0000 to 0999 is set aside for examples too, as 555-01xx is.
 // An address whose mailbox is noreply or no-reply, like a service's own sender, reaches no one, so it passes.
+// So does git, as in git@github.com, which is the start of a code host's address for copying a repository.
 // So does an address at example.com, example.org or example.net themselves, set aside for examples. A longer
 // name that starts the same, like example.com.au, is a real domain and is caught.
 // Only the file and line are printed, because build logs can be read by more people than the repository.
 const email = /[A-Z0-9._%+-]+@(?!example\.(?:com|org|net)(?![\w-]|\.\w))[A-Z0-9.-]+\.[A-Z]{2,}/gi;
-const noReply = /^no-?reply@/i;
+const noReply = /^(?:no-?reply|git)@/i;
 const phone = /(?<![\w.])\(?[2-9]\d{2}\)?[ .\-\u00a0\u2010-\u2015\u202f]{0,3}[2-9]\d{2}[ .\-\u00a0\u2010-\u2015\u202f]{0,3}\d{4}(?!\w)|(?<![\w+])\+\d(?:[ ().\-\u00a0\u2010-\u2015\u202f]{0,2}\d){7,14}(?!\d)/g;
+// The first group is the 0 and up to four digits, maybe in brackets. Nothing that continues the number, like
+// another digit after a dot, may follow, so the end of a longer run of digits is never taken alone.
+const homePhone = /(?<![\w.+\-\u2010-\u2015/])(?:\(0\d{1,4}\)|0\d{1,4})(?:[ .\-\u00a0\u2010-\u2015\u202f]{1,3}\d{2,8}){1,4}(?!\w|[.,/\-\u2010-\u2015]\d)/g;
+const zipPlusFour = /^0\d{4}[-\u2010-\u2015]\d{4}$/;
+// A day, a month and a year in either order, like 01.05.2027 or 0000-01-01, or a date with a short year and
+// then a time, like 01.05.27 10.00. A French number written with dots alone has no space in it, so it is caught.
+const dateInside = /(?:^|\D)(?:\d{1,2}([.\-\u2010-\u2015])\d{1,2}\1\d{2}[ \u00a0]+\d{1,2}\.\d{2}|\d{1,2}[ .\-\u2010-\u2015]\d{1,2}[ .\-\u2010-\u2015](?:19|20)\d{2}|\d{4}[.\-\u2010-\u2015]\d{1,2}[.\-\u2010-\u2015]\d{1,2})(?!\d)/;
+const homeNumber = (m) => {
+  const digits = m.replace(/\D/g, '').length;
+  return digits >= 9 && digits <= 12 && !zipPlusFour.test(m) && !dateInside.test(m);
+};
 const example = (m) => {
   const d = m.replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '');
-  return /^1?(\d{3})?55501\d\d$/.test(d) || /^555\d{7}$/.test(d) || /^(44)?0?2079460\d{3}$/.test(d);
+  return /^\d{0,5}55501\d\d$/.test(d) || /^555\d{7}$/.test(d) || /^(44)?0?2079460\d{3}$/.test(d);
 };
 // A meeting ID, a booking's confirmation number or a door code can have as many digits as a phone number.
 // Written just after what it is, like "Zoom meeting ID: 912 345 6789", it is one of those and no guest's
 // number. An area code is part of a phone number, so it doesn't count.
 const labeled = (before) => /(?:\bmeeting\s+(?:id|number)|(?<!\barea\s)\bcode|\bpasscode|\bid|\bconfirmation(?:\s+(?:number|no\.?|code))?)\s*(?:#|no\.?|number)?\s*(?:is\s+)?[:#]?\s*$/i.test(before);
-const binary = /\.(png|jpe?g|gif|webp|avif|ico|heic|woff2?|ttf|otf|pdf|docx?|pages|odt|zip|7z|rar|gz|tgz|tar|bz2|xz)$/i;
+const phoneMatches = (line) => [...line.matchAll(phone), ...[...line.matchAll(homePhone)].filter((m) => homeNumber(m[0]))];
+// Pictures and fonts, which hold no typed words.
+const binary = /\.(png|jpe?g|gif|webp|avif|ico|heic|woff2?|ttf|otf|eot)$/i;
+
+/**
+ * The words in a file, or undefined when it isn't text the check can read. Excel's "Unicode Text" and some
+ * Windows apps save text as UTF-16, two bytes to a letter, where every English letter comes with a zero byte.
+ * Such a file is read as UTF-16 when it starts with the mark that says so, or when its zero bytes all fall on
+ * one side of each pair, as they do for English letters and digits.
+ */
+function readText(b) {
+  if (b[0] === 0xef && b[1] === 0xbb && b[2] === 0xbf) b = b.subarray(3);
+  if (!b.includes(0)) return b.toString('utf8');
+  const le = (x) => x.toString('utf16le');
+  const be = (x) => Buffer.from(x).swap16().toString('utf16le');
+  // A UTF-32 file starts with FF FE 00 00, which the check can't read.
+  if (b[0] === 0xff && b[1] === 0xfe && !(b[2] === 0 && b[3] === 0) && b.length % 2 === 0) return le(b.subarray(2));
+  if (b[0] === 0xfe && b[1] === 0xff && b.length % 2 === 0) return be(b.subarray(2));
+  if (b.length % 2) return undefined;
+  let even = 0;
+  let odd = 0;
+  for (let i = 0; i < b.length; i++) if (b[i] === 0) i % 2 ? odd++ : even++;
+  // A real UTF-16 text has a zero byte for at least every tenth letter, its spaces and digits among them.
+  const enough = b.length / 20;
+  const text = odd >= enough && even === 0 ? le(b) : even >= enough && odd === 0 ? be(b) : undefined;
+  // Read as letters, a picture or a database still holds control characters a typed text never has.
+  if (text === undefined || /[\u0000-\u0008\u000e-\u001f]/.test(text)) return undefined;
+  return text;
+}
+
 for (const f of files) {
-  if (binary.test(f) || f === 'package-lock.json' || !existsSync(f) || statSync(f).isDirectory()) continue;
-  const text = readFileSync(f, 'utf8');
-  if (text.includes('\0')) continue;
+  if (binary.test(f) || stopped.has(f) || f === 'package-lock.json' || !existsSync(f) || statSync(f).isDirectory()) continue;
+  const text = readText(readFileSync(f));
+  if (text === undefined) {
+    // In public/, a file that isn't a font, a style, a script or a drawing is stopped once it is built.
+    if (!f.startsWith('public/')) problems.push(`${f} isn't plain text, a picture or a font, so the privacy check can't read it to see whether a guest's details are inside. ${takeOut(f)} If it holds your guest list, import the list on the site's admin page instead (guides/02-guest-list.md). If it's a picture, save it as a PNG, JPEG, WebP, AVIF or GIF file.`);
+    continue;
+  }
   text.split(/\r?\n/).forEach((line, i) => {
     if ((line.match(email) ?? []).some((m) => !noReply.test(m))) problems.push(`${f}, line ${i + 1}, has an email address. Remove it, or use one at example.com.`);
-    if ([...line.matchAll(phone)].some((m) => !example(m[0]) && /[1-9]/.test(m[0]) && !labeled(line.slice(0, m.index)))) problems.push(`${f}, line ${i + 1}, has what looks like a phone number. If it's a guest's, remove it. If it's a place guests may call, like a hotel, link to the place's own website instead, where guests find its number. If it's another kind of number, like a meeting ID or a confirmation number, write what it is just before it, like Meeting ID: or Confirmation number, and the check lets it pass.`);
+    if (phoneMatches(line).some((m) => !example(m[0]) && /[1-9]/.test(m[0]) && !labeled(line.slice(0, m.index)))) problems.push(`${f}, line ${i + 1}, has what looks like a phone number. If it's a guest's, remove it. If it's a place guests may call, like a hotel, link to the place's own website instead, where guests find its number. If it's another kind of number, like a meeting ID or a confirmation number, write what it is just before it, like Meeting ID: or Confirmation number, and the check lets it pass.`);
   });
 }
 

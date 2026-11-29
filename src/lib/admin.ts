@@ -192,6 +192,14 @@ const PENDING_LOST = 'import_lost_people';
 const DELETED = 'guests_deleted';
 /** Changed by every Erase, so an import that was saving at that moment can't write the household back. */
 const ERASED = 'household_erased';
+/**
+ * Changed by every change to the guest list: each part of an Apply, Remove, New link, New links, Erase and
+ * Delete everything. An Apply saves only while it holds the mark it read or the one it set itself, so a change
+ * made from another tab or by a co-host while it was saving stops it, instead of being undone or half merged.
+ */
+const LIST_VERSION = 'guest_list_version';
+const newVersion = (d: D1Database, mark = randomToken(9)) =>
+  d.prepare(`INSERT INTO settings (key, value) VALUES ('${LIST_VERSION}', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).bind(mark);
 /** How many statements go in one D1 batch, kept under D1's per-request limits for a long guest list. */
 const BATCH_LIMIT = 900;
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -267,7 +275,7 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
 
   const d = db();
   // One read up front, because D1 caps how many queries one request may make.
-  const [hRes, pRes, iRes, tRes, rRes, lRes, eRes, wRes, xRes] = await d.batch([
+  const [hRes, pRes, iRes, tRes, rRes, lRes, eRes, wRes, xRes, vRes] = await d.batch([
     // Every column, so a household whose id changes is copied whole, columns added to a customized copy included.
     d.prepare('SELECT * FROM households'),
     d.prepare('SELECT id, household_id, first, last, plus_one_of, status, is_child, plus_ones FROM people ORDER BY household_id, sort, id'),
@@ -278,7 +286,9 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
     d.prepare(STORED_EVENTS),
     d.prepare(`SELECT value FROM settings WHERE key = '${DELETED}'`),
     d.prepare(`SELECT value FROM settings WHERE key = '${ERASED}'`),
+    d.prepare(`SELECT value FROM settings WHERE key = '${LIST_VERSION}'`),
   ]);
+  const versionMark = (vRes.results[0] as { value?: string } | undefined)?.value ?? null;
   const deletedMark = (wRes.results[0] as { value?: string } | undefined)?.value ?? null;
   const erasedMark = (xRes.results[0] as { value?: string } | undefined)?.value ?? null;
   const gone = lostEvents(eRes.results as { event: string }[]);
@@ -417,7 +427,7 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
   }
   // New links are written last, after everything else, so a failure partway never leaves a household with a
   // link nobody was shown. Each part is returned as soon as it's saved.
-  const linkParts: { make: () => Promise<{ stmt: D1PreparedStatement; link: ImportResult['links'][number] }> }[] = [];
+  const linkParts: { make: () => Promise<{ stmt: D1PreparedStatement; reset: D1PreparedStatement; link: ImportResult['links'][number] }> }[] = [];
   /** Households that get a link without newLinksFor, which is part of what the preview promised. */
   const freshIds: string[] = [];
   const clearNotes: Known[] = [];
@@ -536,7 +546,8 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
     linkParts.push({
       make: async () => {
         const code = opts.codeFor?.(id) ?? randomToken(16);
-        return { stmt: linkWrite(d, await sha256(`link:${code}`), id, expected, batch), link: { id, name, email, phone, url: `${origin}/invitation/${code}` } };
+        const hash = await sha256(`link:${code}`);
+        return { stmt: linkWrite(d, hash, id, expected, batch), reset: replySavesReset(d, id, hash), link: { id, name, email, phone, url: `${origin}/invitation/${code}` } };
       },
     });
   };
@@ -912,6 +923,11 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
   const notDeleted = d.prepare(`INSERT INTO settings (key, value) SELECT '${DELETED}', NULL WHERE (SELECT value FROM settings WHERE key = '${DELETED}') IS NOT ?`).bind(deletedMark);
   // The same for an Erase, which would otherwise see the household it erased written back, invited, with no link.
   const notErased = d.prepare(`INSERT INTO settings (key, value) SELECT '${ERASED}', NULL WHERE (SELECT value FROM settings WHERE key = '${ERASED}') IS NOT ?`).bind(erasedMark);
+  // The same for any other change to the guest list, such as a Remove or a second Apply. The first part this
+  // import saves sets a mark of its own, so its later parts check for that one.
+  const ownMark = randomToken(9);
+  const notChanged = d.prepare(`INSERT INTO settings (key, value) SELECT '${LIST_VERSION}', NULL WHERE (SELECT value FROM settings WHERE key = '${LIST_VERSION}') IS NOT ? AND (SELECT value FROM settings WHERE key = '${LIST_VERSION}') IS NOT ?`).bind(versionMark, ownMark);
+  const guards = [notDeleted, notErased, notChanged, newVersion(d, ownMark)];
   try {
     const runs: D1PreparedStatement[][] = [];
     for (const x of all) {
@@ -925,14 +941,15 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
       else batches.push([...run]);
     }
     for (const b of batches) {
-      const done = (await d.batch([notDeleted, notErased, ...b])).slice(2);
+      const done = (await d.batch([...guards, ...b])).slice(guards.length);
       b.forEach((x, j) => { if (clearing.has(x) && !done[j]?.meta.changes) notCleared.add(clearing.get(x)!); });
     }
-    for (let i = 0; i < linkParts.length; i += BATCH_LIMIT) {
-      const part = await Promise.all(linkParts.slice(i, i + BATCH_LIMIT).map((x) => x.make()));
-      const done = (await d.batch([notDeleted, notErased, ...part.map((x) => x.stmt)])).slice(2);
+    // Each link goes with the reset of its household's reply saves, so two statements for each.
+    for (let i = 0; i < linkParts.length; i += BATCH_LIMIT / 2) {
+      const part = await Promise.all(linkParts.slice(i, i + BATCH_LIMIT / 2).map((x) => x.make()));
+      const done = (await d.batch([...guards, ...part.flatMap((x) => [x.stmt, x.reset])])).slice(guards.length);
       part.forEach((x, j) => {
-        if (done[j]?.meta.changes) result.links.push(x.link);
+        if (done[2 * j]?.meta.changes) result.links.push(x.link);
         else {
           result.linksSkipped++;
           skippedNames.push(x.link.name);
@@ -943,8 +960,10 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
     console.error('Guest list import stopped partway', scrubbed(err));
     const now = await d.prepare(`SELECT value FROM settings WHERE key = '${DELETED}'`).first<{ value: string }>().catch(() => null);
     const erased = await d.prepare(`SELECT value FROM settings WHERE key = '${ERASED}'`).first<{ value: string }>().catch(() => null);
+    const version = await d.prepare(`SELECT value FROM settings WHERE key = '${LIST_VERSION}'`).first<{ value: string }>().catch(() => null);
     if (now && now.value !== deletedMark) problems.unshift('Delete everything was used on the Settings page while this import was saving, so the rest of it wasn’t saved, and the guest list stays empty. If you want the guest list back, import the sheet again.');
     else if (erased && erased.value !== erasedMark) problems.unshift(`A household was erased while this import was saving, so the rest of it wasn’t saved${result.links.length ? '. The personal links below were saved and work now, so keep them' : ''}. Take the erased household out of the sheet, then import it again to finish. Left in, it’s added again as a new household.`);
+    else if (version && version.value !== versionMark && version.value !== ownMark) problems.unshift(`The guest list changed while this import was saving, from another tab or by someone else signed in as admin, so the rest of it wasn’t saved${result.links.length ? '. The personal links below were saved and work now, so keep them' : ''}. Import the same sheet again to see what’s left to change, then apply it.`);
     else problems.unshift(`The import stopped partway${result.links.length ? '. The personal links below were saved and work now, so keep them' : ', before any new personal link was saved'}. Import the same sheet again to finish.`);
   }
   if (notCleared.size) {
@@ -953,6 +972,22 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
   }
   if (result.linksSkipped) problems.push(`${plural(result.linksSkipped, 'household’s new link wasn’t', 'households’ new links weren’t')} saved, because another import or a New link changed ${one(result.linksSkipped, 'it', 'them')} at the same moment: ${skippedNames.join(', ')}. ${one(result.linksSkipped, 'That household has', 'Those households have')} the link the other one made. If nobody has that link, use New link beside ${one(result.linksSkipped, 'it', 'each of them')} on the guest list below.`);
   return result;
+}
+
+/** Starts a household's count of reply saves fresh, once it holds the new link `hash`, as every new link does. */
+const replySavesReset = (d: D1Database, householdId: string, hash: string) =>
+  d.prepare('DELETE FROM attempts WHERE bucket = ? AND EXISTS (SELECT 1 FROM households WHERE id = ? AND code_hash = ?)').bind(replySaves(householdId), householdId, hash);
+
+/**
+ * Takes a household off the guest list. Its link stops working and it no longer counts, but its people and
+ * replies stay, so importing its rows again brings it back.
+ */
+export async function removeHousehold(id: string) {
+  const d = db();
+  await d.batch([
+    d.prepare("UPDATE households SET status = 'uninvited', code_hash = NULL WHERE id = ?").bind(id),
+    newVersion(d),
+  ]);
 }
 
 /**
@@ -966,7 +1001,8 @@ export async function newLink(householdId: string, origin: string): Promise<stri
   const d = db();
   const [res] = await d.batch([
     d.prepare("UPDATE households SET code_hash = ?, opened_at = NULL, link_batch = NULL WHERE id = ? AND status = 'invited'").bind(hash, householdId),
-    d.prepare('DELETE FROM attempts WHERE bucket = ? AND EXISTS (SELECT 1 FROM households WHERE id = ? AND code_hash = ?)').bind(replySaves(householdId), householdId, hash),
+    replySavesReset(d, householdId, hash),
+    newVersion(d),
   ]);
   return res.meta.changes ? `${origin}/invitation/${code}` : null;
 }
@@ -988,16 +1024,19 @@ export async function newLinksForUnopened(origin: string, opts: { preview?: bool
   const links: ImportResult['links'] = [];
   let skipped = 0;
   if (opts.preview) return { households: results.map((h) => ({ id: h.id, name: h.name })), links, skipped };
-  for (let i = 0; i < results.length; i += BATCH_LIMIT) {
-    const part = await Promise.all(results.slice(i, i + BATCH_LIMIT).map(async (h) => {
+  // Each link goes with the reset of its household's reply saves, so two statements for each.
+  for (let i = 0; i < results.length; i += BATCH_LIMIT / 2) {
+    const part = await Promise.all(results.slice(i, i + BATCH_LIMIT / 2).map(async (h) => {
       const code = randomToken(16);
+      const hash = await sha256(`link:${code}`);
       return {
-        stmt: d.prepare("UPDATE households SET code_hash = ?, opened_at = NULL, link_batch = NULL WHERE id = ? AND status = 'invited' AND (code_hash IS NULL OR opened_at IS NULL) AND code_hash IS ?").bind(await sha256(`link:${code}`), h.id, h.code_hash),
+        stmt: d.prepare("UPDATE households SET code_hash = ?, opened_at = NULL, link_batch = NULL WHERE id = ? AND status = 'invited' AND (code_hash IS NULL OR opened_at IS NULL) AND code_hash IS ?").bind(hash, h.id, h.code_hash),
+        reset: replySavesReset(d, h.id, hash),
         link: { id: h.id, name: h.name, email: h.email ?? '', phone: h.phone ?? '', url: `${origin}/invitation/${code}` },
       };
     }));
-    const done = await d.batch(part.map((x) => x.stmt));
-    part.forEach((x, j) => (done[j]?.meta.changes ? links.push(x.link) : skipped++));
+    const done = (await d.batch([newVersion(d), ...part.flatMap((x) => [x.stmt, x.reset])])).slice(1);
+    part.forEach((x, j) => (done[2 * j]?.meta.changes ? links.push(x.link) : skipped++));
   }
   // Every household those Applies left without a shown link has one now, so the marks have done their job.
   if (opts.unshown) await d.prepare(`DELETE FROM settings WHERE key LIKE '${UNSHOWN}%'`).run();
@@ -1070,6 +1109,7 @@ export async function deleteHousehold(id: string, openReplies: string[] = []) {
     d.prepare('DELETE FROM people WHERE household_id = ?').bind(id),
     d.prepare('DELETE FROM households WHERE id = ?').bind(id),
     d.prepare(`INSERT INTO settings (key, value) VALUES ('${ERASED}', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).bind(randomToken(9)),
+    newVersion(d),
   ]);
   // Their places go back to the counts across everyone, as when the host removes replies on the Replies page.
   const sentAt = done.slice(0, replyParts.length).flatMap((r) => (r.results as { created_at: string }[]).map((x) => x.created_at));
@@ -1093,6 +1133,7 @@ export async function deleteEverything() {
     // Replies close, so the shared-password form can't start saving new names and emails afterwards.
     d.prepare("INSERT INTO settings (key, value) VALUES ('rsvp_closed', '1') ON CONFLICT(key) DO UPDATE SET value = excluded.value"),
     d.prepare(`INSERT INTO settings (key, value) VALUES ('${DELETED}', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).bind(randomToken(9)),
+    newVersion(d),
   ]);
 
   await replaceSigningKey();

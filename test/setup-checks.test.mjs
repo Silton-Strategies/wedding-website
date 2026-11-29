@@ -135,8 +135,9 @@ function privateCheck(files) {
 }
 
 test('a phone number written without spaces, or as ten digits, is caught, and ids and times are not', () => {
-  // Built from parts, so this file holds no real-looking number for the check to find.
-  for (const real of [`(612)734-${'22'}91`, `612734${'22'}91`, `612.734.${'22'}91`]) assert.equal(privateCheck({ 'notes.md': `Call ${real}\n` }).code, 1, real);
+  // Built from parts, so this file holds no real-looking number for the check to find. No phone has the 299
+  // area code, so none of them can ring anyone.
+  for (const real of [`(299)734-${'22'}91`, `299734${'22'}91`, `299.734.${'22'}91`]) assert.equal(privateCheck({ 'notes.md': `Call ${real}\n` }).code, 1, real);
   for (const fine of ['Sent at 1764400000', 'Order 17644000001', '(612)555-0123', '6125550123', 'Version 2027-05-14']) assert.equal(privateCheck({ 'notes.md': `${fine}\n` }).code, 0, fine);
 });
 

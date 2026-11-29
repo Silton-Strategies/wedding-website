@@ -1,6 +1,7 @@
 // The sample's people have names real families have too. These fail if a family whose daughter is Avery,
-// whose parents are Dana and Chris, or whose couple is Jamie Park were stopped by the sample check, if an
-// untouched sample could slip through, or if one Build variable could turn the whole check off.
+// whose parents are Dana and Chris, or one of whose couple is Jamie Park were stopped by the sample check,
+// if an untouched sample could slip through, or if one Build variable could turn the whole check off. Two
+// of the sample's full names, or one at the top of the home page, are its own people and do stop it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { configText, describeLeftovers, findSampleLeftovers, visibleText, SAMPLE_FLAG, SAMPLE_NAMES } from '../scripts/sample-check.mjs';
@@ -13,12 +14,12 @@ const real = {
     siteName: 'Avery’s Bat Mitzvah',
     hosts: 'Dana and Chris',
     contact: 'Reach Dana or Chris by email.',
-    hero: { name: 'Avery Rose Goldman' },
+    hero: { name: 'Avery Rose Levin' },
     rsvp: { noteLabel: 'A note for Avery (optional)' },
     events: [{ title: 'Jamie & Morgan’s welcome dinner', place: 'Our own garden' }],
   }),
   'content/pages/about-avery.md': visibleText('---\ntitle: About Avery\n---\n\nAvery loves soccer.\n'),
-  'content/pages/wedding.md': visibleText('---\ntitle: Our day\n---\n\nJamie Park and Sam Lee, with Morgan Ellis officiating.\n'),
+  'content/pages/wedding.md': visibleText('---\ntitle: Our day\n---\n\nJamie Park and Sam Lee, with Robin Shaw officiating.\n'),
 };
 
 test('a real family with the sample\'s names passes the sample check', () => {

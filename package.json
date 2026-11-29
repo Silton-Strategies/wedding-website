@@ -15,6 +15,7 @@
     "check:dev": "node scripts/check-dev.mjs",
     "smoke": "node scripts/smoke.mjs",
     "preview:pages": "node scripts/build-preview.mjs static-preview",
+    "preview:publish": "node scripts/publish-preview.mjs static-preview",
     "deploy": "node scripts/check-config.mjs --deploy && npm run build && npm test && wrangler deploy",
     "check:config": "node scripts/check-config.mjs",
     "test": "node --disable-warning=ExperimentalWarning --import ./test/support/register.mjs --test test/*.test.mjs && node scripts/record-tests.mjs"

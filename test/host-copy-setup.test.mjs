@@ -199,25 +199,28 @@ test('when GitHub can\'t be reached to compare main, the deploy stops, unless Gi
     assert.equal(waived.code, 0, waived.out);
     assert.match(waived.out, /Warning: GitHub couldn't be reached, so this folder wasn't compared with GitHub's main\. Going on because DEPLOY_OUTSIDE_MAIN is 1/);
 
-    // GitHub Desktop, signed in where the terminal isn't, fetched a minute ago into this same folder.
-    execFileSync('git', ['-C', dir, 'fetch', '-q', remote, '+refs/heads/main:refs/remotes/origin/main']);
+    // GitHub Desktop, signed in where the terminal isn't, fetched a minute ago into this same folder, from the
+    // same address. The terminal's Git is then kept from reaching it, as when it isn't signed in.
+    git('remote', 'set-url', 'origin', remote);
+    const offline = { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'protocol.file.allow', GIT_CONFIG_VALUE_0: 'never' };
+    git('fetch', '-q', 'origin');
     // Timed from the fetch just made, since the deploys above may have taken a while on a slow machine. The
     // check counts whole minutes from when it starts, which on a slow machine may be a minute or more later,
     // so any count inside its ten minutes passes, worded to match its number.
     const fetchedAt = () => new Date(statSync(fetchHead).mtimeMs - 40 * 1000);
     let now = fetchedAt();
     utimesSync(fetchHead, now, now);
-    const fresh = await deploy();
+    const fresh = await deploy({ env: offline });
     assert.equal(fresh.code, 0, fresh.out);
     assert.match(fresh.out, /compared with GitHub's main as it was fetched (?:1 minute|[2-9] minutes) ago/);
     // What it fetched still stops a folder that is behind it.
     git('commit', '-q', '--allow-empty', '-m', 'merged on GitHub');
-    execFileSync('git', ['-C', dir, 'push', '-q', remote, 'main']);
-    execFileSync('git', ['-C', dir, 'fetch', '-q', remote, '+refs/heads/main:refs/remotes/origin/main']);
+    git('push', '-q', 'origin', 'main');
     git('reset', '-q', '--hard', 'HEAD~1');
+    git('fetch', '-q', 'origin');
     now = fetchedAt();
     utimesSync(fetchHead, now, now);
-    const behind = await deploy();
+    const behind = await deploy({ env: offline });
     assert.equal(behind.code, 1, behind.out);
     assert.match(behind.out, /GitHub's main has 1 change that this folder doesn't have yet/);
     assert.match(behind.out, /Pull origin in GitHub Desktop/);
@@ -309,8 +312,9 @@ test('only phone numbers set aside for examples pass the privacy check', () => {
   };
   try {
     execFileSync('git', ['init', '-q', repo]);
-    // Built from parts, so this file holds no real-looking number for the check to find.
-    for (const real of [`612-555-${'12'}34`, `+1 612 555 ${'98'}76`, `(612) 555-${'02'}00`, `(612)555-${'12'}34`, `612555${'12'}34`]) assert.equal(privateCheck(`Call ${real}`), 1, real);
+    // Built from parts, so this file holds no real-looking number for the check to find. No phone has the 299
+    // area code, so none of them can ring anyone.
+    for (const real of [`299-555-${'12'}34`, `+1 299 555 ${'98'}76`, `(299) 555-${'02'}00`, `(299)555-${'12'}34`, `299555${'12'}34`]) assert.equal(privateCheck(`Call ${real}`), 1, real);
     for (const example of ['612-555-0123', '+1 555-0100', '(555) 010-0199', '555-0142', '(612)555-0101', '6125550199']) assert.equal(privateCheck(`Call ${example}`), 0, example);
   } finally {
     rmSync(repo, { recursive: true, force: true });

@@ -84,7 +84,7 @@ test('a link that isn’t working offers the way to get a new one, not another t
   assert.match(text(miss.html), /This personal link isn’t working/);
   assert.doesNotMatch(miss.html, /<form/);
   assert.doesNotMatch(text(miss.html), /Open your invitation/i);
-  assert.match(miss.html, /<a[^>]*href="\/lost-link\/"[^>]*>Get a new link<\/a>/);
+  assert.match(miss.html, /<a[^>]*href="\/lost-link\/"[^>]*>How to get a new link<\/a>/);
 
   // The same holds once the address has used up its own day's misses, in a fresh ten-minute block.
   at += 10 * 60_000;

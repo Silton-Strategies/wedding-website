@@ -73,6 +73,37 @@ export function unquotedColonProblems(slug: string, head: string): string[] {
 }
 
 /**
+ * The message for a switch that isn't a plain true or false. Words in quote marks, even 'false' or 'no',
+ * count as on, so a switch written that way would quietly show what the hosts meant to hide. `typed` is the
+ * value the way the host wrote it.
+ */
+export const switchMessage = (where: string, key: string, typed: string) =>
+  `${where} ${key} should be true or false with no quote marks, not ${typed}. Written that way, it counts as on.`;
+
+/** A config value written back the way a host would have typed it in event.config.ts. */
+const typedValue = (v: unknown) => (typeof v === 'string' ? `'${v}'` : v && typeof v === 'object' ? JSON.stringify(v) : String(v));
+
+/**
+ * Page settings that are switches, like livestream:, whose value isn't a plain true or false. In a page's
+ * settings, livestream: 'false' or livestream: no is read as words, which count as on.
+ */
+export function pageSwitchProblems(slug: string, head: string): string[] {
+  const out: string[] = [];
+  for (const line of head.split(/\r?\n/)) {
+    const m = /^(livestream)[ \t]*:([^\n]*)$/.exec(line);
+    if (!m) continue;
+    const value = dropComment(m[2]).trim();
+    // The ways the page's settings write on, off or nothing at all.
+    if (/^(true|false|True|False|TRUE|FALSE|null|Null|NULL|~)?$/.test(value)) continue;
+    out.push(switchMessage(`content/pages/${slug}.md:`, `${m[1]}:`, value));
+  }
+  return out;
+}
+
+/** Every typing mistake in a page's settings that the check before the build stops on. */
+export const pageSettingProblems = (slug: string, head: string) => [...unquotedColonProblems(slug, head), ...pageSwitchProblems(slug, head)];
+
+/**
  * Names an event slug can't take. Each event becomes a guest list column (its hyphens turned into
  * underscores), so a slug that matches one of the sheet's own columns in src/lib/admin.ts would be read
  * as that column instead. The admin's CSV downloads also use the names households, open and guest-list,
@@ -273,6 +304,10 @@ export function validateConfig(c: any, themes: string[], pages?: { slug: string;
   if (!realDate(c.rsvpBy)) out.push(`${at} rsvpBy should be a real date like 2027-05-15.`);
   if (!themes.includes(c.theme)) out.push(`${at} there is no theme called "${c.theme}". Pick one of: ${themes.join(', ')}.`);
   if (!c.rsvp || typeof c.rsvp !== 'object') out.push(`${at} add an rsvp block, even an empty one: rsvp: {},`);
+  // The file tells hosts to change the words between the quotes, so 'false' is an easy slip, and it counts as on.
+  const notSwitch = (v: unknown) => v !== undefined && typeof v !== 'boolean';
+  if (notSwitch(c.showNameOnDoor)) out.push(switchMessage(at, 'showNameOnDoor', typedValue(c.showNameOnDoor)));
+  if (c.rsvp && typeof c.rsvp === 'object' && notSwitch(c.rsvp.askChildren)) out.push(switchMessage(at, 'askChildren in rsvp', typedValue(c.rsvp.askChildren)));
   const events = Array.isArray(c.events) ? c.events : [];
   if (!events.length) out.push(`${at} add at least one event to the events list.`);
   const seen = new Set<string>();
@@ -299,6 +334,10 @@ export function validateConfig(c: any, themes: string[], pages?: { slug: string;
       const endDay = e.endTime.padStart(5, '0') <= e.time.padStart(5, '0') ? nextDay(e.date) : e.date;
       if (!localTimeExists(endDay, e.endTime, c.timeZone)) out.push(`${at} the endTime ${e.endTime} on ${endDay} doesn't happen in ${c.timeZone}, because the clocks change that night. Pick another end time for "${name}".`);
     }
+    for (const k of ['public', 'openRsvp', 'privateAddress', 'livestream']) if (notSwitch(e?.[k])) out.push(switchMessage(at, `${k} for "${name}"`, typedValue(e[k])));
+    // maps is a block of links, or false for none. Anything else, like 'false' or true, gives guests no map
+    // links, whatever the hosts meant.
+    if (e?.maps !== undefined && e.maps !== false && (!e.maps || typeof e.maps !== 'object' || Array.isArray(e.maps))) out.push(`${at} maps for "${name}" should be false with no quote marks, to leave out the map links, or a block like maps: { google: 'https://…' }, not ${typedValue(e.maps)}. To build the links from the address, remove the maps line.`);
     if (e?.openRsvp && !e?.public) out.push(`${at} "${name}" has openRsvp on but isn't public. Only an event the shared password can see can take replies from it, so turn public on too, or openRsvp off.`);
     if (e?.public && e?.privateAddress) out.push(`${at} "${name}" is both public and privateAddress. A private address can only go to invited households, so turn one of them off.`);
     if (c.rsvpBy && e?.date && realDate(c.rsvpBy) && realDate(e.date) && c.rsvpBy > e.date) out.push(`${at} rsvpBy is after the "${name}" event. Pick an earlier reply date.`);

@@ -3,6 +3,9 @@
 //
 //   node scripts/build-preview.mjs <out-folder> [--base /brit-mitzvah-website/]
 //
+// Without --base, the pages are built for the repository's own GitHub Pages address, /<repository name>/,
+// taken from GITHUB_REPOSITORY or else from the origin remote. Pass --base / for a site at the root.
+//
 // It runs the sample on this computer in demo mode, signs in as a guest, as one demo household and as the
 // admin, and saves each page with its styles, fonts and photos. Every form is switched off and every script
 // is removed, so nothing typed on a saved page can be sent anywhere. It refuses to run on a site that is no
@@ -300,9 +303,28 @@ function demoPasswords(dir) {
   return { guest: m[1], admin: m[2] };
 }
 
+/**
+ * The path GitHub Pages serves a repository's site under, from its owner/name (GITHUB_REPOSITORY) or else
+ * the address of its origin remote, or undefined when neither names a repository. A project site is served
+ * at /<name>/, so links written for / would all break there. A repository named <owner>.github.io is the
+ * owner's own site, served at /.
+ */
+export function pagesBase({ repository, remote } = {}) {
+  const from = repository?.trim() || remote?.trim();
+  if (!from) return undefined;
+  const name = from.split(/[\\/:]+/).filter(Boolean).at(-1)?.replace(/\.git$/i, '');
+  if (!name || !/^[\w.-]+$/.test(name) || /^\.+$/.test(name)) return undefined;
+  return /\.github\.io$/i.test(name) ? '/' : `/${name}/`;
+}
+
+function originRemote() {
+  const r = spawnSync('git', ['remote', 'get-url', 'origin'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  return r.status === 0 ? r.stdout.trim() : undefined;
+}
+
 function readArgs(argv) {
   const args = [...argv];
-  let base = '/';
+  let base;
   const at = args.indexOf('--base');
   if (at !== -1) {
     if (!args[at + 1]) throw new Error('--base needs a path after it, like --base /brit-mitzvah-website/.');
@@ -312,11 +334,21 @@ function readArgs(argv) {
   const eq = args.findIndex((a) => a.startsWith('--base='));
   if (eq !== -1) base = args.splice(eq, 1)[0].slice(7);
   if (args.length !== 1 || args[0].startsWith('-')) throw new Error('Usage: node scripts/build-preview.mjs <out-folder> [--base /brit-mitzvah-website/]');
-  return { out: resolve(args[0]), base: normalizeBase(base) };
+  return { out: resolve(args[0]), base: base === undefined ? undefined : normalizeBase(base) };
+}
+
+/** The --base given, or else the repository's own GitHub Pages path. */
+function baseOrDefault(base) {
+  if (base !== undefined) return base;
+  const found = pagesBase({ repository: process.env.GITHUB_REPOSITORY, remote: originRemote() });
+  if (found === undefined) throw new Error('Nothing was built. This folder has no GitHub repository to take the preview\'s address from, so add the path GitHub Pages serves it under, like npm run preview:pages -- --base /brit-mitzvah-website/ (or --base / for a site at the root).');
+  console.log(`Building for the address ${found}, from the repository's name. Add --base to use another one.`);
+  return normalizeBase(found);
 }
 
 async function main() {
-  const { out, base } = readArgs(process.argv.slice(2));
+  const args = readArgs(process.argv.slice(2));
+  const { out } = args;
 
   // 1. The guard, before anything is built.
   const config = (await import(pathToFileURL(join(root, 'event.config.ts')).href)).default;
@@ -329,6 +361,7 @@ async function main() {
     console.error(`Nothing was built. The preview is published for anyone to read, so it is made only from the kit's untouched sample:\n${refusals.map((r) => `  - ${r}`).join('\n')}`);
     process.exit(1);
   }
+  const base = baseOrDefault(args.base);
   // The out folder is emptied first, so it must be a folder this script made, or a new or empty one.
   const rel = relative(out, root);
   if (out === root || (rel && !rel.startsWith('..') && !rel.startsWith(sep))) throw new Error('The out folder must not be the site\'s own folder or one around it.');
@@ -501,7 +534,9 @@ async function main() {
 
     // 6. A last look for anyone's address that isn't made up.
     for (const file of written.filter((f) => /\.(html|ics|css)$/.test(f))) {
-      const text = readFileSync(join(out, file), 'utf8');
+      const raw = readFileSync(join(out, file), 'utf8');
+      // A download link written as a data: address, like the sheet template's, hides its @ and : as %40 and %3A.
+      const text = raw + [...raw.matchAll(/\bdata:[^"'\s<>]*/gi)].map((m) => { try { return `\n${decodeURIComponent(m[0])}`; } catch { return ''; } }).join('');
       const real = [...text.matchAll(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g)].map((m) => m[0]).filter((e) => !SAFE_EMAIL.test(e) && !/\.(png|jpe?g|svg|webp|avif|gif|woff2?)$/i.test(e));
       if (real.length) throw new Error(`${file} holds an address that may not be made up (${real.length} found), so the preview was not finished.`);
       if (text.includes(`localhost:${port}`)) throw new Error(`${file} still links to the site on this computer, so the preview was not finished.`);
@@ -509,7 +544,8 @@ async function main() {
 
     console.log(`\nWrote the preview to ${out}, for the address ${base}:`);
     for (const f of written.sort()) console.log(`  ${f}`);
-    console.log('\nEvery form and button is switched off and every script is removed. Publish the folder as it is.');
+    console.log('\nEvery form and button is switched off and every script is removed. Publish the folder as it is, .nojekyll included:');
+    console.log(`  node scripts/publish-preview.mjs ${relative(process.cwd(), out) || '.'}`);
   } catch (err) {
     // A half-made preview must not be published by mistake.
     if (started) rmSync(out, { recursive: true, force: true });

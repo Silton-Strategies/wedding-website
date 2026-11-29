@@ -1,6 +1,7 @@
 import type { APIRoute } from 'astro';
 import { summary, toCsv, answererName, guestListSheet, householdStatuses } from '../../../lib/admin';
 import { SLUGS, site } from '../../../lib/config';
+import { textPhone } from '../../../lib/sheet';
 
 /**
  * The database keeps times in UTC. A spreadsheet sorted by day should match the host's own calendar, so
@@ -66,14 +67,14 @@ export const GET: APIRoute = async ({ params }) => {
     }
   } else if (kind === 'open') {
     rows = [['name', 'coming', 'adults', 'children', 'accommodations', 'email', 'phone', 'note', `when ${zone}`, 'counted', 'same_contact_as_household']];
-    for (const o of s.open) rows.push([o.name, o.attending ? 'yes' : 'no', o.adults, o.children, o.access_note, o.email, o.phone, o.note, local(o.created_at), o.replacedBy ? `no, replaced by the newer reply from ${o.replacedBy.name} on ${local(o.replacedBy.created_at)}` : 'yes', o.onList ?? '']);
+    for (const o of s.open) rows.push([o.name, o.attending ? 'yes' : 'no', o.adults, o.children, o.access_note, o.email, textPhone(o.phone), o.note, local(o.created_at), o.replacedBy ? `no, replaced by the newer reply from ${o.replacedBy.name} on ${local(o.replacedBy.created_at)}` : 'yes', o.onList ?? '']);
   } else if (kind === 'households') {
     // reply is the word the Replies page shows, so a household that still has a question open isn't read as done.
     rows = [['household_id', 'household', 'group', 'email', 'phone', 'coming', 'reply', `link_opened ${zone}`, 'changed_by', `changed_at ${zone}`, 'accommodations', 'note']];
     const peopleOf = new Map<string, typeof s.people>();
     for (const p of s.people) peopleOf.set(p.household_id, [...(peopleOf.get(p.household_id) ?? []), p]);
     const status = householdStatuses(s);
-    for (const h of s.households) rows.push([h.id, h.name, h.grouping, h.email, h.phone, h.coming === 1 ? 'yes' : h.coming === 0 ? 'no' : '', status.get(h.id) ?? '', local(h.opened_at), answererName(h, peopleOf.get(h.id) ?? []), local(h.changed_at), h.access_note, h.note]);
+    for (const h of s.households) rows.push([h.id, h.name, h.grouping, h.email, textPhone(h.phone), h.coming === 1 ? 'yes' : h.coming === 0 ? 'no' : '', status.get(h.id) ?? '', local(h.opened_at), answererName(h, peopleOf.get(h.id) ?? []), local(h.changed_at), h.access_note, h.note]);
   } else return new Response('Not found', { status: 404 });
   return csvFile(toCsv(rows), `${kind}.csv`);
 

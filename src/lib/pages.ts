@@ -10,7 +10,7 @@
  *   livestream: true adds the livestream link at the end of the page
  */
 import type { AstroComponentFactory } from 'astro/runtime/server/index.js';
-import { missingTitle, pageNameProblem } from './validate';
+import { missingTitle, pageNameProblem, switchMessage } from './validate';
 
 export interface PageMeta { title: string; label?: string; menu?: string; order?: number; for?: string[]; livestream?: boolean }
 export interface ContentPage { slug: string; meta: PageMeta; Content: AstroComponentFactory }
@@ -31,6 +31,9 @@ export const pages: ContentPage[] = Object.entries(files)
     const named = pageNameProblem(p.slug);
     if (named) throw new Error(named);
     if (!p.meta?.title) throw new Error(missingTitle(p.slug));
+    // livestream: 'false' or livestream: no reads as words, which count as on and would add the link.
+    const live: unknown = p.meta.livestream;
+    if (live != null && typeof live !== 'boolean') throw new Error(switchMessage(`content/pages/${p.slug}.md:`, 'livestream:', typeof live === 'string' ? `'${live}'` : String(live)));
     return true;
   })
   .sort((a, b) => (a.meta.order ?? 50) - (b.meta.order ?? 50) || a.slug.localeCompare(b.slug));

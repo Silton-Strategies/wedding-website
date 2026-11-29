@@ -149,14 +149,14 @@ export function householdAnswered(view: { household: Household | null; people: P
 
 /**
  * The household's name as it reads after "Welcome,". A name like "The Lee family" reads "Lee family"
- * there. "Park household" alone sounds cut short, so a name that ends in "household" keeps its "the",
- * in lowercase: "Welcome, the Park household". A household the sheet gave no name at all is greeted
- * with "Welcome" alone, so this is empty.
+ * there. Any other name that starts with "the" keeps it, in lowercase, because "Park household" or
+ * "Cohens" alone sounds cut short: "Welcome, the Park household", "Welcome, the Cohens". A household
+ * the sheet gave no name at all is greeted with "Welcome" alone, so this is empty.
  */
 export function greetingName(name: string): string {
   const n = name.trim();
   if (isUnnamedHousehold(n)) return '';
-  if (/^the\s/i.test(n)) return /\bhouseholds?$/i.test(n) ? `the ${n.slice(4).trim()}` : n.slice(4).trim();
+  if (/^the\s/i.test(n)) return /\bfamil(y|ies)$/i.test(n) ? n.slice(4).trim() : `the ${n.slice(4).trim()}`;
   return n;
 }
 

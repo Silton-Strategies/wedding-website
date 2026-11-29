@@ -24,7 +24,8 @@ export async function seedDemo() {
     if (answer !== 'yes' && answer !== 'no') continue;
     const id = r.person_id;
     stmts.push(d.prepare('INSERT OR IGNORE INTO replies (person_id, event, attending) SELECT person_id, event, ? FROM invitations WHERE person_id = ?').bind(answer === 'yes' ? 1 : 0, id));
-    stmts.push(d.prepare("UPDATE households SET coming = ?, changed_by = ?, changed_at = datetime('now', '-3 days') WHERE id = ?").bind(answer === 'yes' ? 1 : 0, r.first, r.household_id));
+    // A household replies from its personal link, so the Replies page shows that link opened before the reply.
+    stmts.push(d.prepare("UPDATE households SET coming = ?, changed_by = ?, changed_at = datetime('now', '-3 days'), opened_at = datetime('now', '-4 days') WHERE id = ?").bind(answer === 'yes' ? 1 : 0, r.first, r.household_id));
   }
   stmts.push(d.prepare(
     `INSERT OR IGNORE INTO open_replies (id, name, email, attending, adults, children, note) VALUES

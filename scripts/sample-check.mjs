@@ -30,13 +30,23 @@ export const SAMPLE_WORDS = [
   'placeholder.png',
 ];
 
-/** The sample's people. Each is reported only alongside another leftover, so a real family with these names passes. */
+/**
+ * The sample's people. Each is reported alongside another leftover, so a real family with one of these names
+ * passes. The full names in SAMPLE_FULL_NAMES count on their own too, as below.
+ */
 export const SAMPLE_NAMES = [
   // Bar or bat mitzvah sample
   'Avery Rose Goldman', 'Avery’s Bat Mitzvah', 'A note for Avery', 'Dana and Chris', 'Dana or Chris',
   // Wedding sample
   'Jamie Park', 'Morgan Ellis', 'Jamie and Morgan', 'Jamie or Morgan', 'Jamie & Morgan', 'Alex Rivers', 'Chris Ellis', 'the Ellis home',
 ];
+
+/**
+ * The sample's people by their whole names. A real family may share one, but not two of them, and not the
+ * name at the top of the home page. So two of these anywhere, or one in hero.name, means the sample's
+ * people are still on the site even once its places are gone.
+ */
+export const SAMPLE_FULL_NAMES = ['Avery Rose Goldman', 'Jamie Park', 'Morgan Ellis', 'Alex Rivers', 'Chris Ellis'];
 
 /**
  * Sample wording a real event may well use too, like its own dress code. Each one is reported only
@@ -57,6 +67,8 @@ const FLAG_LINE = /^sample[ \t]*:[ \t]*true[ \t]*(#.*)?$/m;
 const CONFIG_FLAG = `\u0000${SAMPLE_FLAG}`;
 /** Whether a page's settings block, or the config's text, carries the flag. */
 const flagged = (text) => text.startsWith(CONFIG_FLAG) || FLAG_LINE.test(pageSettings(text) ?? '');
+// configText marks the home page's name the same way, so the check can tell it from the other settings.
+const HERO_MARK = '\u0000hero.name: ';
 
 /** A note to the hosts in the sample's visible text, like "(Hosts: add the link here.)". */
 export const HOST_NOTE = '(Hosts:';
@@ -75,6 +87,7 @@ const matcher = (word) => new RegExp(`(?<![\\p{L}\\p{N}])${escape(word)}(?![\\p{
 /** Every string in event.config.ts, as one piece of text. */
 export function configText(config) {
   const out = config?.sample === true ? [CONFIG_FLAG] : [];
+  if (typeof config?.hero?.name === 'string') out.push(`${HERO_MARK}${config.hero.name}`);
   const walk = (v) => {
     if (typeof v === 'string') out.push(v);
     else if (Array.isArray(v)) v.forEach(walk);
@@ -106,12 +119,18 @@ export function findSampleLeftovers(texts, { photos = [], keep = [] } = {}) {
     }
   };
   look([...SAMPLE_WORDS, HOST_NOTE]);
-  if (found.length) {
+  const heroNames = Object.values(texts).flatMap((text) => text.split('\n').filter((l) => l.startsWith(HERO_MARK)));
+  const fullNames = SAMPLE_FULL_NAMES.filter((n) => !kept.has(n.toLowerCase()) && Object.values(texts).some((text) => matcher(n).test(text)));
+  const ownNames = fullNames.length >= 2 || fullNames.some((n) => heroNames.some((l) => matcher(n).test(l)));
+  if (found.length || ownNames) {
     for (const f of SAMPLE_FILES) {
       const where = Object.keys(texts).filter((file) => file === f || file.endsWith(`/${f}`));
       if (where.length && !kept.has(f)) found.push({ word: f, where });
     }
+    const before = found.length;
     look([...SAMPLE_NAMES, ...SAMPLE_PHRASES]);
+    // These names stop the deploy by themselves, so the message offers the way to keep them.
+    if (ownNames) for (const f of found.slice(before)) if (fullNames.includes(f.word)) f.alone = fullNames;
   }
   // Checked after the names, so a stand-in link alone never makes a family's own names count.
   for (const host of STAND_IN_HOSTS) {
@@ -123,10 +142,11 @@ export function findSampleLeftovers(texts, { photos = [], keep = [] } = {}) {
 
 /** One plain sentence about every leftover, for the deploy check. */
 export function describeLeftovers(found) {
-  const say = ({ word, where }) => {
+  const say = ({ word, where, alone }) => {
     if (word === SAMPLE_FLAG) return `The line "${SAMPLE_FLAG}" at the top of ${where.join(', ')}. Each of these files is still the kit's sample, with wording, dress codes and promises that may not fit your event. Read each one through, change every detail to yours, and then delete that line from it`;
     if (SAMPLE_FILES.includes(word)) return `The sample's own page ${where.join(', ')}. If it's about your own child of that name, that's fine, and it stops counting once the rest of this list is gone. Otherwise rename the file for your own page, or delete it`;
     if (STAND_IN_HOSTS.includes(word)) return `A link to ${word} in ${where.join(', ')}. It's a stand-in from the sample. Put in the real page, or take that line out`;
+    if (alone) return `"${word}" in ${where.join(', ')}. It's one of the sample's made-up people, and ${alone.length > 1 ? `with ${alone.filter((n) => n !== word).map((n) => `"${n}"`).join(' and ')} also still there` : 'as the name at the top of the home page'} the sample's people would still be on your site. Put in your own names. If these really are yours, keep them on purpose with the variable KEEP_SAMPLE_WORDS, for example KEEP_SAMPLE_WORDS="${alone.join(',')}"`;
     if (SAMPLE_NAMES.includes(word)) return `"${word}" in ${where.join(', ')}. If this is your own name, or your child's, that's fine: it stops counting by itself once the rest of this list is gone, so it needs no KEEP_SAMPLE_WORDS`;
     return `${word === HOST_NOTE ? 'A "(Hosts: …)" note' : `"${word}"`} in ${where.join(', ')}`;
   };

@@ -19,9 +19,10 @@ on:
     branches: [main]
   pull_request:
 
-# A newer push to the same branch or pull request stops the run that's still going, since only the newest counts.
+# A newer push to the same pull request stops its run that's still going, since only the newest counts there.
+# A push to main is grouped by its own commit, so no later merge cancels it and every one is checked.
 concurrency:
-  group: check-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: check-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
 permissions:
@@ -36,8 +37,8 @@ jobs:
       !startsWith(github.event.head_commit.message, 'Merge pull request #') }}
     runs-on: ubuntu-latest
     # A family's copy runs the tests once, in a few minutes, so 25 leaves room for a slow runner. The kit's
-    # own repositories also run them inside each sample site shape, which took about 20 minutes on a busy
-    # machine, so they get 45, as the Windows run does.
+    # own repositories also run them inside each sample site shape, and build the read-only preview. GitHub's
+    # own runs of that took about 21 minutes, so they get 45.
     timeout-minutes: ${{ (github.repository == 'Silton-Strategies/brit-mitzvah-website' || github.repository == 'Silton-Strategies/wedding-website') && 45 || 25 }}
     steps:
       # Pinned to exact versions, so a moved tag can't change what runs inside a family's private copy.
@@ -63,6 +64,14 @@ jobs:
       - run: npm run build
       - run: npm run check
       - run: npm run check:dev
+      # The kit's read-only preview (CONTRIBUTING.md) is built and thrown away, so a change that breaks it
+      # shows here, not when a release publishes it. A family's copy skips this.
+      - if: >-
+          ${{ github.repository == 'Silton-Strategies/brit-mitzvah-website' ||
+          github.repository == 'Silton-Strategies/wedding-website' }}
+        run: |
+          npm run preview:pages -- --base /x/
+          rm -rf static-preview
       # The guest list import page must never be skipped by .gitignore.
       - run: test -f src/pages/admin/guest-list.astro
       # The kit's own README links to the two read-only previews. This stops a release whose README still has
@@ -85,8 +94,10 @@ jobs:
       ${{ github.repository == 'Silton-Strategies/brit-mitzvah-website' ||
       github.repository == 'Silton-Strategies/wedding-website' }}
     runs-on: windows-latest
-    # The tests take a few minutes on Linux and run slower on Windows.
-    timeout-minutes: 45
+    # On Windows, npm test builds 2 of the 8 made-up host copies the Linux job builds (test/support/host-shapes.mjs).
+    # With all 8, GitHub's own runs of this job took about 33 minutes, against about 21 for the Linux one, so 75
+    # leaves room for a slower Windows runner.
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

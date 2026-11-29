@@ -27,18 +27,20 @@ const hintId = hint ? `${id}-hint` : undefined;
 const errorId = error ? `${id}-error` : undefined;
 const describe = [errorId, describedBy, hintId].filter(Boolean).join(' ') || undefined;
 const v = value === null || value === undefined ? undefined : String(value);
+// A required radio button reads as an invalid entry before anyone has touched it, so a set of choices is
+// marked required on its group instead. The page and the server check the answers themselves.
 // With labelExtra, the label shows as usual and is read out once, whole, from a hidden copy. A hidden part
 // in its own box would be read with a stray space before it ("Pat Marlow , Dinner").
 ---
 {choices ? (
-  <fieldset class:list={['field', cls, error && 'field--missing']} id={id} tabindex={error ? '-1' : undefined} aria-describedby={[errorId, hintId].filter(Boolean).join(' ') || undefined} data-ask={ask}>
+  <fieldset class:list={['field', cls, error && 'field--missing']} id={id} role="radiogroup" aria-required={required ? 'true' : undefined} aria-invalid={invalid ? 'true' : undefined} tabindex={error ? '-1' : undefined} aria-describedby={[errorId, hintId].filter(Boolean).join(' ') || undefined} data-ask={ask}>
     {/* The page's script shows the flag when the question is left open, so a screen reader hears it with the question. */}
     <legend class:list={['field__label', legendClass]}>{labelExtra ? <><span aria-hidden="true">{label}</span><span class="visually-hidden">{label}{labelExtra}</span></> : label}<span class="visually-hidden" data-flag hidden={!error}> (needs an answer)</span></legend>
     {error && <p class="field__error" id={errorId} data-error>{error}</p>}
     {hint && <p class="note field__hint" id={hintId}>{hint}</p>}
     <div class="choices">
-      {choices.map((c, i) => (
-        <label class="choice"><input type="radio" name={name} value={c.value} checked={v === c.value} required={required && i === 0} /> <span>{c.label}</span></label>
+      {choices.map((c) => (
+        <label class="choice"><input type="radio" name={name} value={c.value} checked={v === c.value} /> <span>{c.label}</span></label>
       ))}
     </div>
   </fieldset>

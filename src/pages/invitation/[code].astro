@@ -53,11 +53,12 @@ if (Astro.request.method === 'POST') {
 ---
 <Door title="Your invitation">
   {/* A code that matched nothing won't match on another tap, and each tap counts toward the tries a whole
-      shared network gets, so a link that isn't working offers only the way to get a new one. */}
+      shared network gets, so a link that isn't working offers only the way to get a new one. Only the hosts
+      can make a new link, so the button leads to how to ask them for one. */}
   {message ? (
     <>
       <p class="message note" id="link-error" role="alert">{message}</p>
-      <Button href="/lost-link/">Get a new link</Button>
+      <Button href="/lost-link/">How to get a new link</Button>
     </>
   ) : (
     <>

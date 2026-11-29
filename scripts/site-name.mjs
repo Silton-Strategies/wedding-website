@@ -21,6 +21,39 @@ export function readSiteName(root) {
  */
 export const DEPLOY_GATE = 'node scripts/check-config.mjs --from-wrangler';
 
+/** What the build reads into the site, so a file here that GitHub doesn't hold still goes live. */
+const BUILD_INPUTS = ['content', 'src', 'public', 'event.config.ts'];
+
+/**
+ * The files with changes that aren't committed, named as the hosts see them, in the Git copy at `cwd` (this
+ * process's own folder when left out). Throws when Git can't be used there.
+ *
+ * Untracked files are listed one by one whatever the computer's Git settings say, and in the folders the build
+ * reads, even ones that only this computer's own Git settings ignore, since the build reads them anyway. The
+ * repository's own .gitignore still counts there, because what it leaves out, like a guest spreadsheet, the
+ * build never reads. A file that Git shows as changed only because an editor saved it with Windows line
+ * endings is left out, since what GitHub would get is the same.
+ */
+export function uncommittedFiles(cwd) {
+  const git = (...a) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  // Each entry starts with a two-letter status, the first often a space, so it's read untrimmed, or the first
+  // name loses a letter. A renamed file is followed by its old name, which is left out.
+  const status = git('status', '--porcelain', '-z', '--untracked-files=all').split('\0');
+  const differs = new Set(git('diff', '--name-only', '-z').split('\0'));
+  const files = [];
+  for (let i = 0; i < status.length; i++) {
+    const entry = status[i];
+    if (!entry) continue;
+    if (/^[RC]/.test(entry)) i++;
+    const file = entry.slice(3);
+    if (entry.startsWith(' M') && !differs.has(file)) continue;
+    files.push(file);
+  }
+  const hidden = git('ls-files', '--others', '--full-name', '-z', '--exclude-per-directory=.gitignore', '--', ...BUILD_INPUTS.map((p) => `:(top)${p}`)).split('\0');
+  for (const file of hidden) if (file && !files.includes(file)) files.push(file);
+  return files;
+}
+
 /**
  * The commit this folder holds, with -dirty added when some files have changes that aren't committed, or
  * undefined without Git. The deploy checks compare it with the folder at deploy time, so a build made on
@@ -28,9 +61,8 @@ export const DEPLOY_GATE = 'node scripts/check-config.mjs --from-wrangler';
  */
 export function buildSource(root) {
   try {
-    const git = (...a) => execFileSync('git', a, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-    const head = git('rev-parse', 'HEAD');
-    return `${head}${git('status', '--porcelain') ? '-dirty' : ''}`;
+    const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    return `${head}${uncommittedFiles(root).length ? '-dirty' : ''}`;
   } catch {
     return undefined;
   }

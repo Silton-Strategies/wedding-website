@@ -36,8 +36,13 @@ async function render(page, session, form) {
 test('every question a household must answer is marked as needing an answer', async () => {
   await site();
   const named = await render('rsvp', household('H1'));
+  // The question's group says it needs an answer, once, instead of each of its choices.
   for (const id of ['H1-1', 'H1-2']) {
-    for (const s of slugs) assert.match(named, new RegExp(`<input type="radio" name="a:${id}:${s}" value="yes"[^>]*required`), `${id} for ${s}`);
+    for (const s of slugs) {
+      const group = named.match(new RegExp(`<fieldset[^>]*\\bid="f-a-${id}-${s}"[^>]*>`))?.[0] ?? '';
+      assert.match(group, /\brole="radiogroup"/, `${id} for ${s}`);
+      assert.match(group, /\baria-required="true"/, `${id} for ${s}`);
+    }
   }
   const counted = await render('rsvp', household('H2'));
   const boxes = [...counted.matchAll(/<input id="n-[^"]*" name="n:[^"]*"[^>]*>/g)].map((m) => m[0]);

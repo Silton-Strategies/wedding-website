@@ -366,8 +366,8 @@ const reach = await readContact();
           </div>
         )}
 
-        {counted ? null : solo
-          ? <input type="hidden" name="by" value={listed[0].id} />
+        {counted ? null : answerers.length === 1
+          ? <input type="hidden" name="by" value={answerers[0].id} />
           : <Field label="Who is answering?" name="by" choices={answerers.map((p) => ({ value: p.id, label: nameOf(p) }))} value={field('by')} required ask="who is answering" error={errorFor('by')} />}
 
         {eventsWithPeople.map(({ e, who }) => (
@@ -539,7 +539,7 @@ const reach = await readContact();
   const mark = (f) => {
     f.classList.add('field--missing');
     if (f.matches('.count-field')) { f.querySelector('input').setAttribute('aria-invalid', 'true'); countError(f); }
-    else { const flag = f.querySelector('[data-flag]'); if (flag) flag.hidden = false; }
+    else { f.setAttribute('aria-invalid', 'true'); const flag = f.querySelector('[data-flag]'); if (flag) flag.hidden = false; }
   };
   // The message the server put under a question goes once it's answered, and nothing points to it any more.
   const unmark = (f) => {
@@ -552,6 +552,7 @@ const reach = await readContact();
       m.remove();
     });
     f.querySelector('input[aria-invalid]')?.removeAttribute('aria-invalid');
+    f.removeAttribute('aria-invalid');
     const flag = f.querySelector('[data-flag]'); if (flag) flag.hidden = true;
   };
   // A count must be a whole number, as the server checks, so 1.5 is marked like a number over the limit.
@@ -773,8 +774,16 @@ const reach = await readContact();
   .counter__row { display: grid; grid-template-columns: min(2.75rem, 44px) minmax(2rem, 1fr) min(2.75rem, 44px); gap: var(--space-2); align-items: center; }
   /* Without JavaScript the plus and minus stay hidden, and the number box takes the whole row. */
   .counter__row:has(.counter__btn[hidden]) { grid-template-columns: minmax(2rem, 1fr); }
-  .counter__row input { text-align: center; font: inherit; color: var(--text); background: var(--background); border: 1px solid var(--edge); border-radius: var(--radius); min-height: 2.75rem; padding: .5rem; width: 100%; -moz-appearance: textfield; }
+  .counter__row input { min-width: 0; text-align: center; font: inherit; color: var(--text); background: var(--background); border: 1px solid var(--edge); border-radius: var(--radius); min-height: 2.75rem; padding: .5rem; width: 100%; -moz-appearance: textfield; }
   .counter__row input::-webkit-outer-spin-button, .counter__row input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
   .counter__btn { font: 500 1.35rem/1 var(--font-text); color: var(--text); background: transparent; border: 1px solid var(--edge); border-radius: var(--radius); width: min(2.75rem, 44px); height: min(2.75rem, 44px); cursor: pointer; }
   .counter__btn:hover { background: color-mix(in srgb, var(--ornament) 18%, transparent); }
+  /* At 200% zoom a phone is about 11rem wide, so a marked count's panel and its row give up some room,
+     and both buttons stay on screen beside the number. */
+  @media (max-width: 15rem) {
+    .event-block { padding: var(--space-2); }
+    .count-field.field--missing { padding: .4em .5em .4em .75em; }
+    .counter__row { grid-template-columns: 2rem minmax(0, 1fr) 2rem; gap: var(--space-1); }
+    .counter__btn { width: 2rem; }
+  }
 </style>

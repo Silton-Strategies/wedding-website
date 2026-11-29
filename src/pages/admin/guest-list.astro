@@ -6,7 +6,7 @@
 import Site from '../../layouts/Site.astro';
 import SectionHeading from '../../components/SectionHeading.astro';
 import Button from '../../components/Button.astro';
-import { importGuests, linksShown, newLink, newLinksForUnopened, deleteHousehold, openRepliesOf, orphanedEvents, sheetColumns, sheetTemplate, toCsv, type ImportResult } from '../../lib/admin';
+import { importGuests, linksShown, newLink, newLinksForUnopened, deleteHousehold, removeHousehold, openRepliesOf, orphanedEvents, sheetColumns, sheetTemplate, toCsv, type ImportResult } from '../../lib/admin';
 import { randomToken } from '../../lib/auth';
 import { db, type Household } from '../../lib/db';
 import { site } from '../../lib/config';
@@ -81,7 +81,7 @@ if (form && isDemo() && action !== 'preview') {
     if (url && h) single = { name: h.name, url };
     else message = 'That household isn’t on the guest list any more, so no new link was made.';
   } else if (action === 'remove') {
-    await db().prepare("UPDATE households SET status = 'uninvited', code_hash = NULL WHERE id = ?").bind(String(form.get('id'))).run();
+    await removeHousehold(String(form.get('id')));
     message = 'Removed. That household’s personal link no longer works, and it no longer counts. Its name, contact details, people and replies stay saved, so you can bring it back by importing its rows again with the status invited, until you use Erase below or Delete everything on the Settings page.';
   } else if (action === 'unopened-check') {
     unopenedCheck = (await newLinksForUnopened(Astro.url.origin, { preview: true })).households;

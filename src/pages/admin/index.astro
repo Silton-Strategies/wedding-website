@@ -60,6 +60,10 @@ const n = (count: number, word: string, many = `${word}s`) => `${count} ${count 
 const fmt = (t: string | null) => (t ? new Date(`${t}Z`).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: site.timeZone }) : '');
 // Shared password replies can come from anyone who has the password, so they sit beside the guest list totals and never inside them.
 const showOpen = Boolean(openRsvpEvent) || s.open.length > 0;
+// Each Remove button names its reply, so a screen reader can tell apart a reply and the newer one that replaced
+// it, which often share a name. Two still alike, sent by the same name in the same minute, are told apart by row.
+const removeNames = s.open.map((o) => `${o.name}’s ${o.replacedBy ? 'replaced ' : ''}reply from ${fmt(o.created_at)}`);
+const removeLabels = removeNames.map((x, i) => (removeNames.indexOf(x) === removeNames.lastIndexOf(x) ? x : `${x}, row ${i + 1}`));
 const listOf = (names: string[]) => (names.length > 20 ? `${names.slice(0, 20).join(', ')} and ${names.length - 20} more` : names.join(', '));
 ---
 <Site title="Replies · Admin" admin current="/admin/">
@@ -79,7 +83,7 @@ const listOf = (names: string[]) => (names.length > 20 ? `${names.slice(0, 20).j
     {removeCheck && (
       <div class="panel" id="remove-check" tabindex="-1">
         <h2 class="heading">Remove {removeCheck.name}’s reply?</h2>
-        <p>It stops counting, and this can’t be undone.</p>
+        <p>{removeCheck.replacedBy ? `It was sent ${fmt(removeCheck.created_at)} and replaced by the newer reply from ${removeCheck.replacedBy.name}, so it doesn’t count now. This can’t be undone.` : 'It stops counting, and this can’t be undone.'}</p>
         <form method="post">
           <input type="hidden" name="action" value="open-remove" /><input type="hidden" name="open_id" value={removeCheck.id} />
           <div class="actions"><button class="mini" type="submit">Remove it</button><a class="mini" href="/admin/">Cancel</a></div>
@@ -129,14 +133,14 @@ const listOf = (names: string[]) => (names.length > 20 ? `${names.slice(0, 20).j
     {showOpen && <p class="note">{openRsvpEvent ? `For ${theEvent(openRsvpEvent.title)}, from` : 'From'} people who signed in with the shared password. Anyone with the password can reply here, so check names you don’t recognize. If someone replies again with the same email or phone, only the newer reply counts, even when it gives another name. The older one stays here, marked with the name on the reply that replaced it, so you can spot a mix-up or a prank. Times are {site.timeZone} time. <a href="/admin/export/open.csv">Download the shared-password replies</a></p>}
     {showOpen && <div class="table-wrap">
       <table role="table">
-        <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Name</th><th role="columnheader" scope="col">Reply</th><th role="columnheader" scope="col">Adults</th><th role="columnheader" scope="col">Children</th><th role="columnheader" scope="col">Accommodations</th><th role="columnheader" scope="col">Contact</th><th role="columnheader" scope="col">Note</th><th role="columnheader" scope="col"><span class="visually-hidden">Actions</span></th></tr></thead>
+        <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Name</th><th role="columnheader" scope="col">Reply</th><th role="columnheader" scope="col">Adults</th><th role="columnheader" scope="col">Children</th><th role="columnheader" scope="col">Accommodations</th><th role="columnheader" scope="col">Contact</th><th role="columnheader" scope="col">Note</th><th role="columnheader" scope="col" class="remove-col"><span class="visually-hidden">Actions</span></th></tr></thead>
         <tbody role="rowgroup">
           {s.open.length === 0 && <tr role="row"><td role="cell" colspan="8">No replies yet. They’ll show here as they come in.</td></tr>}
-          {s.open.map((o) => (
+          {s.open.map((o, i) => (
             <tr role="row">
               <th role="rowheader" scope="row">{o.name}{o.replacedBy && <span class="note"> (replaced by the newer reply from {o.replacedBy.name}, {fmt(o.replacedBy.created_at)})</span>}{o.onList && <span class="note on-list">Same email or phone as {o.onList} on the guest list, so check it isn’t counted twice.</span>}</th><td role="cell" data-label="Reply">{o.attending ? 'Coming' : 'Not coming'}</td><td role="cell" data-label="Adults">{o.adults}</td><td role="cell" data-label="Children">{o.children}</td><td role="cell" data-label="Accommodations">{o.access_note}</td>
               <td role="cell" data-label="Contact">{o.email}{o.email && o.phone ? ', ' : ''}{o.phone && <span class="phone">{o.phone}</span>}</td><td role="cell" data-label="Note">{o.note}</td>
-              <td role="cell"><form method="post"><input type="hidden" name="action" value="open-remove-check" /><input type="hidden" name="open_id" value={o.id} /><button class="mini" type="submit">Remove<span class="visually-hidden"> {o.name}’s reply</span></button></form></td>
+              <td role="cell" class="remove-col"><form method="post"><input type="hidden" name="action" value="open-remove-check" /><input type="hidden" name="open_id" value={o.id} /><button class="mini" type="submit">Remove<span class="visually-hidden"> {removeLabels[i]}</span></button></form></td>
             </tr>
           ))}
         </tbody>
@@ -210,6 +214,10 @@ const listOf = (names: string[]) => (names.length > 20 ? `${names.slice(0, 20).j
     .table-wrap { overflow: visible; }
     .table-wrap table { font-size: .75rem; }
     .table-wrap th, .table-wrap td { overflow-wrap: anywhere; padding: .3rem .35rem; }
+    /* A column heading breaks only between words, so each column is at least as wide as its longest heading word. */
+    .table-wrap thead th { overflow-wrap: break-word; }
+    /* The Remove buttons don't print, so their column goes too and gives its width to the others. */
+    .table-wrap .remove-col { display: none; }
     /* A phone number split at its dash, or an email cut a letter short of its end, is easy to copy down wrong.
        An email still breaks if it's longer than its column. */
     .table-wrap td[data-label='Phone'], .table-wrap .phone { white-space: nowrap; }

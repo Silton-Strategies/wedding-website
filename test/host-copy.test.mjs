@@ -19,6 +19,7 @@ import { githubStub } from './support/github-stub.mjs';
 import { copySite, cleanEnv } from './support/site-copy.mjs';
 import { kitCopy } from './support/sample-shape.mjs';
 import { withOpenRsvp } from './support/config-shapes.mjs';
+import { SHAPES, shapePlan } from './support/host-shapes.mjs';
 
 const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const load = async (file) => import(pathToFileURL(file).href);
@@ -26,31 +27,7 @@ const byDate = (a, b) => a.date.localeCompare(b.date) || a.time.padStart(5, '0')
 const noon = (day, days = 0) => new Date(Date.parse(`${day}T12:00:00Z`) + days * 86400_000);
 const dayAfter = (day) => noon(day, 1).toISOString().slice(0, 10);
 
-/**
- * Each way a host's copy may look, all of them valid. "renamed" keeps the sample's pages but renames the
- * first event, adds one the morning after the last and deletes every note to the hosts, as an assistant
- * asked to rewrite each page usually does. The other shapes start from the sample's events:
- * - minimal: a single event of the kind "other", with no pages, no photos, no guide button and no
- *   .github/ISSUE_TEMPLATE, which START-HERE says a host may delete;
- * - punctuated: titles a host may well write, each starting with "The" and holding a curly apostrophe and
- *   & ( ) +, and a photo but no pages folder, so a test that builds a pattern from a raw title fails here;
- * - reversed: the events typed last day first, which the site puts back in date order;
- * - one-day: every event on the same day, typed evening first;
- * - open-rsvp: every optional setting left out, rsvp included, so there is no note box, no question about
- *   children and no event note, and one public event takes replies from the shared password;
- * - late-replies and after-event: "renamed" with the tests' clock moved past the reply-by date, and a
- *   month past the last event, when hosts still publish fixes.
- */
-const SHAPES = {
-  renamed: 'with the sample\'s pages rewritten, one event renamed, one added and no notes to the hosts left',
-  minimal: 'with one event, no pages, no photos and no issue forms',
-  punctuated: 'with titles that start with "The" and hold ’ & ( ) +, a photo and no pages folder',
-  reversed: 'with the events typed last day first',
-  'one-day': 'with every event on one day, typed evening first',
-  'open-rsvp': 'with every optional setting left out and the shared password taking replies for one event',
-  'late-replies': 'run the day after its reply-by date',
-  'after-event': 'run a month after its last event',
-};
+// The shapes, which of them run on each system and how long each may take are in support/host-shapes.mjs.
 
 /** Rewrites the copy the way a host does in START-HERE steps 3 to 6, with made-up words of their own, and says when its tests run. */
 async function personalize(dir, shape) {
@@ -61,10 +38,12 @@ async function personalize(dir, shape) {
     .replace(/("(?:name|database_name)"\s*:\s*)"[^"]*"/g, '$1"spring-celebration"')
     .replace(/("DEMO_MODE"\s*:\s*)"true"/g, '$1"false"');
   writeFileSync(wrangler, ownSettings(readFileSync(wrangler, 'utf8')));
-  const { SAMPLE_WORDS = [], SAMPLE_FILES = [], HOST_NOTE = '(Hosts:', STAND_IN_HOSTS = [] } = await load(join(dir, 'scripts/sample-check.mjs'));
+  const { SAMPLE_WORDS = [], SAMPLE_FULL_NAMES = [], SAMPLE_FILES = [], HOST_NOTE = '(Hosts:', STAND_IN_HOSTS = [] } = await load(join(dir, 'scripts/sample-check.mjs'));
   // The sample's gift and charity links go to a stand-in address, and a host puts in their own page.
   const standIn = new RegExp(`https?://(?:[\\w-]+\\.)*(?:${STAND_IN_HOSTS.map(escape).join('|') || '(?!)'})(?![\\w.-]*\\w)`, 'gi');
   const own = (text) => {
+    // The sample's people become the host's own, so the name at the top of the home page is theirs too.
+    for (const name of SAMPLE_FULL_NAMES) text = text.replace(new RegExp(`(?<![\\p{L}\\p{N}])${escape(name)}(?![\\p{L}\\p{N}])`, 'giu'), 'Riley Lakeside');
     for (const word of SAMPLE_WORDS) text = text.replace(new RegExp(`(?<![\\p{L}\\p{N}])${escape(word)}(?![\\p{L}\\p{N}])`, 'giu'), 'Lakeside');
     return text.replace(standIn, 'https://lakeside-garden.test').split(HOST_NOTE).join('(Note:');
   };
@@ -187,6 +166,10 @@ async function checkCopy(shape) {
   }
 }
 
-describe('a host\'s own copy passes npm run check and the deploy check', { concurrency: 2, skip: !kitCopy && 'this copy is a host\'s own, and these check the kit\'s tests' }, () => {
-  for (const [shape, name] of Object.entries(SHAPES)) test(name, { timeout: 600_000 }, () => checkCopy(shape));
+const plan = shapePlan();
+describe('a host\'s own copy passes npm run check and the deploy check', { concurrency: plan.concurrency, skip: !kitCopy && 'this copy is a host\'s own, and these check the kit\'s tests' }, () => {
+  for (const [shape, name] of Object.entries(SHAPES)) {
+    const skip = !plan.shapes.includes(shape) && 'on Windows only the copies that differ in their files run, and Linux and macOS run every one (support/host-shapes.mjs)';
+    test(name, { timeout: plan.limit, skip }, () => checkCopy(shape));
+  }
 });

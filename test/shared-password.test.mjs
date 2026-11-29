@@ -223,7 +223,7 @@ test('a shared-password guest who gave only a short phone number is told to get 
   assert.match(told, /If plans change, please get in touch/);
   assert.doesNotMatch(told, /same email or phone/);
 
-  const full = await render('rsvp', { path: '/rsvp/', method: 'POST', session: guest(), form: { attending: 'yes', name: 'Sam Lane', phone: '(312) 555-0124', adults: '1' } });
+  const full = await render('rsvp', { path: '/rsvp/', method: 'POST', session: guest(), form: { attending: 'yes', name: 'Sam Lane', phone: '(555) 555-0124', adults: '1' } });
   assert.equal(full.res.status, 303);
   assert.match(text((await render('rsvp', { path: '/rsvp/?thanks=yes', session: guest(), cookie: cookiesFrom(full.set, '__Host-saved') })).html), /same email or phone/);
 });

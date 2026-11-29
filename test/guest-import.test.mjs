@@ -123,7 +123,10 @@ test('two imports at once never show a link that doesn’t work', async () => {
   ]);
   const shown = [...a.links, ...b.links];
   assert.equal(shown.length, 30, 'each household is listed once in all');
-  assert.equal(a.linksSkipped + b.linksSkipped, 30);
+  // The first to save keeps every link, and the other is told the list changed under it and shows none.
+  const stopped = [a, b].filter((r) => /guest list changed while this import was saving/.test(r.problems?.[0] ?? ''));
+  assert.equal(stopped.length, 1, JSON.stringify([a.problems, b.problems]));
+  assert.equal(stopped[0].links.length, 0);
   for (const l of shown) assert.equal(await opens(codeOf(l.url)), l.id);
 });
 

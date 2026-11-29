@@ -20,7 +20,13 @@ dev.vars*
 *.xlsx
 *.xlsm
 *.xls
+*.xlsb
+*.xlt
+*.xltx
+*.xltm
 *.ods
+*.ots
+*.fods
 *.numbers
 *.sql
 *.sqlite*
@@ -28,13 +34,34 @@ dev.vars*
 /guest-list*
 /guests*
 /personal-links*
-# Documents, zip files and other archives, which can hold a guest list the privacy check can't read inside.
+# Documents, slide decks, saved emails, contact cards, zip files and other archives, which can hold a guest
+# list or guests' contact details.
 *.pdf
 *.doc
 *.docx
+*.docm
+*.dot
+*.dotx
+*.dotm
 *.pages
 *.odt
+*.ott
+*.fodt
 *.rtf
+*.ppt
+*.pptx
+*.pptm
+*.pps
+*.ppsx
+*.pot
+*.potx
+*.key
+*.odp
+*.fodp
+*.msg
+*.eml
+*.mbox
+*.vcf
 *.zip
 *.7z
 *.rar

@@ -77,8 +77,9 @@ test('only example.com, example.org and example.net themselves pass the email ru
 });
 
 test('a phone number written with two marks between its parts is caught, and the examples still pass', () => {
-  // Built from parts, so this file holds no real-looking number for the check to find.
-  for (const real of [`+44 (0)20 ${'71'}23 ${'45'}67`, `+1 (612) 734-${'22'}91`, `612 - 734 - ${'22'}91`]) assert.equal(run({ 'notes.md': `Call ${real}\n` }).code, 1, real);
+  // Built from parts, so this file holds no real-looking number for the check to find. No phone has the 299
+  // area code, so the US ones can't ring anyone.
+  for (const real of [`+44 (0)20 ${'71'}23 ${'45'}67`, `+1 (299) 734-${'22'}91`, `299 - 734 - ${'22'}91`]) assert.equal(run({ 'notes.md': `Call ${real}\n` }).code, 1, real);
   for (const fine of ['+44 (0)20 7946 0018', '+1 (612) 555-0123', '612 - 555 - 0123', 'Pages 200 - 300']) assert.equal(run({ 'notes.md': `Call ${fine}\n` }).code, 0, fine);
 });
 
