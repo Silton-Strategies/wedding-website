@@ -3,13 +3,12 @@
 // invitations under a slug that is gone, the template's example rows, an empty for: on a page, photo names
 // that differ only in case, a long sheet on the free plan, and the Settings page's last word after a sign-out
 // or a delete. Each runs the site's own code on the local stand-in for D1, and fails if the problem comes back.
-import { register } from 'node:module';
+import './support/astro-hooks.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeD1 } from './support/d1.mjs';
 import config from '../event.config.ts';
 
-register('./support/astro-hooks.mjs', import.meta.url);
 const { experimental_AstroContainer } = await import('astro/container');
 const { ensureSchema, db, loadHousehold } = await import('../src/lib/db.ts');
 const { saveHouseholdReply } = await import('../src/lib/rsvp.ts');

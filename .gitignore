@@ -3,6 +3,8 @@ node_modules
 dist/
 .astro/
 .wrangler/
+# The read-only preview npm run preview:pages makes. It goes to the gh-pages branch, never to main.
+/static-preview/
 .DS_Store
 # Passwords for running the site on your own computer.
 .dev.vars

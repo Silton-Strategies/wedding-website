@@ -7,7 +7,7 @@
  */
 import Door from '../../components/Door.astro';
 import Button from '../../components/Button.astro';
-import { clearOldCounts, clientBucket, sha256, startSession, takeTry } from '../../lib/auth';
+import { clearOldCounts, clientBucket, linkMissTry, sha256, startSession } from '../../lib/auth';
 import { db } from '../../lib/db';
 import { isDemo } from '../../lib/env';
 
@@ -42,25 +42,36 @@ if (Astro.request.method === 'POST') {
     }
     return Astro.redirect('/');
   }
-  const miss = await takeTry([{ bucket: await clientBucket(Astro.request, 'link'), perDay: 60 }]);
-  message = miss.allowed
+  const miss = await linkMissTry(Astro.request);
+  // The cap across everyone is only about the database's writes, and the code has already been looked
+  // up, so a refusal there says what the lookup found.
+  message = miss.allowed || miss.refused?.siteWide
     ? 'This personal link isn’t working. It may have been replaced by a newer one.'
     : 'Too many tries today. Please try again tomorrow.';
   Astro.response.status = miss.allowed ? 404 : 429;
 }
 ---
 <Door title="Your invitation">
-  <form method="post" action="/invitation/open/">
-    <input type="hidden" name="code" value={code} />
-    {message && <p class="message note" id="link-error" role="alert">{message}</p>}
-    {asHost && !message && <p class="message note">You’re signed in as the host. Opening this invitation signs you out of the admin pages, so you see the site as this household does. To keep both, open the link in a private window instead.</p>}
-    <Button type="submit">{asHost ? 'Sign out of admin and open it' : 'Open your invitation'}</Button>
-  </form>
-  {message && <p class="note"><a href="/lost-link/">Lost your personal link?</a></p>}
-  {!message && <p class="note">This link works like a key to your invitation, so please keep it to yourself. On a borrowed or shared device, open it in a private window, so the device doesn’t keep it.</p>}
+  {/* A code that matched nothing won't match on another tap, and each tap counts toward the tries a whole
+      shared network gets, so a link that isn't working offers only the way to get a new one. */}
+  {message ? (
+    <>
+      <p class="message note" id="link-error" role="alert">{message}</p>
+      <Button href="/lost-link/">Get a new link</Button>
+    </>
+  ) : (
+    <>
+      <form method="post" action="/invitation/open/">
+        <input type="hidden" name="code" value={code} />
+        {asHost && <p class="message note">You’re signed in as the host. Opening this invitation signs you out of the admin pages, so you see the site as this household does. To keep both, open the link in a private window instead.</p>}
+        <Button type="submit">{asHost ? 'Sign out of admin and open it' : 'Open your invitation'}</Button>
+      </form>
+      <p class="note">This link works like a key to your invitation, so please keep it to yourself. On a borrowed or shared device, open it in a private window, so the device doesn’t keep it.</p>
+    </>
+  )}
   <script is:inline>
     // Takes the code out of the address bar and this tab's history, so the next person on a shared
-    // device can't go back to it. The form above still has it.
+    // device can't go back to it. The button's form still has it.
     if (/^\/invitation\/[^/]+/.test(location.pathname)) history.replaceState(null, '', '/invitation/');
   </script>
 </Door>

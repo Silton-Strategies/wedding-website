@@ -58,8 +58,10 @@ export const GET: APIRoute = async ({ params }) => {
         const group = [...Array(o.adults).fill('adult'), ...Array(o.children).fill('child')];
         // Someone on the guest list who also replied with the shared password would be counted twice.
         const from = o.onList ? `Shared password reply, same email or phone as ${o.onList} on the guest list, so check it isn't counted twice` : 'Shared password reply, not on the guest list';
-        if (!o.attending || !group.length) rows.push([o.name, '', from, '', o.attending ? 'yes' : 'no', '', '']);
-        else group.forEach((who, i) => rows.push([o.name, '', group.length > 1 ? `${from} (${i + 1} of ${group.length})` : from, who, 'yes', i === 0 ? o.access_note : '', '']));
+        // The guest typed their name in one box, so it goes whole under first, where a place card reads it as typed.
+        // Splitting it at a space would guess wrong for names written family name first.
+        if (!o.attending || !group.length) rows.push(['', o.name, from, '', o.attending ? 'yes' : 'no', '', '']);
+        else group.forEach((who, i) => rows.push(['', o.name, group.length > 1 ? `${from} (${i + 1} of ${group.length})` : from, who, 'yes', i === 0 ? o.access_note : '', '']));
       }
     }
   } else if (kind === 'open') {

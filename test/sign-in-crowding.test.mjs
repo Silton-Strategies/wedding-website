@@ -111,7 +111,8 @@ test('right passwords sent at once from many connections are never told their ow
 
 test('right passwords sent at once from one connection stop exactly at the day’s cap on fresh sign-ins', async () => {
   await site();
-  const venue = '192.0.2.44';
+  // One IPv6 /64, which has the visitor's cap. An IPv4 address has a shared network's (shared-ipv4-sign-ins.test.mjs).
+  const venue = '2001:db8:44:1::1';
   for (let n = 1; n < auth.GUEST_SIGN_INS_PER_VISITOR_DAY; n++) assert.equal(await guestDoor(venue, GUEST), 'in', `sign-in ${n}`);
   const burst = await Promise.all(Array.from({ length: 6 }, () => guestDoor(venue, GUEST)));
   assert.equal(burst.filter((s) => s === 'in').length, 1);

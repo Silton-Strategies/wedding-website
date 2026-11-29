@@ -26,20 +26,21 @@ test('a real family with the sample\'s names passes the sample check', () => {
 });
 
 test('the names are still reported alongside the sample\'s other leftovers, each saying an own name is fine', () => {
-  const found = findSampleLeftovers({ ...real, 'content/pages/travel.md': visibleText('Stay at the Harbor Street Hotel.') });
+  const found = findSampleLeftovers({ ...real, 'content/pages/travel.md': visibleText('Stay at the Quillmere Wharf Hotel.') });
   const got = words(found);
-  for (const w of ['Harbor Street Hotel', 'Avery’s Bat Mitzvah', 'Dana and Chris', 'Jamie Park', 'about-avery.md']) assert.ok(got.includes(w), `${w}: ${got}`);
+  for (const w of ['Quillmere Wharf Hotel', 'Avery’s Bat Mitzvah', 'Dana and Chris', 'Jamie Park', 'about-avery.md']) assert.ok(got.includes(w), `${w}: ${got}`);
   const said = describeLeftovers(found);
   assert.match(said, /"Jamie Park" in content\/pages\/wedding\.md\. If this is your own name, or your child's, that's fine: it stops counting by itself once the rest of this list is gone, so it needs no KEEP_SAMPLE_WORDS/);
-  // The way past offered is for the place, never for a name, which needs no variable.
-  assert.match(said, /KEEP_SAMPLE_WORDS="Harbor Street Hotel"/);
+  // The way past offered is for the place, never for a name, which needs no variable. The town's name is
+  // the first sample word found in any sample place, so it is the example.
+  assert.match(said, /KEEP_SAMPLE_WORDS="Quillmere"/);
   for (const name of SAMPLE_NAMES) assert.ok(!said.includes(`KEEP_SAMPLE_WORDS="${name}"`), name);
 });
 
 test('an untouched sample is still caught by its places and its sample: true lines alone', () => {
-  const config = { sample: true, siteName: 'Avery’s Bat Mitzvah', placeLine: 'Quillmere', events: [{ place: '250 Harbor Street' }] };
+  const config = { sample: true, siteName: 'Avery’s Bat Mitzvah', placeLine: 'Quillmere', events: [{ place: '250 Quillmere Wharf' }] };
   const got = words(findSampleLeftovers({ 'event.config.ts': configText(config) }));
-  for (const w of [SAMPLE_FLAG, 'Quillmere', '250 Harbor Street', 'Avery’s Bat Mitzvah']) assert.ok(got.includes(w), `${w}: ${got}`);
+  for (const w of [SAMPLE_FLAG, 'Quillmere', '250 Quillmere Wharf', 'Avery’s Bat Mitzvah']) assert.ok(got.includes(w), `${w}: ${got}`);
   // A sample marked as such stops the deploy even with every word kept.
   assert.ok(words(findSampleLeftovers({ 'event.config.ts': configText({ sample: true }) })).includes(SAMPLE_FLAG));
 });

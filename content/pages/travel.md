@@ -15,7 +15,7 @@ We can't wait to see you.
 Two places are close to the venue.
 
 - **The Quillmere Inn:** ten minutes from Quillmere Mill by car.
-- **Mill Creek Cottages:** small cabins a short walk from the venue. They fill up fast.
+- **Quillmere Creek Cottages:** small cabins a short walk from the venue. They fill up fast.
 
 ## Getting there
 

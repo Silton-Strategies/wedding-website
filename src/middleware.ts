@@ -7,8 +7,35 @@ const LOCAL = ['localhost', '127.0.0.1', '[::1]'];
 
 /** A personal link's "Open your invitation" step, whose address holds the link's code. */
 const LINK_STEP = /^\/invitation\/[^/]+\/?$/;
-/** Pages anyone can reach: the sign-in doors, a personal link's "Open your invitation" step, lost link help and robots.txt. */
+/** Pages anyone can reach: the sign-in doors, a personal link's "Open your invitation" step, the help and contact page and robots.txt. */
 const OPEN = [/^\/sign-in\/?$/, LINK_STEP, /^\/lost-link\/?$/, /^\/admin\/sign-in\/?$/, /^\/robots\.txt$/];
+
+/**
+ * An address as a page might be picked from it: decoded (twice over, for "%2561" written for "%61"),
+ * with doubled slashes and "." and ".." steps taken out, in lower case. Astro tidies an address before
+ * it picks a page, and the admin check below must never depend on how it does that, so an address that
+ * could reach an admin page by any spelling is held to the admin rule. It is used only for that check,
+ * which can only show the admin door more often.
+ */
+function plainPath(path: string): string {
+  let p = path;
+  for (let i = 0; i < 3; i++) {
+    try {
+      const d = decodeURIComponent(p);
+      if (d === p) break;
+      p = d;
+    } catch {
+      break;
+    }
+  }
+  p = p.replace(/\\/g, '/').replace(/\/{2,}/g, '/');
+  try {
+    p = new URL(p, 'https://site.invalid').pathname;
+  } catch {
+    // An address the URL reader can't take is still checked as it stands.
+  }
+  return p.replace(/\/{2,}/g, '/').toLowerCase();
+}
 
 /**
  * Every page goes through here before anything is shown. Without a valid sign-in, any address
@@ -52,8 +79,14 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
   }
   ctx.locals.session = session;
 
-  const isOpen = OPEN.some((re) => re.test(url.pathname));
-  const isAdmin = isAdminPath(url.pathname) && !isOpen;
+  const plain = plainPath(url.pathname);
+  // An address counts as open only when it reads as an open page both as sent and tidied up, so no
+  // spelling can make another page look like one of them.
+  const isOpen = OPEN.some((re) => re.test(url.pathname)) && OPEN.some((re) => re.test(plain));
+  // The page Astro picked counts as well as the address, so an admin page reached by any spelling of
+  // its address still needs an admin sign-in, whatever the address looks like.
+  const adminRoute = isAdminPath(ctx.routePattern ?? '') && !/^\/admin\/sign-in\/?$/.test(ctx.routePattern);
+  const isAdmin = adminRoute || (isAdminPath(plain) && !isOpen);
   const isGet = ctx.request.method === 'GET' || ctx.request.method === 'HEAD';
   ctx.locals.returnTo = safeReturnPath(url.pathname + url.search);
 

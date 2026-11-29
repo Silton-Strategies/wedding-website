@@ -14,12 +14,18 @@
 
 import { pageSettings } from '../src/lib/validate.ts';
 
-/** The sample's made-up places, addresses and photo, which no real event has. */
+/**
+ * The sample's made-up places, addresses and photo, which no real event has. 'Quillmere' alone catches every
+ * sample place. The full addresses and hotels are listed too, so the deploy check names the exact words a
+ * host has to find and change.
+ */
 export const SAMPLE_WORDS = [
+  // Both samples are set in the town of Quillmere
+  'Quillmere',
   // Bar or bat mitzvah sample
-  'Quillmere', '100 Willow Lane', '250 Harbor Street', 'Harbor Street Hotel',
+  '100 Quillmere Avenue', '250 Quillmere Wharf', 'Quillmere Wharf Hotel',
   // Wedding sample
-  '48 Orchard Road', '1 Mill Race Way', 'Mill Creek Cottages',
+  '48 Quillmere Orchard Road', '1 Quillmere Mill Road', 'Quillmere Creek Cottages',
   // Both samples show this photo
   'placeholder.png',
 ];
@@ -54,6 +60,14 @@ const flagged = (text) => text.startsWith(CONFIG_FLAG) || FLAG_LINE.test(pageSet
 
 /** A note to the hosts in the sample's visible text, like "(Hosts: add the link here.)". */
 export const HOST_NOTE = '(Hosts:';
+
+/**
+ * The sample's gift and charity links point at example.com, which belongs to nobody, so a guest who taps one
+ * lands on an empty page. No real site links there, so a link like this counts on its own, with no other
+ * leftover, and KEEP_SAMPLE_WORDS doesn't pass it.
+ */
+export const STAND_IN_HOSTS = ['example.com', 'example.net', 'example.org'];
+const STAND_IN_LINK = /https?:\/\/(?:[^\s\/?#@)\]>"'<]*\.)?(example\.(?:com|net|org))(?![\w-]|\.[\w-])/gi;
 
 const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const matcher = (word) => new RegExp(`(?<![\\p{L}\\p{N}])${escape(word)}(?![\\p{L}\\p{N}])`, 'iu');
@@ -92,12 +106,18 @@ export function findSampleLeftovers(texts, { photos = [], keep = [] } = {}) {
     }
   };
   look([...SAMPLE_WORDS, HOST_NOTE]);
-  if (!found.length) return found;
-  for (const f of SAMPLE_FILES) {
-    const where = Object.keys(texts).filter((file) => file === f || file.endsWith(`/${f}`));
-    if (where.length && !kept.has(f)) found.push({ word: f, where });
+  if (found.length) {
+    for (const f of SAMPLE_FILES) {
+      const where = Object.keys(texts).filter((file) => file === f || file.endsWith(`/${f}`));
+      if (where.length && !kept.has(f)) found.push({ word: f, where });
+    }
+    look([...SAMPLE_NAMES, ...SAMPLE_PHRASES]);
   }
-  look([...SAMPLE_NAMES, ...SAMPLE_PHRASES]);
+  // Checked after the names, so a stand-in link alone never makes a family's own names count.
+  for (const host of STAND_IN_HOSTS) {
+    const where = Object.entries(texts).filter(([, text]) => [...text.matchAll(STAND_IN_LINK)].some((m) => m[1].toLowerCase() === host)).map(([file]) => file);
+    if (where.length) found.push({ word: host, where });
+  }
   return found;
 }
 
@@ -106,13 +126,14 @@ export function describeLeftovers(found) {
   const say = ({ word, where }) => {
     if (word === SAMPLE_FLAG) return `The line "${SAMPLE_FLAG}" at the top of ${where.join(', ')}. Each of these files is still the kit's sample, with wording, dress codes and promises that may not fit your event. Read each one through, change every detail to yours, and then delete that line from it`;
     if (SAMPLE_FILES.includes(word)) return `The sample's own page ${where.join(', ')}. If it's about your own child of that name, that's fine, and it stops counting once the rest of this list is gone. Otherwise rename the file for your own page, or delete it`;
+    if (STAND_IN_HOSTS.includes(word)) return `A link to ${word} in ${where.join(', ')}. It's a stand-in from the sample. Put in the real page, or take that line out`;
     if (SAMPLE_NAMES.includes(word)) return `"${word}" in ${where.join(', ')}. If this is your own name, or your child's, that's fine: it stops counting by itself once the rest of this list is gone, so it needs no KEEP_SAMPLE_WORDS`;
     return `${word === HOST_NOTE ? 'A "(Hosts: …)" note' : `"${word}"`} in ${where.join(', ')}`;
   };
   const list = found.map((f) => `\n      ${say(f)}`).join('');
   // The example is a word this site really holds, so it never names the other kit's sample. A name needs no
   // variable, since it stops counting with the rest, so it is never the example.
-  const example = found.map((f) => f.word).find((w) => w !== SAMPLE_FLAG && w !== HOST_NOTE && !SAMPLE_FILES.includes(w) && !SAMPLE_NAMES.includes(w));
+  const example = found.map((f) => f.word).find((w) => w !== SAMPLE_FLAG && w !== HOST_NOTE && !SAMPLE_FILES.includes(w) && !SAMPLE_NAMES.includes(w) && !STAND_IN_HOSTS.includes(w));
   const keep = example ? ` If one of these really is yours, like a venue that shares a sample's name, keep it on purpose with the variable KEEP_SAMPLE_WORDS, for example KEEP_SAMPLE_WORDS="${example}" (guides/01-setup.md, "If something goes wrong").` : '';
   return `The sample's made-up text is still in your site, so guests would read it:${list}\n    Replace each with your own words, or remove it (START-HERE.md, step 6). Notes inside <!-- Hosts: --> are fine, because they never reach guests.${keep}`;
 }

@@ -2,13 +2,12 @@
 // shared-password form with questions still open writes nothing to the counts, the thank-you after a
 // shared-password reply repeats what was sent, and a household asked again sees which questions are new.
 // Each one fails if the problem comes back.
-import { register } from 'node:module';
+import './support/astro-hooks.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeD1 } from './support/d1.mjs';
 import { literal, asHtml } from './support/event-words.mjs';
 
-register('./support/astro-hooks.mjs', import.meta.url);
 const { experimental_AstroContainer } = await import('astro/container');
 const { default: config } = await import('../event.config.ts');
 const { site: siteConfig } = await import('../src/lib/config.ts');

@@ -1,4 +1,5 @@
 import { register } from 'node:module';
+import { fileURLToPath } from 'node:url';
 
 // Cloudflare's build sets these, and hosts may set the deploy checks' own variables there too, so a build
 // command like `npm run build && npm test` hands them to every test. A check or build a test starts would
@@ -6,6 +7,14 @@ import { register } from 'node:module';
 for (const k of Object.keys(process.env)) {
   if (/^(WORKERS_CI|WRANGLER_|REPO_PRIVATE_CONFIRMED$|DEPLOY_OUTSIDE_MAIN$|KEEP_SAMPLE_WORDS$|ALLOW_UNKNOWN_BRANCH$|ALLOW_LIVE_NOT_ON_MAIN$|CLOUDFLARE_ACCOUNT_ID$)/.test(k)) delete process.env[k];
 }
+
+// A host's computer may sign every commit with a key that asks for approval, or run a company hook before
+// each commit, and the tests make commits of their own in throwaway folders. Leaving out the computer's own
+// Git settings, as scripts/check-config.mjs does for its own Git calls, keeps those from stopping the tests.
+// Every process a test starts inherits this. The settings file is an empty one of the kit's own, not the
+// system's null device, whose Windows name some Git builds can't open as a settings file.
+process.env.GIT_CONFIG_GLOBAL = fileURLToPath(new URL('./no-git-settings.gitconfig', import.meta.url));
+process.env.GIT_CONFIG_NOSYSTEM = '1';
 
 // Hosts deploy in the weeks after their reply-by date and after the event too, so the kit's own CI runs
 // every test with the clock moved to those days (test/host-copy.test.mjs). TEST_NOW starts the clock at

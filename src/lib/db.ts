@@ -170,7 +170,7 @@ export class SiteSetupError extends Error {
 export const SITE_NAME: string = siteName;
 
 /**
- * Every database is marked the first time the site uses it: "demo" for the public demo, "event" for
+ * Every database is marked the first time the site uses it: "demo" for demo mode, "event" for
  * a real event. The demo publishes its passwords and personal links, so a demo must never open a
  * real guest list, and a real site must never run on a database that still holds the demo's links.
  * The mark lives in the database itself, so a changed setting or a new version of the Worker can't
@@ -183,7 +183,7 @@ async function checkPurpose(): Promise<void> {
     throw wanted === 'demo'
       ? new SiteSetupError('DEMO_MODE is "true", but this database belongs to a real event. Set DEMO_MODE to "false", or give the demo its own Worker and database.',
         "This demo is connected to a real event's database, so it stopped before showing anything.")
-      : new SiteSetupError('This database was made for the public demo, so its published links would still open it. Make a new D1 database for your event and put its id in wrangler.jsonc. If this is the local database on your own computer, from trying the demo with DEMO_MODE set to "true", delete the .wrangler/state folder in the site\'s folder instead, and the site makes a new, empty local database the next time it starts.',
+      : new SiteSetupError('This database was made for demo mode, so its sample passwords and links would still open it. Make a new D1 database for your event and put its id in wrangler.jsonc. If this is the local database on your own computer, from trying the demo with DEMO_MODE set to "true", delete the .wrangler/state folder in the site\'s folder instead, and the site makes a new, empty local database the next time it starts.',
         "This site is connected to the demo's database, so it stopped before showing anything.");
   }
   if (row) return;

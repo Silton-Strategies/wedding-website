@@ -220,11 +220,11 @@ const errorFor = (field: string) => {
   if (field === 'name') return 'Enter your name.';
   if (field === 'email' && missing.includes('a full email address')) return 'Enter a full email address, like name@example.com.';
   if (field === 'phone' && missing.includes('a full phone number')) return 'Enter a whole phone number, with its area code, or leave it blank.';
-  const top = /^a number up to (\d+)/.exec(what)?.[1];
+  const top = /^a (?:whole number from 0 to|number up to) (\d+)/.exec(what)?.[1];
   const group = /:(adults|children)$/.exec(field)?.[1];
-  if (field.startsWith('n:') && top) return `Choose a number from 0 to ${top}.`;
+  if (field.startsWith('n:') && top) return `Choose a ${what.startsWith('a whole') ? 'whole ' : ''}number from 0 to ${top}.`;
   if (field.startsWith('n:')) return group ? `Enter how many ${group} are coming. Enter 0 if none of them can make it.` : 'Enter how many are coming. Enter 0 if no one can make it.';
-  if (field === 'adults' || field === 'children') return /smaller count/.test(missing.join(' ')) ? `One reply can count up to ${OPEN_REPLY_MAX} people in all.` : 'Enter how many are coming.';
+  if (field === 'adults' || field === 'children') return /whole number/.test(missing.join(' ')) ? 'Enter a whole number, like 2.' : /smaller count/.test(missing.join(' ')) ? `One reply can count up to ${OPEN_REPLY_MAX} people in all.` : 'Enter how many are coming.';
   return undefined;
 };
 const reachMissing = missing.includes('an email or phone number');
@@ -234,11 +234,12 @@ const savedAccess = preview ? (posted ? accessNote(posted) : null) : household?.
 const savedNote = preview ? (posted ? clean(posted.get('note'), MAX.text) || null : null) : household?.note ?? null;
 // Named nameOf, since the template's `who` is the list of people invited to an event.
 const nameOf = (p: Person) => nameIn(p, listed);
-// The one who answered last is chosen again. Replies saved before the site kept the person's id match by
-// first name, and only when that name fits one person. On a first reply nobody is chosen, so whoever
-// fills in the form says who they are, and the reply isn't credited to someone else.
-const byName = household?.changed_by ? answerers.filter((p) => p.first === household.changed_by) : [];
-const lastAnswerer = answerers.find((p) => p.id === household?.changed_by_id) ?? (byName.length === 1 ? byName[0] : undefined);
+// Who answered last, named in the line above the form. Replies saved before the site kept the person's id
+// match by first name, and only when that name fits one person. "Who is answering?" is never chosen ahead,
+// so whoever fills in the form says who they are, and a change isn't credited to the last person who answered.
+const byName = household?.changed_by ? listed.filter((p) => p.first === household.changed_by) : [];
+const lastAnswerer = listed.find((p) => p.id === household?.changed_by_id) ?? (byName.length === 1 ? byName[0] : undefined);
+const repliedOn = household?.changed_at ? new Date(`${household.changed_at}Z`).toLocaleDateString('en-US', { month: 'long', day: 'numeric', timeZone: site.timeZone }) : '';
 // After the hosts add someone, or invite the household to one more event, the questions nobody has
 // answered yet are named above the form and marked, so a household that replied before sees what's new.
 const unanswered = (p: Person, slug: string) => !replies.some((r) => r.person_id === p.id && r.event === slug);
@@ -275,7 +276,10 @@ const reach = await readContact();
 <Site title="RSVP" current="/rsvp/">
   <section class="narrow block">
     <SectionHeading label={saved ? 'Your reply' : noForm ? 'RSVP' : 'Kindly reply'} title={saved ? 'Thank you' : !open && session.r !== 'admin' ? 'Replies are closed' : noForm ? 'How to reply' : household ? 'Will you join us?' : openTitle} level="h1" />
-    {open && !saved && !replied && !noForm && (late ? <p class="center">We’d still love to hear from you.</p> : <p class="center">Please reply by {rsvpBy.long}.</p>)}
+    {open && !saved && !replied && !noForm && !(hasReply && !posted) && (late ? <p class="center">We’d still love to hear from you.</p> : <p class="center">Please reply by {rsvpBy.long}.</p>)}
+    {open && !saved && !posted && hasReply && listed.length > 0 && (
+      <p class="center">{solo ? 'You' : 'Your household'} replied{repliedOn && ` on ${repliedOn}`}{!solo && lastAnswerer ? `, last changed by ${nameOf(lastAnswerer)}` : ''}. {solo || counted ? 'To change it, change anything below and send it again.' : 'To change it, say who is answering, change anything below and send it again.'}</p>
+    )}
 
     {session.r === 'admin' && <p class="message center">You’re signed in as an admin. Replies are on the <a href="/admin/">admin page</a>.</p>}
 
@@ -364,7 +368,7 @@ const reach = await readContact();
 
         {counted ? null : solo
           ? <input type="hidden" name="by" value={listed[0].id} />
-          : <Field label="Who is answering?" name="by" choices={answerers.map((p) => ({ value: p.id, label: nameOf(p) }))} value={field('by', lastAnswerer?.id)} required ask="who is answering" error={errorFor('by')} />}
+          : <Field label="Who is answering?" name="by" choices={answerers.map((p) => ({ value: p.id, label: nameOf(p) }))} value={field('by')} required ask="who is answering" error={errorFor('by')} />}
 
         {eventsWithPeople.map(({ e, who }) => (
           <fieldset class="event-block">
@@ -517,7 +521,7 @@ const reach = await readContact();
   const countError = (f) => {
     const input = f.querySelector('input');
     if (!input.value.trim()) return;
-    const words = `Choose a number from 0 to ${input.max}.`;
+    const words = `Choose a ${Number.isInteger(Number(input.value)) ? '' : 'whole '}number from 0 to ${input.max}.`;
     let msg = f.querySelector('[data-error]');
     if (!msg) {
       msg = document.createElement('p');
@@ -550,7 +554,8 @@ const reach = await readContact();
     f.querySelector('input[aria-invalid]')?.removeAttribute('aria-invalid');
     const flag = f.querySelector('[data-flag]'); if (flag) flag.hidden = true;
   };
-  const isOpenCount = (i) => { const n = i.value.trim(); return !(n !== '' && Number(n) >= 0 && Number(n) <= Number(i.max)); };
+  // A count must be a whole number, as the server checks, so 1.5 is marked like a number over the limit.
+  const isOpenCount = (i) => { const n = i.value.trim(); return !(n !== '' && Number.isInteger(Number(n)) && Number(n) >= 0 && Number(n) <= Number(i.max)); };
   const stillOpen = (f) => (f.matches('.count-field') ? isOpenCount(f.querySelector('input')) : !f.querySelector('input:checked'));
   // The line above Send counts the marked questions still open. A number over its limit is answered,
   // so it is asked to be changed, not answered.
@@ -558,7 +563,8 @@ const reach = await readContact();
     const n = fields.length;
     const over = fields.filter((f) => f.matches('.count-field') && f.querySelector('input').value.trim() !== '');
     if (!over.length) return n === 1 ? 'Almost there. Please answer the question marked above.' : `Almost there. Please answer the ${n} questions marked above.`;
-    if (over.length === n) return n === 1 ? `Almost there. Choose a number from 0 to ${over[0].querySelector('input').max} for the question marked above.` : `Almost there. Choose a number within the limit for each of the ${n} questions marked above.`;
+    const whole = over.some((f) => !Number.isInteger(Number(f.querySelector('input').value))) ? 'whole ' : '';
+    if (over.length === n) return n === 1 ? `Almost there. Choose a ${whole}number from 0 to ${over[0].querySelector('input').max} for the question marked above.` : `Almost there. Choose a ${whole}number within the limit for each of the ${n} questions marked above.`;
     return `Almost there. Please check the ${n} questions marked above.`;
   };
   const show = (el, on) => { el.hidden = !on; el.querySelectorAll('input, textarea').forEach((i) => { i.disabled = !on; }); };
@@ -662,11 +668,14 @@ const reach = await readContact();
     syncAccess();
   }
   // Plus and minus for headcounts, kept between 0 and the field's own top (20 on the shared form).
-  // An empty family count starts at 1 on plus and at 0 on minus.
+  // An empty family count starts at 1 on plus and at 0 on minus. A typed 1.5 goes to the whole number next to it
+  // in the press's direction, 2 on plus and 1 on minus, so a fraction is never saved.
   document.querySelectorAll('.counter__btn').forEach((b) => b.addEventListener('click', () => {
     const input = document.getElementById(b.dataset.target);
     const top = Number(input.max) || 12;
-    const n = Math.max(0, Math.min(top, (Number(input.value) || 0) + Number(b.dataset.stepBy)));
+    const step = Number(b.dataset.stepBy);
+    const now = Number(input.value) || 0;
+    const n = Math.max(0, Math.min(top, Number.isInteger(now) ? now + step : step > 0 ? Math.ceil(now) : Math.floor(now)));
     input.value = String(n);
     input.dispatchEvent(new Event('change', { bubbles: true }));
     say(`${n} ${n === 1 ? input.dataset.one : input.dataset.many}`);

@@ -11,10 +11,15 @@ import { theEvent } from '../../components/event-title';
 let message = '';
 /** Shared-password replies about to be removed together, shown for a yes before anything changes. */
 let sinceCheck: { since: string; local: string; replies: { id: string; name: string; created_at: string }[] } | null = null;
+/** One shared-password reply the host pressed Remove on, asked about on the page before it goes, so it works without JavaScript. */
+let removeCheckId = '';
 if (Astro.request.method === 'POST') {
   const form = await Astro.request.formData();
   const action = String(form.get('action') ?? '');
-  if (action === 'open-since-check' || action === 'open-since') {
+  if (action === 'open-remove-check') {
+    if (isDemo()) message = 'This is the demo, so replies can’t be removed.';
+    else removeCheckId = String(form.get('open_id') ?? '');
+  } else if (action === 'open-since-check' || action === 'open-since') {
     const local = String(form.get('since') ?? '');
     const since = utcFromLocal(local);
     if (!since) message = 'Choose the day and time to remove replies from.';
@@ -42,6 +47,8 @@ if (Astro.request.method === 'POST') {
 const removedNow = Number(Astro.url.searchParams.get('removed'));
 if (!message && Number.isInteger(removedNow) && Astro.url.searchParams.has('removed')) message = `Removed ${removedNow} shared-password ${removedNow === 1 ? 'reply' : 'replies'}.`;
 const s = await summary();
+const removeCheck = removeCheckId ? s.open.find((o) => o.id === removeCheckId) : undefined;
+if (removeCheckId && !removeCheck) message = 'That reply was already removed.';
 // Each household's people, to name who last answered in full when two of them share a first name.
 const peopleOf = new Map<string, Person[]>();
 for (const p of s.people) peopleOf.set(p.household_id, [...(peopleOf.get(p.household_id) ?? []), p]);
@@ -66,6 +73,16 @@ const listOf = (names: string[]) => (names.length > 20 ? `${names.slice(0, 20).j
         <form method="post">
           <input type="hidden" name="action" value="open-since" /><input type="hidden" name="since" value={sinceCheck.local} /><input type="hidden" name="ids" value={sinceCheck.replies.map((o) => o.id).join(',')} />
           <div class="actions"><button class="mini" type="submit">Remove {sinceCheck.replies.length === 1 ? 'it' : 'them'}</button><a class="mini" href="/admin/">Cancel</a></div>
+        </form>
+      </div>
+    )}
+    {removeCheck && (
+      <div class="panel" id="remove-check" tabindex="-1">
+        <h2 class="heading">Remove {removeCheck.name}’s reply?</h2>
+        <p>It stops counting, and this can’t be undone.</p>
+        <form method="post">
+          <input type="hidden" name="action" value="open-remove" /><input type="hidden" name="open_id" value={removeCheck.id} />
+          <div class="actions"><button class="mini" type="submit">Remove it</button><a class="mini" href="/admin/">Cancel</a></div>
         </form>
       </div>
     )}
@@ -119,7 +136,7 @@ const listOf = (names: string[]) => (names.length > 20 ? `${names.slice(0, 20).j
             <tr role="row">
               <th role="rowheader" scope="row">{o.name}{o.replacedBy && <span class="note"> (replaced by the newer reply from {o.replacedBy.name}, {fmt(o.replacedBy.created_at)})</span>}{o.onList && <span class="note on-list">Same email or phone as {o.onList} on the guest list, so check it isn’t counted twice.</span>}</th><td role="cell" data-label="Reply">{o.attending ? 'Coming' : 'Not coming'}</td><td role="cell" data-label="Adults">{o.adults}</td><td role="cell" data-label="Children">{o.children}</td><td role="cell" data-label="Accommodations">{o.access_note}</td>
               <td role="cell" data-label="Contact">{o.email}{o.email && o.phone ? ', ' : ''}{o.phone && <span class="phone">{o.phone}</span>}</td><td role="cell" data-label="Note">{o.note}</td>
-              <td role="cell"><form method="post" data-confirm={`Remove ${o.name}’s reply? This can’t be undone.`}><input type="hidden" name="open_id" value={o.id} /><button class="mini" type="submit">Remove<span class="visually-hidden"> {o.name}’s reply</span></button></form></td>
+              <td role="cell"><form method="post"><input type="hidden" name="action" value="open-remove-check" /><input type="hidden" name="open_id" value={o.id} /><button class="mini" type="submit">Remove<span class="visually-hidden"> {o.name}’s reply</span></button></form></td>
             </tr>
           ))}
         </tbody>
@@ -141,6 +158,7 @@ const listOf = (names: string[]) => (names.length > 20 ? `${names.slice(0, 20).j
   // The check, or a message about what just happened, replaces the top of the page, so focus moves to it
   // and keyboard and screen reader users start there.
   (document.getElementById('since-check') ?? document.getElementById('page-message'))?.focus();
+  document.getElementById('remove-check')?.focus();
 </script>
 <style is:global>
   /* One column that may shrink below its widest content, so at large text on a phone a card or a table

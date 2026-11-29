@@ -231,9 +231,13 @@ test('a build made on another commit, or with uncommitted changes, doesn\'t go l
   const dirty = await gate(`${head}-dirty`);
   assert.equal(dirty.code, 1, dirty.out);
   assert.match(dirty.out, /changes that weren't committed/);
+  // No variable passes either stop, since a bare deploy has no way to build again.
   const waived = await gate('b'.repeat(40), { DEPLOY_OUTSIDE_MAIN: '1' });
-  assert.equal(waived.code, 0, waived.out);
-  assert.match(waived.out, /Warning: The last build was made from commit bbbbbbb/);
+  assert.equal(waived.code, 1, waived.out);
+  assert.match(waived.out, /The last build was made from another commit \(bbbbbbb\)/);
+  assert.doesNotMatch(waived.out, /Warning: The last build was made from commit|DEPLOY_OUTSIDE_MAIN/);
+  const waivedDirty = await gate(`${head}-dirty`, { DEPLOY_OUTSIDE_MAIN: '1' });
+  assert.equal(waivedDirty.code, 1, waivedDirty.out);
 });
 
 // Something that signs Git in by itself must not make a private repository look public.
@@ -289,9 +293,10 @@ test('the tests run the same inside Cloudflare\'s build', async () => {
   const seen = spawnSync(process.execPath, ['--import', './test/support/register.mjs', '-e', 'console.log(JSON.stringify(Object.keys(process.env).filter((k) => /^(WORKERS_CI|WRANGLER_|KEEP_SAMPLE|REPO_PRIVATE)/.test(k))))'], { cwd: root, env, encoding: 'utf8' });
   assert.equal(seen.stdout.trim(), '[]', seen.stderr);
   // The test that broke there: it builds a copy of the site the way a Cloudflare build command might.
-  const suite = await run(process.execPath, ['--disable-warning=ExperimentalWarning', '--import', './test/support/register.mjs', '--test', '--test-name-pattern=some other way than npm run build', 'test/host-copy-setup.test.mjs'], { cwd: root, env: cloudflare });
+  const suite = await run(process.execPath, ['--disable-warning=ExperimentalWarning', '--import', './test/support/register.mjs', '--test', '--test-reporter=tap', '--test-name-pattern=some other way than npm run build', 'test/host-copy-setup.test.mjs'], { cwd: root, env: cloudflare });
   assert.equal(suite.code, 0, suite.out.slice(-4000));
-  assert.match(suite.out, /# pass 1/);
+  // The reporter is named, since which one Node picks by itself depends on its version and the terminal.
+  assert.match(suite.out, /^# pass 1\r?$/m);
 });
 
 // The wedding sample's venue, named alone in a page, is found next to other leftovers.
@@ -313,7 +318,8 @@ test('an older Node is told which version to install, before any .ts file is rea
 });
 
 test('GitHub\'s check runs once for each pull request commit and stops a run a newer push replaced', () => {
-  const yml = readFileSync(join(root, '.github/workflows/check.yml'), 'utf8');
+  // Read with its line ends made plain, since Git on Windows may check the file out with CRLF.
+  const yml = readFileSync(join(root, '.github/workflows/check.yml'), 'utf8').replace(/\r\n/g, '\n');
   assert.match(yml, /push:\n\s+branches: \[main\]\n\s+pull_request:/);
   assert.match(yml, /concurrency:\n\s+group: .+\n\s+cancel-in-progress: true/);
   // Every action is pinned to a full commit, never a tag that can move.

@@ -129,11 +129,15 @@ test('a .dev.vars saved as rich text, or under another name, is pointed out befo
 test('on Windows the way past is one command that pastes whole and leaves nothing set afterwards', async () => {
   git('switch', '-q', '-c', 'draft');
   try {
-    const r = await deploy({ node: ['--import', 'data:text/javascript,Object.defineProperty(process,"platform",{value:"win32"})'] });
+    // Each run says which system it is on, so the test reads the same on any computer. Windows always sets
+    // TEMP, which Node's temporary folder comes from there, so a Mac or Linux terminal pretending to be
+    // Windows gets it too.
+    const as = (platform) => ['--import', `data:text/javascript,Object.defineProperty(process,"platform",{value:"${platform}"})`];
+    const r = await deploy({ node: as('win32'), env: { TEMP: tmpdir(), TMP: tmpdir() } });
     assert.equal(r.code, 1, r.out);
     assert.ok(r.out.includes('`cmd /c "set DEPLOY_OUTSIDE_MAIN=1&& npm run deploy"` (in Command Prompt or PowerShell)'), r.out);
     assert.doesNotMatch(r.out, /\$env:|Remove-Item/);
-    const mac = await deploy();
+    const mac = await deploy({ node: as('darwin') });
     assert.ok(mac.out.includes('`DEPLOY_OUTSIDE_MAIN=1 npm run deploy`'), mac.out);
   } finally {
     git('switch', '-q', 'main');
@@ -188,7 +192,8 @@ test('when GitHub can\'t be reached to compare main, the deploy stops, unless Gi
     assert.equal(r.code, 1, r.out);
     assert.match(r.out, /GitHub couldn't be reached/);
     assert.match(r.out, /Fetch origin in GitHub Desktop, or run git pull/);
-    assert.match(r.out, /DEPLOY_OUTSIDE_MAIN=1 npm run deploy/);
+    // Windows is told the same command in the form its terminals take.
+    assert.match(r.out, /DEPLOY_OUTSIDE_MAIN=1(?:&&)? npm run deploy/);
     // Someone offline on purpose can still pass it, and is told what wasn't compared.
     const waived = await deploy({ env: { DEPLOY_OUTSIDE_MAIN: '1' } });
     assert.equal(waived.code, 0, waived.out);
@@ -196,16 +201,21 @@ test('when GitHub can\'t be reached to compare main, the deploy stops, unless Gi
 
     // GitHub Desktop, signed in where the terminal isn't, fetched a minute ago into this same folder.
     execFileSync('git', ['-C', dir, 'fetch', '-q', remote, '+refs/heads/main:refs/remotes/origin/main']);
-    const now = new Date(clock - 60 * 1000);
+    // Timed from the fetch just made, since the deploys above may have taken a while on a slow machine. The
+    // check counts whole minutes from when it starts, which on a slow machine may be a minute or more later,
+    // so any count inside its ten minutes passes, worded to match its number.
+    const fetchedAt = () => new Date(statSync(fetchHead).mtimeMs - 40 * 1000);
+    let now = fetchedAt();
     utimesSync(fetchHead, now, now);
     const fresh = await deploy();
     assert.equal(fresh.code, 0, fresh.out);
-    assert.match(fresh.out, /compared with GitHub's main as it was fetched 1 minute ago/);
+    assert.match(fresh.out, /compared with GitHub's main as it was fetched (?:1 minute|[2-9] minutes) ago/);
     // What it fetched still stops a folder that is behind it.
     git('commit', '-q', '--allow-empty', '-m', 'merged on GitHub');
     execFileSync('git', ['-C', dir, 'push', '-q', remote, 'main']);
     execFileSync('git', ['-C', dir, 'fetch', '-q', remote, '+refs/heads/main:refs/remotes/origin/main']);
     git('reset', '-q', '--hard', 'HEAD~1');
+    now = fetchedAt();
     utimesSync(fetchHead, now, now);
     const behind = await deploy();
     assert.equal(behind.code, 1, behind.out);
@@ -279,9 +289,9 @@ test('wording a real wedding may use stops a deploy only next to the sample\'s m
   assert.ok(found.includes('Jamie and Morgan'));
   for (const p of SAMPLE_PHRASES.filter((w) => mine['content/pages/faq.md'].toLowerCase().includes(w.toLowerCase()))) assert.ok(found.includes(p), p);
   // The help's example is a word this site really holds, never the other kit's hotel.
-  const told = describeLeftovers(findSampleLeftovers({ 'event.config.ts': configText({ place: 'Mill Creek Cottages' }) }));
-  assert.match(told, /KEEP_SAMPLE_WORDS="Mill Creek Cottages"/);
-  assert.doesNotMatch(told, /Harbor Street Hotel/);
+  const told = describeLeftovers(findSampleLeftovers({ 'event.config.ts': configText({ place: 'Quillmere Creek Cottages' }) }));
+  assert.match(told, /KEEP_SAMPLE_WORDS="Quillmere"/);
+  assert.doesNotMatch(told, /Quillmere Wharf Hotel/);
 });
 
 test('only phone numbers set aside for examples pass the privacy check', () => {

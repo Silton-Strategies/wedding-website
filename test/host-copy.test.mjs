@@ -4,9 +4,10 @@
 // only pass on the kit's untouched sample or on today's date, which would stop every host's deploys with
 // nothing they can fix.
 //
-// It runs the whole suite again in each copy, which doubles the time `npm test` takes, and what it guards is
-// the kit's own tests. So it runs in the kit's own repositories and the maintainers' workspace, and skips
-// once a host has made the copy their own (support/sample-shape.mjs).
+// It runs the whole suite again in each copy, which makes `npm test` take many times as long, and what it
+// guards is the kit's own tests. So it runs only in the kit's own two repositories and the maintainers'
+// workspace, and skips in every family's copy, even a fresh one that still holds the sample
+// (support/sample-shape.mjs).
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
@@ -54,11 +55,18 @@ const SHAPES = {
 /** Rewrites the copy the way a host does in START-HERE steps 3 to 6, with made-up words of their own, and says when its tests run. */
 async function personalize(dir, shape) {
   const wrangler = join(dir, 'wrangler.jsonc');
-  writeFileSync(wrangler, readFileSync(wrangler, 'utf8').replace(/"my-event-site"/g, '"spring-celebration"'));
-  const { SAMPLE_WORDS = [], SAMPLE_FILES = [], HOST_NOTE = '(Hosts:' } = await load(join(dir, 'scripts/sample-check.mjs'));
+  // A host's copy has a name of its own and DEMO_MODE "false", even when this copy of the kit runs with a
+  // demo's settings, whose name holds the word demo and whose DEMO_MODE is "true".
+  const ownSettings = (text) => text
+    .replace(/("(?:name|database_name)"\s*:\s*)"[^"]*"/g, '$1"spring-celebration"')
+    .replace(/("DEMO_MODE"\s*:\s*)"true"/g, '$1"false"');
+  writeFileSync(wrangler, ownSettings(readFileSync(wrangler, 'utf8')));
+  const { SAMPLE_WORDS = [], SAMPLE_FILES = [], HOST_NOTE = '(Hosts:', STAND_IN_HOSTS = [] } = await load(join(dir, 'scripts/sample-check.mjs'));
+  // The sample's gift and charity links go to a stand-in address, and a host puts in their own page.
+  const standIn = new RegExp(`https?://(?:[\\w-]+\\.)*(?:${STAND_IN_HOSTS.map(escape).join('|') || '(?!)'})(?![\\w.-]*\\w)`, 'gi');
   const own = (text) => {
     for (const word of SAMPLE_WORDS) text = text.replace(new RegExp(`(?<![\\p{L}\\p{N}])${escape(word)}(?![\\p{L}\\p{N}])`, 'giu'), 'Lakeside');
-    return text.split(HOST_NOTE).join('(Note:');
+    return text.replace(standIn, 'https://lakeside-garden.test').split(HOST_NOTE).join('(Note:');
   };
 
   // The config is written back as plain data, as a host's assistant may do, so its comments go too.

@@ -1,10 +1,9 @@
 // The "paused for today" page is read by guests in any time zone. These fail if it goes back to naming the
 // reset in one country's terms, or gets the hours until midnight UTC wrong.
-import { register } from 'node:module';
+import './support/astro-hooks.mjs';
 import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
 
-register('./support/astro-hooks.mjs', import.meta.url);
 const { experimental_AstroContainer } = await import('astro/container');
 const { default: ErrorPage } = await import('../src/pages/500.astro');
 const container = await experimental_AstroContainer.create();

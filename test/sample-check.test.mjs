@@ -27,8 +27,9 @@ test('a real host named Dana or Chris, or a word that only contains a sample nam
 });
 
 test('KEEP_SAMPLE_WORDS keeps the words the hosts name', () => {
-  const texts = { 'event.config.ts': configText({ placeLine: 'Quillmere', place: 'Mill Creek Cottages' }) };
-  assert.deepEqual(words(findSampleLeftovers(texts, { keep: [' quillmere'] })), ['Mill Creek Cottages']);
+  const texts = { 'event.config.ts': configText({ placeLine: 'Quillmere', place: 'Quillmere Creek Cottages' }) };
+  // Keeping the town's name doesn't keep a longer sample name that holds it.
+  assert.deepEqual(words(findSampleLeftovers(texts, { keep: [' quillmere'] })), ['Quillmere Creek Cottages']);
 });
 
 // A sample page or config left as it is can promise things no word list names, like a kiddush lunch or a

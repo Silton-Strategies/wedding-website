@@ -5,9 +5,10 @@
 import { DatabaseSync } from 'node:sqlite';
 
 /**
- * When the tests run with the clock moved (TEST_NOW, support/register.mjs), SQLite's datetime('now')
- * follows it, as D1's clock and the Worker's agree on Cloudflare. Without this a reply saved "today"
- * would land on another day than the counts the site keeps by the Worker's date.
+ * When the tests run with the clock moved (TEST_NOW, support/register.mjs) or held still (holdClock,
+ * support/clock.mjs), SQLite's datetime('now') follows it, as D1's clock and the Worker's agree on
+ * Cloudflare. Without this a reply saved "today" would land on another day than the counts the site keeps
+ * by the Worker's date.
  */
 function followClock(sqlite) {
   const clock = globalThis[Symbol.for('test.clock')];

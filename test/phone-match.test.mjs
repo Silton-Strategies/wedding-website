@@ -3,11 +3,11 @@
 // caterer's numbers don't grow with every change. Two families whose numbers only look alike are never
 // merged. Runs on this site's own config with one public event open to replies (support/config-shapes.mjs).
 import { register } from 'node:module';
+import './support/astro-hooks.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeD1 } from './support/d1.mjs';
 
-register('./support/astro-hooks.mjs', import.meta.url);
 register('./support/config-fixture.mjs', import.meta.url, { data: { shape: 'open-rsvp' } });
 const { experimental_AstroContainer } = await import('astro/container');
 const { ensureSchema } = await import('../src/lib/db.ts');
@@ -42,7 +42,7 @@ test('a number written at home and with its country code is one number, in count
     ['06 15 55 01 23', dialed('33', '06 15 55 01 23')], // France
     ['082 555 0123', dialed('27', '082 555 0123')], // South Africa
     ['020 7946 0123', '+44 (0)20 7946 0123'], // the United Kingdom, written with its 0 kept in brackets
-    ['404-555-0100', '+1 (404) 555-0100'], // the United States
+    ['555-555-0100', '+1 (555) 555-0100'], // the United States
     ['02-555-0123', '00972 2 555 0123'], // an Israeli landline, 8 digits after the 0, dialed from abroad
   ]) {
     // The newer reply, first, gives a different name, as one guest often does on a second visit.
@@ -56,13 +56,13 @@ test('short numbers match only with the same name, and numbers that only end ali
   // The same 7 digits from two families, who could live under two area codes.
   assert.deepEqual(counting([{ name: 'Ito family', phone: '555-0100' }, { name: 'Oda family', phone: '555-0100' }]), [1, 1]);
   // A short number then the whole number, by the same guest, and by someone else.
-  assert.deepEqual(counting([{ name: 'Casey Dup', phone: '(404) 555-0142' }, { name: 'Casey Dup', phone: '555-0142' }]), [1, 0]);
-  assert.deepEqual(counting([{ name: 'Ray Kim', phone: '(770) 555-0142' }, { name: 'Casey Dup', phone: '555-0142' }]), [1, 1]);
+  assert.deepEqual(counting([{ name: 'Casey Dup', phone: '(555) 555-0142' }, { name: 'Casey Dup', phone: '555-0142' }]), [1, 0]);
+  assert.deepEqual(counting([{ name: 'Ray Kim', phone: '(555) 555-0142' }, { name: 'Casey Dup', phone: '555-0142' }]), [1, 1]);
   // An 8-digit number, as in Singapore or Hong Kong, written with and without the country code.
   assert.deepEqual(counting([{ name: 'Wei Tan', phone: '+65 9555 0123' }, { name: 'Wei Tan', phone: '9555 0123' }]), [1, 0]);
   assert.deepEqual(counting([{ name: 'Mei Lim', phone: '+65 9555 0123' }, { name: 'Wei Tan', phone: '9555 0123' }]), [1, 1]);
   // Two whole numbers that share their last 7 digits are two numbers, even under one name.
-  assert.deepEqual(counting([{ name: 'Pat Lee', phone: '770-555-0100' }, { name: 'Pat Lee', phone: '404-555-0100' }]), [1, 1]);
+  assert.deepEqual(counting([{ name: 'Pat Lee', phone: '299-555-0100' }, { name: 'Pat Lee', phone: '555-555-0100' }]), [1, 1]);
   // A number too short to call matches nobody.
   assert.deepEqual(counting([{ name: 'Kim family', phone: '0' }, { name: 'Kim family', phone: '0' }, { name: 'Kim family', phone: '12' }]), [1, 1, 1]);
   assert.equal(samePhone({ name: 'A Lee', phone: '12' }, { name: 'A Lee', phone: '12' }), false);

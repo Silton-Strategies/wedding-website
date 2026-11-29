@@ -26,11 +26,12 @@ walk('dist/client', (p, name) => {
 });
 
 // The files in the repository. GitHub's Upload files button ignores .gitignore, so a guest list
-// dropped in that way is in Git even though .gitignore lists it. Without Git, as in a downloaded copy,
-// the site's own folders are checked instead.
+// dropped in that way is in Git even though .gitignore lists it. A new file that isn't added to Git yet is
+// built and can be deployed all the same, so every file .gitignore doesn't leave out is checked too. Without
+// Git, as in a downloaded copy, the site's own folders are checked instead.
 let files;
 try {
-  files = execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 * 1024 * 1024 }).split('\0').filter(Boolean);
+  files = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 * 1024 * 1024 }).split('\0').filter(Boolean);
 } catch {
   files = [];
   // Written with forward slashes, as Git writes them, so the rules below read the same on Windows.
@@ -70,6 +71,10 @@ const example = (m) => {
   const d = m.replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '');
   return /^1?(\d{3})?55501\d\d$/.test(d) || /^555\d{7}$/.test(d) || /^(44)?0?2079460\d{3}$/.test(d);
 };
+// A meeting ID, a booking's confirmation number or a door code can have as many digits as a phone number.
+// Written just after what it is, like "Zoom meeting ID: 912 345 6789", it is one of those and no guest's
+// number. An area code is part of a phone number, so it doesn't count.
+const labeled = (before) => /(?:\bmeeting\s+(?:id|number)|(?<!\barea\s)\bcode|\bpasscode|\bid|\bconfirmation(?:\s+(?:number|no\.?|code))?)\s*(?:#|no\.?|number)?\s*(?:is\s+)?[:#]?\s*$/i.test(before);
 const binary = /\.(png|jpe?g|gif|webp|avif|ico|heic|woff2?|ttf|otf|pdf|docx?|pages|odt|zip|7z|rar|gz|tgz|tar|bz2|xz)$/i;
 for (const f of files) {
   if (binary.test(f) || f === 'package-lock.json' || !existsSync(f) || statSync(f).isDirectory()) continue;
@@ -77,7 +82,7 @@ for (const f of files) {
   if (text.includes('\0')) continue;
   text.split(/\r?\n/).forEach((line, i) => {
     if ((line.match(email) ?? []).some((m) => !noReply.test(m))) problems.push(`${f}, line ${i + 1}, has an email address. Remove it, or use one at example.com.`);
-    if ((line.match(phone) ?? []).some((m) => !example(m) && /[1-9]/.test(m))) problems.push(`${f}, line ${i + 1}, has what looks like a phone number. If it's a guest's, remove it. If it's a place guests may call, like a hotel, link to the place's own website instead, where guests find its number.`);
+    if ([...line.matchAll(phone)].some((m) => !example(m[0]) && /[1-9]/.test(m[0]) && !labeled(line.slice(0, m.index)))) problems.push(`${f}, line ${i + 1}, has what looks like a phone number. If it's a guest's, remove it. If it's a place guests may call, like a hotel, link to the place's own website instead, where guests find its number. If it's another kind of number, like a meeting ID or a confirmation number, write what it is just before it, like Meeting ID: or Confirmation number, and the check lets it pass.`);
   });
 }
 
@@ -96,9 +101,9 @@ if (photoBytes > 1.5 * 1024 * 1024) problems.push(`The photos in content/photos 
 
 /**
  * The kinds of hidden details a JPEG, PNG, WebP, AVIF or GIF file carries besides the picture: EXIF (which
- * holds the GPS location and the camera), XMP and IPTC (descriptions, names and places), PNG text notes and
- * content credentials (C2PA, which tie a file to the app and session that made it). A color profile is
- * part of how the picture looks, so it stays.
+ * holds the GPS location and the camera), XMP and IPTC (descriptions, names and places), PNG text notes, JPEG
+ * and GIF comments and content credentials (C2PA, which tie a file to the app and session that made it). A
+ * color profile is part of how the picture looks, so it stays.
  */
 function photoMetadata(b) {
   const found = new Set();
@@ -117,6 +122,8 @@ function photoMetadata(b) {
       if (m === 0xe1 && ascii(i + 4, 20) === 'http://ns.adobe.com/') found.add('XMP');
       if (m === 0xed) found.add('IPTC');
       if (m === 0xeb) found.add('content credentials');
+      // A comment, where some apps write free text, like a name or a caption.
+      if (m === 0xfe) found.add('comments');
       i += 2 + len;
     }
   } else if (ascii(0, 8) === '\x89PNG\r\n\x1a\n') {
@@ -143,8 +150,34 @@ function photoMetadata(b) {
     if (has('application/rdf+xml', 0, head)) found.add('XMP');
   } else if (ascii(0, 3) === 'GIF') {
     if (has('XMP DataXMP')) found.add('XMP');
+    if (gifHasComment(b)) found.add('comments');
   }
   return [...found];
+}
+
+/**
+ * Whether a GIF holds a comment block, where some apps write free text. The picture's own bytes can hold the
+ * same two bytes that start a comment, so the file is read block by block instead of searched.
+ */
+function gifHasComment(b) {
+  // A color table follows the header when its flag is set, with 2 to 256 colors of 3 bytes each.
+  const table = (flags) => (flags & 0x80 ? 3 * 2 ** ((flags & 0x07) + 1) : 0);
+  // Data comes in pieces, each led by its length, until a piece of length 0.
+  const skipPieces = (i) => {
+    while (i < b.length && b[i] !== 0) i += b[i] + 1;
+    return i + 1;
+  };
+  let i = 13 + table(b[10]);
+  while (i < b.length) {
+    if (b[i] === 0x21) {
+      if (b[i + 1] === 0xfe) return true;
+      i = skipPieces(i + 2);
+    } else if (b[i] === 0x2c) {
+      i += 10 + table(b[i + 9]);
+      i = skipPieces(i + 1);
+    } else return false;
+  }
+  return false;
 }
 
 if (problems.length) {

@@ -12,15 +12,21 @@ const inPlace = Astro.url.searchParams.has(IN_PLACE);
 
 if (Astro.locals.session?.r === 'admin' && Astro.request.method === 'GET') return Astro.redirect('/admin/');
 let message = '';
-// Anyone can open this page, so it names the rule the admin password breaks, never the password itself.
+// Anyone can open this page, and every guest knows the guest password, so a rule the admin password
+// breaks is named only in the Worker's logs. The page says only that the sign-in is off and which secret
+// to change, so a host doesn't change GUEST_PASSWORD instead and leave an admin password guests know.
+// A secret that isn't set says nothing about any password, so the page names that one.
 const setupProblem = !secret
   ? 'ADMIN_PASSWORD isn’t set in Cloudflare, or it’s one of the kit’s published sample passwords (the demo’s or the one in .dev.vars.example).'
   : !isDemo() && secret.normalize('NFKC').length < ADMIN_MIN_LENGTH
-    ? `ADMIN_PASSWORD must be at least ${ADMIN_MIN_LENGTH} characters.`
+    ? `ADMIN_PASSWORD must be at least ${ADMIN_MIN_LENGTH} characters. Change ADMIN_PASSWORD in Cloudflare to a longer one.`
     // The guest password forgives case and spaces, so "Mazel Tov" and "mazeltov" count as the same password.
     : !isDemo() && normalizePassword(secret) === normalizePassword(guestPassword() ?? '')
-      ? 'ADMIN_PASSWORD must be different from the guest password.'
+      ? 'ADMIN_PASSWORD is the same as GUEST_PASSWORD (case and spaces don’t count as a difference). Change ADMIN_PASSWORD in Cloudflare, not GUEST_PASSWORD, because guests already know the guest password.'
       : '';
+const shownProblem = !secret
+  ? setupProblem
+  : 'ADMIN_PASSWORD doesn’t meet the kit’s rules. Hosts: change ADMIN_PASSWORD in Cloudflare. The Worker’s logs say which rule.';
 const posted = Astro.request.method === 'POST' ? await Astro.request.formData().catch(() => null) : null;
 const asked = safeReturnPath(String((inPlace ? Astro.locals.returnTo : posted?.get('to')) ?? ''));
 const returnTo = asked.startsWith('/admin/') && !asked.startsWith('/admin/sign-in') ? asked : '/admin/';
@@ -34,7 +40,7 @@ if (posted?.has('password') && (inPlace || !sentToDoor(Astro.request, '/admin/si
   const typed = String(posted.get('password') ?? '');
   if (setupProblem) {
     console.error(`Admin sign-in is switched off: ${setupProblem} See guides/01-setup.md.`);
-    message = `The admin sign-in is switched off: ${setupProblem} See guides/01-setup.md.`;
+    message = `The admin sign-in is switched off: ${shownProblem} See guides/01-setup.md.`;
   } else {
     const attempt = await adminTry(Astro.request);
     if (!attempt.allowed) {

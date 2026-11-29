@@ -30,6 +30,9 @@ let message = '';
 let unopenedCheck: { id: string; name: string }[] | null = null;
 let unopened: { links: ImportResult['links']; skipped: number } | null = null;
 let eraseCheck: { id: string; name: string } | null = null;
+/** A household about to get a new link, or to be removed, shown for a yes first, so one press never does either. */
+let linkCheck: { id: string; name: string } | null = null;
+let removeCheck: { id: string; name: string } | null = null;
 /** Shared-password replies with the household's email or phone, which Erase offers to delete too. */
 let eraseReplies: { id: string; name: string; created_at: string }[] = [];
 // The recovery after an Apply that stopped before showing its links. One query, so the page can always offer it.
@@ -65,11 +68,18 @@ if (form && isDemo() && action !== 'preview') {
         result = await importGuests(sheetText, Astro.url.origin, { preview: true });
       }
     }
+  } else if (action === 'link-check' || action === 'remove-check') {
+    // The question is asked on its own page, so it works without JavaScript too.
+    const h = await db().prepare("SELECT id, name FROM households WHERE id = ? AND status = 'invited'").bind(String(form.get('id'))).first<{ id: string; name: string }>();
+    if (!h) message = 'That household isn’t on the guest list any more, so nothing changed.';
+    else if (action === 'link-check') linkCheck = h;
+    else removeCheck = h;
   } else if (action === 'link') {
     const id = String(form.get('id'));
     const url = await newLink(id, Astro.url.origin);
     const h = await db().prepare('SELECT name FROM households WHERE id = ?').bind(id).first<{ name: string }>();
     if (url && h) single = { name: h.name, url };
+    else message = 'That household isn’t on the guest list any more, so no new link was made.';
   } else if (action === 'remove') {
     await db().prepare("UPDATE households SET status = 'uninvited', code_hash = NULL WHERE id = ?").bind(String(form.get('id'))).run();
     message = 'Removed. That household’s personal link no longer works, and it no longer counts. Its name, contact details, people and replies stay saved, so you can bring it back by importing its rows again with the status invited, until you use Erase below or Delete everything on the Settings page.';
@@ -105,7 +115,8 @@ const { results: removedHouseholds } = showList ? await db().prepare("SELECT id,
 const madeLinks = result?.links ?? unopened?.links ?? [];
 // A few links read best in a table. Many go in one box to copy from, which costs far less to build than a table.
 const linksInline = madeLinks.length <= 25;
-const linksCsv = madeLinks.length ? toCsv([['household_id', 'household', 'email', 'phone', 'link'], ...madeLinks.map((l) => [l.id, l.name, l.email, l.phone, l.url])]) : '';
+// Phones stay as typed, because this file goes into a mail merge or a texting tool.
+const linksCsv = madeLinks.length ? toCsv([['household_id', 'household', 'email', 'phone', 'link'], ...madeLinks.map((l) => [l.id, l.name, l.email, l.phone, l.url])], { plainPhones: [3] }) : '';
 // The mark at the start tells Excel the file is UTF-8, so accented names and curly apostrophes come out right.
 const csvHref = (text: string) => `data:text/csv;charset=utf-8,%EF%BB%BF${encodeURIComponent(text)}`;
 // A refresh or a second press sends the same Apply again, so each preview carries its own one-time mark.
@@ -140,6 +151,12 @@ const recountLine = (r: ImportResult['recounted'][number], done: boolean) => [
   r.asked ? `The household ${done ? 'is' : 'will be'} asked to reply again for what’s missing.` : '',
 ].filter(Boolean).join(' ');
 const detailLine = (c: ImportResult['detailChanges'][number]) => `${c.name} (household ${c.id}): ${c.changes.join(', ')}`;
+// A long list of detail changes is counted by kind, with every line a press away, so a column of phone numbers a
+// spreadsheet changed can't hide behind "and 18 more".
+const detailCounts = ([['name', 'name'], ['email', 'email'], ['phone', 'phone number'], ['group', 'group']] as const).map(([kind, word]) => {
+  const k = result?.detailChanges.filter((c) => c.changes.some((x) => x.startsWith(`${kind} `))).length ?? 0;
+  return k ? n(k, word) : '';
+}).filter(Boolean);
 // An age column pasted a row off keeps the totals the same, so each person who switches is named.
 const ageLines = (['child', 'adult'] as const).map((to) => {
   const who = result?.ageChanges.filter((c) => c.to === to) ?? [];
@@ -166,7 +183,7 @@ const ageLines = (['child', 'adult'] as const).map((to) => {
           {returning.map((p) => <li>{p.name} ({p.household}) comes back to the guest list with their earlier answers, which count again: {p.earlier.join(', ')}. To have them asked again instead, give them a new person_id in the sheet.</li>)}
 
           <li>{n(result.newLinks, 'new personal link')} to send</li>
-          {result.invited.map((e) => <li>{e.title}: {e.after} invited from these households{e.now !== e.after ? ` (now ${e.now})` : ''}</li>)}
+          {result.invited.map((e) => <li>{e.title}: {e.after} invited from these households{e.now !== e.after ? ` (now ${e.now})` : ''}, not counting the guests they bring, which the Replies page counts too</li>)}
           {eventLines.map((line) => <li>{line}</li>)}
           {ageLines.map((line) => <li>{line}</li>)}
           {result.plusChanges.map((c) => <li>{c.name} ({c.household}) may now bring {n(c.to, 'guest')}, {c.to > c.from ? 'up' : 'down'} from {c.from}.</li>)}
@@ -181,7 +198,12 @@ const ageLines = (['child', 'adult'] as const).map((to) => {
           {result.shrunk.map((h) => <li>Household {h.id} ({h.name}) now has {n(h.to, 'place')}, down from {h.from}.</li>)}
           {result.grown.map((h) => <li>Household {h.id} ({h.name}) now has {n(h.to, 'place')}, up from {h.from}.</li>)}
           {result.recounted.map((r) => <li>{recountLine(r, false)}</li>)}
-          {result.detailChanges.length > 0 && <li>Household details that change: {listOf(result.detailChanges.map(detailLine))}.</li>}
+          {result.detailChanges.length > 0 && result.detailChanges.length <= 12 && <li>Household details that change: {result.detailChanges.map(detailLine).join('; ')}.</li>}
+          {result.detailChanges.length > 12 && (
+            <li>Household details change for {n(result.detailChanges.length, 'household')}: {detailCounts.join(', ')}. Look at every one before you apply.
+              <details><summary>Every detail that changes</summary><ul>{result.detailChanges.map((c) => <li>{detailLine(c)}</li>)}</ul></details>
+            </li>
+          )}
           {result.lostPeople.map((h) => <li>Household {h.id} ({h.name}) no longer includes {h.who.join(' and ')}. Everyone who had its personal link still has it, so {h.who.length === 1 ? 'they' : 'each of them'} can still open it and change its reply. To stop that, check “New link for {h.name}” below before you apply, and send the new link to the people still in it.</li>)}
           {result.clearedNotes.map((c) => (
             <li>Household {c.id} ({c.name}): {c.by || 'the person who last answered'} wrote its note and accommodations and is no longer in it, so they’re cleared, and the household is asked to finish its reply again. Copy them now if you still need them.
@@ -269,6 +291,26 @@ const ageLines = (['child', 'adult'] as const).map((to) => {
         )}
       </div>
     )}
+    {linkCheck && (
+      <div class="panel" id="link-check" tabindex="-1">
+        <h2 class="heading">Make a new personal link for {linkCheck.name}?</h2>
+        <p>The link they have now stops working, and anyone signed in with it is signed out on every device. Send the new link to the people still in this household.</p>
+        <form method="post">
+          <input type="hidden" name="action" value="link" /><input type="hidden" name="id" value={linkCheck.id} />
+          <div class="actions"><Button type="submit">Make a new link</Button><Button href="/admin/guest-list/" variant="outline">Cancel</Button></div>
+        </form>
+      </div>
+    )}
+    {removeCheck && (
+      <div class="panel" id="remove-check" tabindex="-1">
+        <h2 class="heading">Remove {removeCheck.name} from the guest list?</h2>
+        <p>Their personal link stops working and they no longer count. Their details and replies stay saved, so you can bring them back by importing their rows again with the status invited.</p>
+        <form method="post">
+          <input type="hidden" name="action" value="remove" /><input type="hidden" name="id" value={removeCheck.id} />
+          <div class="actions"><Button type="submit">Remove</Button><Button href="/admin/guest-list/" variant="outline">Cancel</Button></div>
+        </form>
+      </div>
+    )}
     {eraseCheck && (
       <div class="panel" id="erase-check" tabindex="-1">
         <h2 class="heading">Erase {eraseCheck.name} for good?</h2>
@@ -307,11 +349,11 @@ const ageLines = (['child', 'adult'] as const).map((to) => {
       <input type="hidden" name="action" value="preview" />
       <h2 class="heading">Import the sheet</h2>
       <p>In Google Sheets, use File, then Download, then Comma-separated values. One row per person. You’ll see the changes before anything is saved. Importing again updates the list without wiping anyone’s answers or changing links that went out.</p>
-      {isDemo() && <p class="note">This is the public demo, so don’t upload a real guest list here. Try it with the sheet template or made-up names.</p>}
+      {isDemo() && <p class="note">This site is in demo mode, so don’t upload a real guest list here. Try it with the sheet template or made-up names.</p>}
       <label class="file"><span class="field__label">CSV file</span><input type="file" name="file" accept=".csv,text/csv" /></label>
       <details><summary>Or paste the sheet</summary><label class="field__label" for="csv-text">CSV text, or cells copied from your spreadsheet, with the header row</label><textarea id="csv-text" name="csv" rows="6"></textarea></details>
       <div><Button type="submit">Import</Button></div>
-      <p class="note"><a download="guest-list-template.csv" href={csvHref(template)}>Download the sheet template</a>. Put Y or N in each event’s column: {eventColumns}. A household that leaves out household_name shows by its people’s names, like “Sam and Lee Rivera,” or for three or more as “The Rivera family,” or “The Park and Ellis families” when their last names differ. For a family you’d rather not list by name, leave first empty, put how many are invited in family_size, and how many of them are children in children.</p>
+      <p class="note"><a download="guest-list-template.csv" href={csvHref(template)}>Download the sheet template</a>. Put Y or N in each event’s column: {eventColumns}. A household that leaves out household_name shows by its people’s first names, like “Sam and Lee Rivera,” or “Jamie, Morgan and Sky” when their last names differ. Put a household_name to greet them another way, like “The Rivera family.” For a family you’d rather not list by name, leave first empty, put how many are invited in family_size, and how many of them are children in children.</p>
       <details><summary class="note">All the columns</summary><p class="note">{sheetColumns().join(', ')}</p></details>
       <p class="note"><a href="/admin/export/guest-list.csv">Download the guest list sheet</a> as it’s saved now, with every household_id and person_id. Start from it if you lost your sheet or aren’t sure which copy is current.</p>
     </form>
@@ -335,8 +377,8 @@ const ageLines = (['child', 'adult'] as const).map((to) => {
             <tr role="row">
               <th role="rowheader" scope="row">{h.name}{h.is_test ? ' (test)' : ''}{!h.code_hash && <span class="no-link note">No link yet</span>}</th>
               <td role="cell"><div class="actions">
-                <form method="post" data-confirm={`Make a new personal link for ${h.name}? The one they already have stops working, and anyone signed in with it is signed out on every device.`}><input type="hidden" name="action" value="link" /><input type="hidden" name="id" value={h.id} /><button class="mini" type="submit">New link<span class="visually-hidden"> for {h.name}</span></button></form>
-                <form method="post" data-confirm={`Remove ${h.name} from the guest list? Their personal link stops working and they no longer count.`}><input type="hidden" name="action" value="remove" /><input type="hidden" name="id" value={h.id} /><button class="mini" type="submit">Remove<span class="visually-hidden"> {h.name}</span></button></form>
+                <form method="post"><input type="hidden" name="action" value="link-check" /><input type="hidden" name="id" value={h.id} /><button class="mini" type="submit">New link<span class="visually-hidden"> for {h.name}</span></button></form>
+                <form method="post"><input type="hidden" name="action" value="remove-check" /><input type="hidden" name="id" value={h.id} /><button class="mini" type="submit">Remove<span class="visually-hidden"> {h.name}</span></button></form>
                 <form method="post"><input type="hidden" name="action" value="erase-check" /><input type="hidden" name="id" value={h.id} /><button class="mini" type="submit">Erase<span class="visually-hidden"> {h.name}</span></button></form>
               </div></td>
             </tr>
@@ -358,7 +400,7 @@ const ageLines = (['child', 'adult'] as const).map((to) => {
 <script>
   // The preview or a question replaces the page, so move focus to it and keyboard and screen reader users start there.
   // A message alone is focused too, because a status already on the page when it loads often isn't read out.
-  (['import-preview', 'import-result', 'single-link', 'unopened-check', 'unopened-result', 'erase-check', 'page-message'].map((id) => document.getElementById(id)).find(Boolean))?.focus();
+  (['import-preview', 'import-result', 'single-link', 'unopened-check', 'unopened-result', 'link-check', 'remove-check', 'erase-check', 'page-message'].map((id) => document.getElementById(id)).find(Boolean))?.focus();
   // The new link shows once, so it can be copied straight into a message without selecting it by hand.
   document.querySelectorAll<HTMLButtonElement>('button[data-copy]').forEach((b) => b.addEventListener('click', async () => {
     const said = b.parentElement?.querySelector<HTMLElement>('[data-copied]');

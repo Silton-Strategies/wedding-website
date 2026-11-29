@@ -1,0 +1,2 @@
+# Keep text files with plain line endings on every computer, so the checks read them the same everywhere.
+* text=auto eol=lf

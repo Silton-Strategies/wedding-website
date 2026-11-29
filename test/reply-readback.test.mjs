@@ -1,13 +1,12 @@
 // Guards for how a reply is read back: guests someone brings without names are counted, not repeated,
 // a household told replies have closed hears who still has no answer, and a host who removes one
 // shared-password reply is told it worked. Each one fails if the problem comes back.
-import { register } from 'node:module';
+import './support/astro-hooks.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeD1 } from './support/d1.mjs';
 import { theEvent, literal } from './support/event-words.mjs';
 
-register('./support/astro-hooks.mjs', import.meta.url);
 const { experimental_AstroContainer } = await import('astro/container');
 const { default: config } = await import('../event.config.ts');
 const { ensureSchema, loadHousehold, setSetting } = await import('../src/lib/db.ts');

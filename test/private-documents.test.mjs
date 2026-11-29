@@ -41,7 +41,7 @@ test('a document or zip file anywhere but public/ stops the check, and Git ignor
 test('a phone number typed with dashes or no-break spaces is caught, and its message suggests a website, not a made-up number', () => {
   // Built from parts, so this file holds no real-looking number for the check to find.
   for (const mark of ['–', '—', '‐', '‑', ' ', ' ']) {
-    const r = run({ 'content/pages/travel.md': `Call 404${mark}867${mark}${'53'}09\n` });
+    const r = run({ 'content/pages/travel.md': `Call 299${mark}867${mark}${'53'}09\n` });
     assert.equal(r.code, 1, JSON.stringify(mark));
     assert.match(r.out, /content\/pages\/travel\.md, line 1, has what looks like a phone number\. If it's a guest's, remove it\. If it's a place guests may call, like a hotel, link to the place's own website instead/);
     assert.doesNotMatch(r.out, /555-01xx/);

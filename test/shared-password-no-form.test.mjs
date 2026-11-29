@@ -2,11 +2,11 @@
 // to fill. A kit's own sample may take such replies, so this runs on this site's own config with every
 // event's openRsvp off (support/config-shapes.mjs). It fails if such a guest is asked to reply by a date.
 import { register } from 'node:module';
+import './support/astro-hooks.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeD1 } from './support/d1.mjs';
 
-register('./support/astro-hooks.mjs', import.meta.url);
 register('./support/config-fixture.mjs', import.meta.url, { data: { shape: 'no-open-rsvp' } });
 const { experimental_AstroContainer } = await import('astro/container');
 const { openRsvpEvent } = await import('../src/lib/config.ts');

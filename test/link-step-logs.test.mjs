@@ -2,11 +2,10 @@
 // address holds the link's code, still shows its button when the database fails and writes no log line,
 // so the code is never stored with one; and robots.txt lets crawlers fetch pages, so they see that every
 // page says noindex. Each one fails if the problem it guards against comes back.
-import { register } from 'node:module';
+import './support/astro-hooks.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-register('./support/astro-hooks.mjs', import.meta.url);
 const { experimental_AstroContainer } = await import('astro/container');
 const { onRequest } = await import('../src/middleware.ts');
 const { GET: robots } = await import('../src/pages/robots.txt.ts');

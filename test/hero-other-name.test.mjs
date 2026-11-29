@@ -1,12 +1,11 @@
 // A name in another script can sit under the main name on the home page, marked with its language so a
 // screen reader reads it in the right voice, and a Hebrew name set the older way still shows as before.
 // The config checks catch a name with no language tag, a made-up direction, and a misspelled part.
-import { register } from 'node:module';
+import './support/astro-hooks.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeD1 } from './support/d1.mjs';
 
-register('./support/astro-hooks.mjs', import.meta.url);
 const { experimental_AstroContainer } = await import('astro/container');
 const { default: config } = await import('../event.config.ts');
 const { ensureSchema } = await import('../src/lib/db.ts');

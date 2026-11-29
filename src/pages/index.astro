@@ -14,7 +14,7 @@ import { site, rsvpBy, dateSpan, clock, weekday, longDate, mediumDate, openRsvpE
 import { visibleFor } from '../lib/events';
 import { pages, pageVisible } from '../lib/pages';
 import { rsvpOpen, householdAnswered, replyByPassed, greetingName, nameIn, readReplied, repliedNote } from '../lib/rsvp';
-import { householdName } from '../lib/sheet';
+import { madeName } from '../lib/sheet';
 import { readContact } from '../lib/contact';
 
 const session = Astro.locals.session!;
@@ -38,7 +38,7 @@ const guide = site.guide && pages.find((p) => p.slug === site.guide!.page && pag
 // A household_name from the sheet is how the hosts chose to greet the household, so it is always used.
 // Without one, a household of one or two people is greeted by first names, and a bigger one by the
 // name the site made from its people. Two people with the same first name are greeted by full names.
-const namedBySheet = !!household && household.name !== householdName(listed, !!household.headcount);
+const namedBySheet = !!household && !madeName(household.name, listed, !!household.headcount, household.id);
 // A family name follows "Welcome," without "the" ("Welcome, Lee family"). A household name keeps it
 // ("Welcome, the Park household"). A family listed only by size, with no name to greet, is just welcomed.
 const greeting = !household ? ''

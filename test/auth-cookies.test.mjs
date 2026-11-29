@@ -3,12 +3,11 @@
 // still refuses it once the sign-in has ended; a browser that drops the cookie at its Expires is a
 // stranger again; and a guest page whose name starts with "admin" is a guest page. Each one fails
 // if the problem it guards against comes back.
-import { register } from 'node:module';
+import './support/astro-hooks.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeD1 } from './support/d1.mjs';
 
-register('./support/astro-hooks.mjs', import.meta.url);
 const { experimental_AstroContainer } = await import('astro/container');
 const { ensureSchema } = await import('../src/lib/db.ts');
 const auth = await import('../src/lib/auth.ts');

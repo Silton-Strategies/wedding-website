@@ -108,7 +108,8 @@ test('an unquoted DEMO_MODE is refused, because the site would read it as off', 
 });
 
 test('a commented-out database_id does not count as set', async () => {
-  const r = await check(site({ id: `// "database_id": "${ID}",` }), { env: ci() });
+  // The commented id sits on its own line, as a host would leave it, so the brackets after it still count.
+  const r = await check(site({ id: `\n    // "database_id": "${ID}",\n  ` }), { env: ci() });
   assert.equal(r.code, 1);
   assert.match(r.out, /add the "database_id"/);
   const block = await check(site({ id: `/* "database_id": "${ID}", */` }), { env: ci() });
@@ -206,7 +207,7 @@ test('when GitHub cannot answer, the deploy stops unless the hosts confirm the r
     // The same from a computer, where the advice is how to run the deploy.
     const local = await check(site(), { args: ['--deploy'], env: { GITHUB_API_URL: 'http://127.0.0.1:9' } });
     assert.equal(local.code, 1, local.out);
-    assert.match(local.out, /REPO_PRIVATE_CONFIRMED=1 npm run deploy/);
+    assert.match(local.out, /REPO_PRIVATE_CONFIRMED=1(?:&&)? npm run deploy/);
   } finally {
     forget();
   }
@@ -214,7 +215,8 @@ test('when GitHub cannot answer, the deploy stops unless the hosts confirm the r
 
 test('GitHub gets a second try before the deploy stops', async () => {
   let asked = 0;
-  say({ git: 'down', api: () => { asked += 1; return asked === 1 ? 429 : 404; } });
+  // A 404 with Git down could be a network that blocks GitHub, so the second answer here says private outright.
+  say({ git: 'down', api: () => { asked += 1; return asked === 1 ? 429 : { status: 200, body: { private: true } }; } });
   try {
     const r = await check(site(), { env: ci() });
     assert.equal(r.code, 0, r.out);

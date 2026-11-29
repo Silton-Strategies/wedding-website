@@ -331,6 +331,11 @@ export interface Try {
   wrongPassword?(): Promise<void>;
   /** Set on a counted try: the count name and block or day of each cap it was added to, in the order of the caps. */
   counted?: { bucket: string; slot: string }[];
+  /**
+   * Set by `guestTry` when the try took one of a busy network's places in this ten-minute block, which
+   * lets a right password in after the network's day of fresh sign-ins (see `guestSignedIn`).
+   */
+  busy?: boolean;
 }
 
 const nothing = async () => {};
@@ -548,18 +553,23 @@ const GUEST_ROOM_PER_SIGN_IN = 3;
 const GUEST_PER_VISITOR_MOST = 60;
 const GUEST_PER_VISITOR_DAY_MOST = 300;
 /**
- * Right guest passwords one visitor may send in a day, and one IPv6 /48 before it is held to
- * `GUEST_SIGN_INS_PER_BUSY_NETWORK`, from browsers not already signed in. Each one writes a few rows, so
- * without these someone with the password could sign in over and over until the database's free daily
- * writes ran out. A browser that is already signed in counts nothing, so guests coming back never reach
- * them. 100 fresh sign-ins is more than one venue's Wi-Fi sees in a day.
+ * Right guest passwords from browsers not already signed in, in a day: one IPv6 /64 may send
+ * `GUEST_SIGN_INS_PER_VISITOR_DAY`, and one shared network, an IPv6 /48 or an IPv4 address,
+ * `GUEST_SIGN_INS_PER_NETWORK_DAY` before it is held to `GUEST_SIGN_INS_PER_BUSY_NETWORK`. Each one
+ * writes a few rows, so without these someone with the password could sign in over and over until the
+ * database's free daily writes ran out. A browser that is already signed in counts nothing, so guests
+ * coming back never reach them. An IPv6 /64 is usually one home or phone. One IPv4 address can be a
+ * whole venue's or hotel's Wi-Fi, or a phone carrier's customers across a town, so it is counted like
+ * a /48.
  */
 export const GUEST_SIGN_INS_PER_VISITOR_DAY = 100;
 export const GUEST_SIGN_INS_PER_NETWORK_DAY = 300;
 /**
- * Once a /48 has had its day's fresh sign-ins, its browsers that aren't signed in yet still get this
+ * Once a network has had its day's fresh sign-ins, its browsers that aren't signed in yet still get this
  * many sign-ins in each ten minutes, so one person who filled the day's count by clearing cookies over
- * and over can't keep the rest of a phone carrier's /48 out until midnight UTC. A try holds a place from
+ * and over can't keep the rest of a venue's Wi-Fi or a phone carrier's /48 out until midnight UTC, and
+ * the guests at a big event who arrive after the day's count is full still get in, a few at a time.
+ * A try holds a place from
  * before its password is compared, so a burst can't get past, and a right password keeps it, so the writes
  * stay small however many /64s someone with the password moves through. A wrong password gives its place
  * back once it is compared (`wrongPassword`), because the other caps already hold down guessing, and a
@@ -569,7 +579,7 @@ export const GUEST_SIGN_INS_PER_NETWORK_DAY = 300;
  */
 export const GUEST_SIGN_INS_PER_BUSY_NETWORK = 5;
 
-/** Today's right sign-ins from this visitor and from its IPv6 /48 (0 for IPv4), only read. */
+/** Today's right sign-ins from this visitor and from its network, only read. An IPv4 address is both. */
 async function signInsToday(request: Request): Promise<[number, number]> {
   const d = db();
   const day = today();
@@ -577,7 +587,7 @@ async function signInsToday(request: Request): Promise<[number, number]> {
   if (onIpv6(request)) buckets.push(await resolveBucket(await clientBucket(request, 'guest-oknet', 48)));
   const seen = await d.batch(buckets.map((b) => d.prepare('SELECT count FROM attempts WHERE bucket = ? AND day = ?').bind(b, day)));
   const n = (i: number) => (seen[i]?.results[0] as { count: number } | undefined)?.count ?? 0;
-  return [n(0), n(1)];
+  return [n(0), onIpv6(request) ? n(1) : n(0)];
 }
 
 export async function guestTry(request: Request): Promise<Try> {
@@ -585,7 +595,8 @@ export async function guestTry(request: Request): Promise<Try> {
   if (await signedInWithPassword(request)) return takeTry([]);
   const [rights, networkRights] = await signInsToday(request);
   // Only someone who has the password fills this, so refusing before the compare tells no one anything.
-  if (rights >= GUEST_SIGN_INS_PER_VISITOR_DAY) return signInsUsedUp();
+  // An IPv4 address is a network, which is held to a few sign-ins every ten minutes instead.
+  if (onIpv6(request) && rights >= GUEST_SIGN_INS_PER_VISITOR_DAY) return signInsUsedUp();
   const room = (base: number, most: number) => Math.min(most, base + GUEST_ROOM_PER_SIGN_IN * rights);
   const visitor = await clientBucket(request, 'guest-pw');
   const busy = networkRights >= GUEST_SIGN_INS_PER_NETWORK_DAY;
@@ -622,6 +633,7 @@ export async function guestTry(request: Request): Promise<Try> {
   let wrong = false;
   return {
     ...attempt,
+    busy,
     wrongPassword: async () => {
       if (wrong || !busy) return;
       wrong = true;
@@ -661,24 +673,31 @@ async function addedByVisitor(request: Request): Promise<{ name: string; tracker
  * False when this visitor's note was already at the day's cap, so the sign-in must not start. `guestTry`
  * reads the note before the compare, and right passwords sent at the same moment all read it below the
  * cap, so this one statement, which adds to the note only while there is room, is what holds the cap exact.
+ * Past an IPv4 address's day, `attempt` (the try `guestTry` counted) says whether it took one of the
+ * busy network's places, which hold that cap exact in the same way.
  */
-export async function guestSignedIn(request: Request): Promise<boolean> {
+export async function guestSignedIn(request: Request, attempt?: Try): Promise<boolean> {
   if (isDemo() || (await signedInWithPassword(request))) return true;
   const d = db();
   const day = today();
+  const v6 = onIpv6(request);
   const upTo = 'INSERT INTO attempts (bucket, day, count) VALUES (?, ?, 1) ON CONFLICT(bucket, day) DO UPDATE SET count = count + 1 WHERE count < ? RETURNING count';
-  const notes = [d.prepare(upTo).bind(await resolveBucket(await clientBucket(request, 'guest-ok')), day, GUEST_SIGN_INS_PER_VISITOR_DAY)];
-  if (onIpv6(request)) {
+  const notes = [d.prepare(upTo).bind(await resolveBucket(await clientBucket(request, 'guest-ok')), day, v6 ? GUEST_SIGN_INS_PER_VISITOR_DAY : GUEST_SIGN_INS_PER_NETWORK_DAY)];
+  if (v6) {
     notes.push(d.prepare(upTo).bind(await resolveBucket(await clientBucket(request, 'guest-oknet', 48)), day, GUEST_SIGN_INS_PER_NETWORK_DAY));
   }
   const [own] = await d.batch(notes);
-  return own.results.length > 0;
+  return own.results.length > 0 || (!v6 && !!attempt?.busy);
 }
 
-/** The refusal for a visitor whose right guest passwords have reached the day's cap on fresh sign-ins. */
-export const signInsUsedUp = (): Try => ({
-  allowed: false, refused: { siteWide: false, soon: false }, minutesLeft: minutesLeft({ bucket: '', perDay: 1 }), giveBack: nothing,
-});
+/**
+ * The refusal for a visitor whose right guest passwords have reached the day's cap on fresh sign-ins.
+ * An IPv4 address that reached it gets a few more places in the next ten-minute block, so given the
+ * request, the refusal for one says to wait minutes, not until the day turns over.
+ */
+export const signInsUsedUp = (request?: Request): Try => (request && !onIpv6(request)
+  ? { allowed: false, refused: { siteWide: true, soon: true }, minutesLeft: minutesLeft({ bucket: '', perWindow: 1 }), giveBack: nothing }
+  : { allowed: false, refused: { siteWide: false, soon: false }, minutesLeft: minutesLeft({ bucket: '', perDay: 1 }), giveBack: nothing });
 
 /** "about 7 minutes" or "about 5 hours", for the doors' messages. */
 function waitText(minutes: number): string {
@@ -745,13 +764,32 @@ export async function openReplyTry(request: Request): Promise<Try> {
 }
 
 /**
+ * Personal-link codes that match no household. A code is 16 random bytes, so no cap is needed against
+ * guessing, and a real link is looked up before any of these and never counted, so they never hold up a
+ * real guest. They are there because each miss writes to the database: one IPv4 address or IPv6 /48
+ * gets 60 a day, and everyone together 60 in each ten minutes, so strangers with many addresses can use
+ * less than a fifth of the free plan's daily writes this way. A miss the cap refuses writes nothing.
+ */
+export const LINK_MISSES_PER_NETWORK_DAY = 60;
+export const LINK_MISSES_ALL_PER_WINDOW = 60;
+
+/** Counts one personal-link code that matched no household. */
+export async function linkMissTry(request: Request): Promise<Try> {
+  return takeTry([
+    { bucket: await clientBucket(request, 'link'), perDay: LINK_MISSES_PER_NETWORK_DAY },
+    { bucket: 'link:all', perWindow: LINK_MISSES_ALL_PER_WINDOW, siteWide: true },
+  ]);
+}
+
+/**
  * Saves of one household's reply in a day. Each save rewrites the household's answers, so a
  * forwarded link or a script that saves in a loop could otherwise use up the whole Cloudflare
  * account's free daily database writes, and with them every sign-in door, the admin's included.
  * 40 is far more than a family changing its mind needs.
  */
 export const REPLY_SAVES_PER_DAY = 40;
-const replySaves = (householdId: string) => `reply-save:${householdId}`;
+/** The bucket that counts a household's reply saves. newLink in admin.ts clears it, so a new link can reply again. */
+export const replySaves = (householdId: string) => `reply-save:${householdId}`;
 
 /**
  * Counts one save of a household's reply. False means the household has used up the day's saves, and
@@ -817,8 +855,8 @@ async function secretMark(secret: string | undefined): Promise<string> {
  * One visitor's bucket. IPv6 addresses are grouped by their /64 network, the block one home, phone
  * or venue is usually handed, so a stranger with the same phone carrier doesn't share a guest's count.
  * Someone handed a whole /48 gets a fresh count on every /64 in it, so `networkLimits` also caps what
- * a /48 adds to each count shared by everyone. Made-up personal links have no cap across everyone, so
- * their misses are grouped by /48, and a real link is never counted at all.
+ * a /48 adds to each count shared by everyone. Misses of made-up personal links are grouped by /48
+ * instead, and a real link is never counted at all.
  */
 export async function clientBucket(request: Request, kind: string, bits: 48 | 64 = kind === 'link' ? 48 : 64): Promise<string> {
   const ip = ipNetwork(request.headers.get('cf-connecting-ip') ?? 'local', bits);

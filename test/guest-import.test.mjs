@@ -183,17 +183,18 @@ test('the preview names households coming back, people added, and named people t
   await db().prepare("UPDATE households SET status = 'uninvited', code_hash = NULL WHERE id = 'H2'").run();
   const p = await importGuests(sheet(person('H1', 'H1-1', 'Ann'), person('H1', 'H1-2', 'Bo'), person('H1', 'H1-3', 'Dot'), person('H2', 'H2-1', 'Cy')), origin, { preview: true });
   assert.deepEqual(p.comingBack, [{ id: 'H2', name: 'Cy Tester' }]);
-  assert.deepEqual(p.addedPeople, [{ id: 'H1-3', name: 'Dot Tester', household: 'The Tester family', earlier: [] }]);
+  assert.deepEqual(p.addedPeople, [{ id: 'H1-3', name: 'Dot Tester', household: 'Ann, Bo and Dot Tester', earlier: [] }]);
 
   const counted = await importGuests(sheet(family('H1', 'Tester', 2), person('H2', 'H2-1', 'Cy')), origin, { preview: true });
   assert.deepEqual(counted.toCounted, [{ id: 'H1', names: ['Ann Tester', 'Bo Tester'] }]);
 });
 
 test('a household name reads naturally for mixed last names and for first names alone', () => {
-  assert.equal(householdName([{ first: 'Ann', last: 'Park' }, { first: 'Bo', last: 'Ellis' }, { first: 'Cy', last: 'Ellis' }], false), 'The Park and Ellis families');
-  assert.equal(householdName([{ first: 'Ann', last: 'Park' }, { first: 'Bo', last: 'Ellis' }, { first: 'Cy', last: 'Kim' }], false), 'The Park, Ellis and Kim families');
+  // Three or more people with different last names, or some with none, are named by their first names.
+  assert.equal(householdName([{ first: 'Ann', last: 'Park' }, { first: 'Bo', last: 'Ellis' }, { first: 'Cy', last: 'Ellis' }], false), 'Ann, Bo and Cy');
+  assert.equal(householdName([{ first: 'Ann', last: 'Park' }, { first: 'Bo', last: 'Ellis' }, { first: 'Cy', last: 'Kim' }], false), 'Ann, Bo and Cy');
   assert.equal(householdName([{ first: 'Ann' }, { first: 'Bo' }, { first: 'Cy' }], false), 'Ann, Bo and Cy');
-  assert.equal(householdName([{ first: 'Ann', last: 'Lee' }, { first: 'Bo' }, { first: 'Cy' }], false), 'The Lee family');
+  assert.equal(householdName([{ first: 'Ann', last: 'Lee' }, { first: 'Bo' }, { first: 'Cy' }], false), 'Ann, Bo and Cy');
   assert.equal(householdName([{ first: '', last: '' }], true, 'H3'), 'Household H3');
 });
 

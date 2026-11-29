@@ -2,7 +2,7 @@
 // browser, the RSVP form promises only what is true, a family listed by size is asked for adults and
 // children apart, a reply that must be given again says so, and two people with one first name are
 // told apart. Each one fails if the problem comes back.
-import { register } from 'node:module';
+import './support/astro-hooks.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
@@ -42,7 +42,6 @@ test('a note to the hosts in a page never reaches the page a guest is sent', asy
 });
 
 // The pages themselves, rendered with Astro's own container as test/pages.test.mjs does.
-register('./support/astro-hooks.mjs', import.meta.url);
 const { experimental_AstroContainer } = await import('astro/container');
 const { fakeD1 } = await import('./support/d1.mjs');
 const { default: config } = await import('../event.config.ts');
@@ -156,7 +155,7 @@ test('two people with the same first name are told apart by their full names', a
   const form = await replyAll('H1', 'yes', { by: 'H1-2' });
   const sent = await render('rsvp', { path: '/rsvp/', method: 'POST', session: household('H1'), form });
   assert.equal(sent.res.status, 303);
-  // The one who answered is kept by id, so the form chooses them again and the home page names them.
+  // The one who answered is kept by id, so the home page and the RSVP page name the right Sam.
   assert.equal(await db().prepare('SELECT changed_by_id FROM households WHERE id = ?').bind('H1').first('changed_by_id'), 'H1-2');
   const thanks = text((await render('rsvp', { path: '/rsvp/?saved=1', session: household('H1'), cookie: flagFrom(sent.res) })).html);
   assert.match(thanks, /Sam Lee and Sam Park/);
@@ -165,7 +164,9 @@ test('two people with the same first name are told apart by their full names', a
   assert.match(home, /last changed by Sam Park/);
   const page = (await render('rsvp', { path: '/rsvp/', session: household('H1') })).html;
   assert.match(text(page), /Who is answering\? .*Sam Lee .*Sam Park/);
-  assert.match(page, /value="H1-2" checked/);
+  assert.match(text(page), /last changed by Sam Park\./);
+  // Nobody is chosen for the next change, which may come from the other Sam.
+  assert.doesNotMatch(page, /value="H1-\d" checked/);
 });
 
 test('the thank-you repeats the need and the note, so a household can see we have them', async () => {

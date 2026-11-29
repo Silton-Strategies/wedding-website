@@ -1,12 +1,11 @@
 // Guards for a local database used once to try the demo (DEMO_MODE "true" in .dev.vars) and then for the
 // host's own event. The site refuses it, and its message must name the fix that works on a computer, not
 // only the new Cloudflare database a live site needs. Fails if that fix goes missing from the message.
-import { register } from 'node:module';
+import './support/astro-hooks.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeD1 } from './support/d1.mjs';
 
-register('./support/astro-hooks.mjs', import.meta.url);
 const { ensureSchema } = await import('../src/lib/db.ts');
 
 test('a local database that ran the demo names the local fix when the site switches to its event', async () => {

@@ -7,11 +7,11 @@
  * Before a deploy, from your computer or from Cloudflare's GitHub deploys, it also stops when the
  * repository is public or GitHub can't say, and when the sample's made-up names and places are still
  * in the site, and when wrangler.jsonc lists a custom domain or gives a staging Worker routes. From your
- * computer it stops unless this folder is on main with every change committed. On Cloudflare's GitHub
+ * computer it stops unless this folder is on main with every change committed, and matches GitHub's main. On Cloudflare's GitHub
  * deploys it stops any build that isn't on the live branch, a live branch that holds something main
- * doesn't, and any build whose Worker name differs from wrangler.jsonc. Either way, Wrangler publishes only
- * a build the tests passed on. The kit's demo deploys only with CLOUDFLARE_ACCOUNT_ID set, so it can't land
- * in an account with a real event.
+ * doesn't, any build whose Worker name differs from wrangler.jsonc, and any build of a commit that is no
+ * longer its branch's newest. Either way, Wrangler publishes only a build the tests passed on. The kit's demo
+ * deploys only with CLOUDFLARE_ACCOUNT_ID set, so it can't land in an account with a real event.
  *
  * Each stop that a host may need to pass on purpose has its own variable, named in its message:
  * REPO_PRIVATE_CONFIRMED, DEPLOY_OUTSIDE_MAIN, KEEP_SAMPLE_WORDS, ALLOW_UNKNOWN_BRANCH and
@@ -24,11 +24,11 @@
  *   node scripts/check-config.mjs --summary          only whether the site is ready to publish, as npm run check ends
  *   node scripts/check-config.mjs --test-without-sample-check   only for the kit's own tests, which check the sample
  */
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join, resolve, basename } from 'node:path';
-import { devNull, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 
 // Node reads the site's .ts files by itself only from version 22.18 on. An older one stops at the first of
 // them with ERR_UNKNOWN_FILE_EXTENSION, which doesn't say what to do, so this is checked before they load.
@@ -62,7 +62,8 @@ const args = process.argv.slice(2);
 // `npx wrangler deploy` after a build still gets every deploy check. `npm run deploy` and Cloudflare's
 // GitHub deploys have run them already by the time Wrangler starts, and Wrangler's local test server
 // (`npm run preview`) and its type generator publish nothing.
-if (args.includes('--from-wrangler')) {
+const fromWrangler = args.includes('--from-wrangler');
+if (fromWrangler) {
   if (['dev', 'types'].includes(process.env.WRANGLER_COMMAND ?? '')) process.exit(0);
   // Only `npm test` leaves the note that the tests passed on this build (scripts/record-tests.mjs).
   // Cloudflare's usual build command for Astro is `npm run build` alone, and an assistant on a computer
@@ -76,7 +77,18 @@ if (args.includes('--from-wrangler')) {
     console.error(ci
       ? 'Nothing was published, because the kit\'s tests didn\'t run on this build, so a change that breaks the site could go live. In the Cloudflare dashboard, open Workers & Pages, then your Worker, then Settings, Build, and set the Build command to npm run build && npm test. Then build again (START-HERE.md, step 8A-2).'
       : 'Nothing was published, because the kit\'s tests didn\'t run on this build, so a change that breaks the site could go live. Run npm run deploy instead, which builds the site, runs the tests and then publishes (START-HERE.md, step 8B).');
-    process.exit(1);
+    endBuild();
+  }
+  if (ci) {
+    // Cloudflare may run two builds of the same branch at once, as when two merges into live land minutes
+    // apart, and the older one can finish last and put the older site back. So only the build of the
+    // branch's newest commit publishes, and this check sits just before the upload, after the slow tests.
+    const moved = branchMovedOn();
+    if (moved?.tip) {
+      console.error(`Nothing was published from this build, because a newer publish is on its way. The ${moved.branch} branch has moved on to commit ${moved.tip.slice(0, 7)} since this build of ${moved.building.slice(0, 7)} started, and Cloudflare builds that newer commit too. Publishing this older one now could replace it. Nothing needs fixing: under your Worker's Deployments, check that the build of ${moved.tip.slice(0, 7)} finishes.`);
+      endBuild();
+    }
+    if (moved?.unread) console.warn(`Warning: GitHub's ${moved.branch} branch couldn't be read from Cloudflare's copy of the repository, so nothing checked that this build is of its newest commit. The build goes on. If two merges into ${moved.branch} landed minutes apart, check under your Worker's Deployments that the newest one is the one live.`);
   }
   // Cloudflare's GitHub deploys and `npm run deploy` ran every other check before the build.
   if (ci || process.env.npm_lifecycle_event === 'deploy') process.exit(0);
@@ -110,6 +122,7 @@ const pages = (existsSync(pagesDir) ? readdirSync(pagesDir) : []).filter((f) => 
 
 const problems = validateConfig(config, themes, pages);
 for (const [f, text] of Object.entries(pageText)) problems.push(...unquotedColonProblems(basename(f, '.md'), pageSettings(text) ?? ''));
+problems.push(...await settingsMistakes());
 const warnings = configWarnings(config, pages);
 
 // A link to a page that was renamed or deleted, like [gifts](/gifts/) once gifts.md is gone, shows guests
@@ -160,10 +173,17 @@ for (const [f, text] of Object.entries(pageText)) {
 if (process.env.WORKERS_CI !== '1') {
   const devVars = join(root, '.dev.vars');
   const makeIt = 'Make it again as plain text: in the terminal, in this folder, run cp .dev.vars.example .dev.vars, then change the two passwords in it, or ask your assistant to make it (START-HERE.md, step 8B).';
-  if (existsSync(devVars) && /^\s*\{\\rtf/.test(readFileSync(devVars, 'utf8').slice(0, 200))) warnings.push(`.dev.vars is saved as rich text, so npm run dev can't read the passwords in it. ${makeIt}`);
-  else if (!existsSync(devVars)) {
-    const near = ['.dev.vars.txt', '.dev.vars.rtf', 'dev.vars', 'dev.vars.txt'].find((n) => existsSync(join(root, n)));
-    if (near) warnings.push(`There is a file named ${near}, but npm run dev reads its passwords only from a file named exactly .dev.vars. ${makeIt}`);
+  const bytes = existsSync(devVars) ? readFileSync(devVars) : undefined;
+  if (bytes && /^\s*\{\\rtf/.test(bytes.subarray(0, 200).toString('utf8'))) warnings.push(`.dev.vars is saved as rich text, so npm run dev can't read the passwords in it. ${makeIt}`);
+  // Windows Notepad's "Unicode" is UTF-16, which starts with one of these two marks and puts a zero byte
+  // beside each letter. Wrangler refuses such a file, and npm run dev hides why.
+  else if (bytes && ((bytes[0] === 0xff && bytes[1] === 0xfe) || (bytes[0] === 0xfe && bytes[1] === 0xff) || bytes.includes(0))) warnings.push(`.dev.vars is saved as Unicode (UTF-16), so npm run dev can't read the passwords in it. ${makeIt} In Notepad, Save As with the Encoding set to UTF-8 does it too.`);
+  else if (!bytes) {
+    // A space typed after the name, as a Save dialog lets happen, makes a file that looks right in a list.
+    const spaced = readdirSync(root).find((n) => n !== '.dev.vars' && n.trim() === '.dev.vars');
+    const near = spaced ?? ['.dev.vars.txt', '.dev.vars.rtf', 'dev.vars', 'dev.vars.txt'].find((n) => existsSync(join(root, n)));
+    if (spaced) warnings.push(`There is a file named "${spaced}", with a space in its name, but npm run dev reads its passwords only from a file named exactly .dev.vars. Rename it to .dev.vars with no spaces, or ${makeIt[0].toLowerCase()}${makeIt.slice(1)}`);
+    else if (near) warnings.push(`There is a file named ${near}, but npm run dev reads its passwords only from a file named exactly .dev.vars. ${makeIt}`);
   }
 }
 
@@ -174,7 +194,13 @@ try {
   wrangler = parseJsonc(readFileSync(configPath, 'utf8')) ?? {};
 } catch (err) {
   read = false;
-  problems.push(`${file}: couldn't be read (${err.message}). Check for a missing quote, comma or bracket.`);
+  let curly = false;
+  try {
+    curly = /[“”]/.test(readFileSync(configPath, 'utf8'));
+  } catch {
+    // A file that can't be opened at all has no quote marks to look at.
+  }
+  problems.push(`${file}: couldn't be read (${err.message}). ${curly ? 'It has curly quote marks (“ or ”), which an editor like TextEdit, Word or Notes types in place of straight ones. Type straight quotes (") instead.' : 'Check for a missing quote, comma or bracket.'}`);
 }
 const name = typeof wrangler.name === 'string' ? wrangler.name : undefined;
 // Cloudflare takes only names like these, because the name becomes part of a web address. Anything else
@@ -186,7 +212,7 @@ const dbId = database.database_id;
 const demoMode = wrangler.vars?.DEMO_MODE;
 const demo = demoMode === 'true';
 // The site compares DEMO_MODE with the text "true", so an unquoted true would quietly run as a real site.
-if (demoMode !== undefined && demoMode !== 'true' && demoMode !== 'false') problems.push(`${file}: DEMO_MODE should be "false", in quotes, for your event (only the kit's public demo uses "true"), not ${JSON.stringify(demoMode)}.`);
+if (demoMode !== undefined && demoMode !== 'true' && demoMode !== 'false') problems.push(`${file}: DEMO_MODE should be "false", in quotes, for your event (only the kit's demo uses "true"), not ${JSON.stringify(demoMode)}.`);
 if (dbName && dbName !== name) problems.push(`${file}: "database_name" (${dbName}) should match "name" (${name}), so this site keeps its own guest list.`);
 
 // Cloudflare's GitHub deploys set WORKERS_CI, and `npm run deploy` passes --deploy.
@@ -214,12 +240,26 @@ if (ci && !summary && waiving.includes('DEPLOY_OUTSIDE_MAIN')) {
 if (deploying) {
   if (!demo && name === 'my-event-site') problems.push(`${file}: change "name" and "database_name" from my-event-site to your own site name before deploying.`);
   // The demo publishes its passwords and links, so a demo and a real site must never be mistaken for each other.
-  if (demo && !DEMO_WORD.test(name ?? '')) problems.push(`${file}: set DEMO_MODE to "false". DEMO_MODE "true" turns a site into the kit's public demo, with published passwords and made-up guests. Only the kit's own demo uses it, and its "name" includes the word demo.`);
+  if (demo && !DEMO_WORD.test(name ?? '')) problems.push(`${file}: set DEMO_MODE to "false". DEMO_MODE "true" turns a site into the kit's demo, with published passwords and made-up guests. Only the kit's own demo uses it, and its "name" includes the word demo.`);
   if (!demo && DEMO_WORD.test(name ?? '')) problems.push(`${file}: "name" (${name}) includes the word demo, but DEMO_MODE is "false". For your event, pick a name without "demo". Only the kit's own demo uses that word, with DEMO_MODE "true".`);
   if (dbId !== undefined && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(dbId))) problems.push(`${file}: "database_id" (${dbId || 'empty'}) isn’t a real database id. Paste the id Cloudflare showed when you made the database, or remove the line to let Wrangler make one.`);
   // Wrangler publishes into whichever account it is signed in to, and the demo must never land in an account
   // that holds a real event (CONTRIBUTING.md). The id is read from the environment, so none is ever committed.
-  if (demo && !ACCOUNT_ID.test(process.env.CLOUDFLARE_ACCOUNT_ID ?? '')) problems.push(`A demo deploy needs CLOUDFLARE_ACCOUNT_ID set to the 32-character id of the demo's own Cloudflare account, the one with no real event site in it, so Wrangler can't publish the demo into another account it's signed in to. Set it in this terminal before deploying, and never write it into a file in the repository (CONTRIBUTING.md, "Deploying the public demo").`);
+  if (demo && !ACCOUNT_ID.test(process.env.CLOUDFLARE_ACCOUNT_ID ?? '')) problems.push(`A demo deploy needs CLOUDFLARE_ACCOUNT_ID set to the 32-character id of the demo's own Cloudflare account, the one with no real event site in it, so Wrangler can't publish the demo into another account it's signed in to. Set it in this terminal before deploying, and never write it into a file in the repository.`);
+}
+
+// A year typed wrong, like 2025 for 2027, passes every other check, and the site would tell guests their replies
+// are closed. Publishing after the event is real too, as when a host fixes a page, so this only warns.
+if (deploying && !demo && Array.isArray(config?.events)) {
+  const days = config.events.map((e) => e?.date).filter((d) => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
+  let today;
+  try {
+    today = new Intl.DateTimeFormat('en-CA', { timeZone: config.timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(Date.now());
+  } catch {
+    // A time zone that isn't one is already a problem above.
+  }
+  const last = days.at(-1);
+  if (today && last && last < today) warnings.push(`Every event in event.config.ts is on a day that has already passed (the last one is on ${last}), so guests would see an event that is over. If a year is mistyped, like 2025 for 2027, fix each event's date and rsvpBy. If the event really is over, nothing needs changing, and the deploy goes on.`);
 }
 
 // The demo shows the sample and lives in the kit's own public repository on purpose.
@@ -241,15 +281,16 @@ if (!demo && !args.includes('--test-without-sample-check')) {
     const flags = found.find((f) => f.word === SAMPLE_FLAG)?.where.length ?? 0;
     if (flags) notReady.push(`${flags} "${SAMPLE_FLAG}" line${flags === 1 ? '' : 's'}`);
     const words = found.filter((f) => f.word !== SAMPLE_FLAG).length;
-    if (words) notReady.push(`${words} of the sample's made-up names, places or files`);
+    if (words) notReady.push(`${words} of the sample's made-up names, places, links or files`);
   }
 }
 
 // `npm run deploy` publishes whatever is in this folder, so only main, with every change committed,
 // goes live from a computer. Cloudflare's GitHub deploys check their own branch below.
 // DEPLOY_OUTSIDE_MAIN passes the branch and uncommitted changes at once, so each one it passed is still
-// printed, and the hosts see what they waived. A main that differs from GitHub's has no way past, because
-// pulling or pushing fixes it and a deploy without that would put an older site back or skip GitHub.
+// printed, and the hosts see what they waived. A folder behind or ahead of GitHub's main has no way past,
+// on any branch, because pulling or pushing fixes it and a deploy without that would put an older site back
+// or skip GitHub.
 let gitCopy = true;
 /** The branch this deploy is for: the folder's own, or the one Cloudflare names. */
 let deployBranch;
@@ -277,32 +318,41 @@ if (deploying && !ci) {
       problems.push(gitProblem ?? `This folder isn't a Git copy of your site, like one from GitHub's Download ZIP, so there is no way to tell whether it holds what main holds, and nothing changed here can be saved back to GitHub. Get your copy with GitHub Desktop or git clone, not Download ZIP, then deploy from that folder (START-HERE.md, step 8B).`);
     }
   }
-  if (branch !== undefined && branch !== 'main') stop(`This folder is on the branch "${branch}", not main. A deploy publishes whatever is in this folder, so only main goes live. Merge your change into main, then switch to main (\`git switch main\`, or the Current branch menu in GitHub Desktop) and deploy again.`, `This folder is on the branch "${branch}", not main`);
+  const onMain = branch === 'main';
+  if (branch !== undefined && !onMain) stop(`This folder is on the branch "${branch}", not main. A deploy publishes whatever is in this folder, so only main goes live. Merge your change into main, then switch to main (\`git switch main\`, or the Current branch menu in GitHub Desktop) and deploy again.`, `This folder is on the branch "${branch}", not main`);
   deployBranch = branch;
   // A bare `npx wrangler deploy` publishes the last build, which may have been made on another branch or
   // before changes were undone, so the folder passing these checks says nothing about what goes live.
+  // npm run deploy always builds fresh, so it is the way past, and no variable is.
   if (builtFrom && head) {
     const [commit, dirty] = builtFrom.split('-');
-    if (commit !== head) stop(`The last build was made from another commit (${commit.slice(0, 7)}) than this folder holds now (${head.slice(0, 7)}), like a build made on another branch, so a deploy now would publish that build. Run npm run deploy instead, which builds again from this folder first.`, `The last build was made from commit ${commit.slice(0, 7)}, not ${head.slice(0, 7)}`);
-    else if (dirty) stop('The last build was made while some files had changes that weren\'t committed, so it may hold something that isn\'t on main. Run npm run deploy instead, which builds again from this folder first.', 'The last build was made while some files had changes that weren\'t committed');
+    if (commit !== head) problems.push(`The last build was made from another commit (${commit.slice(0, 7)}) than this folder holds now (${head.slice(0, 7)}), like a build made on another branch, so a deploy now would publish that build. Run npm run deploy instead, which builds again from this folder first.`);
+    else if (dirty) problems.push('The last build was made while some files had changes that weren\'t committed, so it may hold something that isn\'t on main. Run npm run deploy instead, which builds again from this folder first.');
   }
   if (changed.length) stop(`These files have changes that aren't committed yet: ${changed.slice(0, 5).join(', ')}${changed.length > 5 ? ` and ${changed.length - 5} more` : ''}. A deploy would publish them before they are saved on main. Commit them to main, or undo them, then deploy again.`, `${changed.length} file${changed.length === 1 ? ' has' : 's have'} changes that aren't committed`);
-  if (branch === 'main' && !changed.length) {
-    // A fix merged on GitHub's website isn't in this folder until it's pulled, and a deploy without it would
-    // put the older version back online. A commit made here and never pushed would go live without being on GitHub.
+  // A fix merged on GitHub's website isn't in this folder until it's pulled, and a deploy without it would
+  // put the older version back online. A commit made here and never pushed would go live without being on
+  // GitHub. Both hold on any branch and with uncommitted changes too, which is where DEPLOY_OUTSIDE_MAIN lets
+  // a deploy go on, so this is compared whenever the folder has a commit, and no variable passes it.
+  if (head) {
     const behind = compareWithGitHub();
     if (behind === undefined) stop('GitHub couldn\'t be reached to see what its main holds, so there is no way to tell whether a change merged on GitHub\'s website is missing from this folder. Check the internet connection, then select Fetch origin in GitHub Desktop, or run git pull, and deploy again.', 'GitHub couldn\'t be reached, so this folder wasn\'t compared with GitHub\'s main');
     else {
       if (behind.fetchedAgo !== undefined) warnings.push(`GitHub couldn't be reached from this terminal, so this folder was compared with GitHub's main as it was fetched ${behind.fetchedAgo} minute${behind.fetchedAgo === 1 ? '' : 's'} ago, as GitHub Desktop does by itself.`);
-      if (behind.behind) problems.push(`GitHub's main has ${behind.behind} change${behind.behind === 1 ? '' : 's'} that this folder doesn't have yet, like one merged on GitHub's website. A deploy now would put the older version back online. Run git pull, or select Pull origin in GitHub Desktop, then deploy again.`);
-      else if (behind.ahead) problems.push(`This folder has ${behind.ahead} commit${behind.ahead === 1 ? '' : 's'} on main that ${behind.ahead === 1 ? "isn't" : "aren't"} on GitHub yet. Push ${behind.ahead === 1 ? 'it' : 'them'} first with git push, or Push origin in GitHub Desktop, so GitHub holds what goes live, then deploy again.`);
+      const n = behind.behind || behind.ahead;
+      const s = n === 1 ? '' : 's';
+      if (behind.behind && onMain) problems.push(`GitHub's main has ${n} change${s} that this folder doesn't have yet, like one merged on GitHub's website. A deploy now would put the older version back online. Run git pull, or select Pull origin in GitHub Desktop, then deploy again.`);
+      else if (behind.behind) problems.push(`GitHub's main has ${n} change${s} that this folder's branch "${branch}" doesn't have yet, like one merged on GitHub's website. A deploy now would put the older version back online. Bring ${n === 1 ? 'it' : 'them'} into this branch with git merge origin/main, or in GitHub Desktop with Branch, Update from main, then deploy again.`);
+      else if (behind.ahead && onMain) problems.push(`This folder has ${n} commit${s} on main that ${n === 1 ? "isn't" : "aren't"} on GitHub yet. Push ${n === 1 ? 'it' : 'them'} first with git push, or Push origin in GitHub Desktop, so GitHub holds what goes live, then deploy again.`);
+      else if (behind.ahead) problems.push(`This folder's branch "${branch}" has ${n} commit${s} that ${n === 1 ? "isn't" : "aren't"} on GitHub's main. Only what main holds goes live, so merge ${n === 1 ? 'it' : 'them'} into main first, then switch to main, pull and deploy from there.`);
     }
   }
 }
 
 if (ci) {
   // Cloudflare's GitHub deploys can't make the database, so they need its id written down first.
-  if (!dbId) problems.push(`${file}: add the "database_id" of your D1 database before connecting GitHub deploys (START-HERE.md, step 8A-1).`);
+  // A file that couldn't be read says nothing about its id or name, and its own problem above comes first.
+  if (read && !dbId) problems.push(`${file}: add the "database_id" of your D1 database before connecting GitHub deploys (START-HERE.md, step 8A-1).`);
 
   // Workers Builds deploys every push to its production branch without waiting for any other check,
   // and a free private repository can't protect a branch. So main never publishes: only a deliberate
@@ -333,7 +383,7 @@ if (ci) {
   // Workers Builds deploys under the Worker name typed in the dashboard, whatever wrangler.jsonc says,
   // so every check above would be about a different Worker than the one going live.
   const override = process.env.WRANGLER_CI_OVERRIDE_NAME;
-  if (override && override !== name) {
+  if (read && override && override !== name) {
     // Cloudflare names a Worker after the repository when it's connected, so the dashboard's name may carry the
     // family's name into the public workers.dev address. The name in wrangler.jsonc was picked for that address.
     const address = 'The Worker\'s name becomes part of the site\'s public workers.dev address, so it should hold no family names.';
@@ -399,20 +449,58 @@ async function loadEventConfig() {
     // before, so the line itself is read from the file.
     const at = Number(/event\.config\.ts:(\d+)/.exec(String(err?.stack ?? ''))?.[1]);
     let text;
+    let lines = [];
     try {
-      text = readFileSync(join(root, 'event.config.ts'), 'utf8').split(/\r?\n/)[at - 1]?.trim();
+      lines = readFileSync(join(root, 'event.config.ts'), 'utf8').split(/\r?\n/);
+      text = lines[at - 1]?.trim();
     } catch {
       // The number alone still helps.
     }
     const line = at ? ` on line ${at}${text ? `:\n      ${text}\n    ` : '. '}` : '. ';
     const said = String(err?.message ?? err).split('\n')[0];
-    if (err instanceof SyntaxError) {
+    // TextEdit, Word and Notes turn the quote marks typed around words into curly ones, which code can't
+    // read as quote marks. A curly apostrophe inside straight quotes is fine, so those words are set aside
+    // first, and a curly mark still left over is one that stands where a quote mark should.
+    const curly = (l = '') => /[‘’“”]/.test(l.replace(/'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"|`(?:[^`\\]|\\.)*`/g, ''));
+    if (err instanceof SyntaxError && (curly(lines[at - 1]) || (!at && lines.some((l) => curly(l))))) {
+      console.error(`event.config.ts couldn't be read, because some words${line}start or end with curly quote marks (‘ ’ or “ ”) where straight ones (' or ") belong. An editor like TextEdit, Word or Notes types curly ones by itself. Type straight quote marks around the words instead, or edit the file on GitHub's website or in a code editor, which keep them straight. A curly apostrophe inside words, like 'Lee and Morgan’s family', is fine. (Node said: ${said})`);
+    } else if (err instanceof SyntaxError) {
       console.error(`event.config.ts couldn't be read, because of a typing mistake${line}The most common cause is an apostrophe inside words that start and end with a single quote, like 'Lee and Morgan's family'. Type a curly apostrophe (’) instead, or put the words in double quotes, like "Lee and Morgan's family". A missing comma, quote mark or bracket, on that line or the one before it, does the same. (Node said: ${said})`);
     } else {
       console.error(`event.config.ts couldn't be read: ${said}. Check that every piece of text in it starts and ends with a quote mark.`);
     }
     process.exit(1);
   }
+}
+
+/**
+ * A page's settings that the build can't read, like an indented for: line or a list with no closing ]. The
+ * build would stop on them with a long error from its YAML reader, which a host editing on GitHub's website
+ * can't follow. They are read here with that same reader and the options Astro gives it, so this stops on
+ * what the build would stop on, and nothing else. A page whose unquoted colon was named above is left out,
+ * since that is the same mistake said more plainly.
+ */
+async function settingsMistakes() {
+  let parseDocument;
+  try {
+    ({ parseDocument } = await import('yaml'));
+  } catch {
+    // Astro brings the reader in. Without it, the build still stops on the page, only less plainly.
+    return [];
+  }
+  const out = [];
+  for (const [f, text] of Object.entries(pageText)) {
+    // How Astro finds the settings (@astrojs/internal-helpers, frontmatter.js).
+    const m = /(?:^﻿?|^\s*\n)---([\s\S]*?\n)---/.exec(text);
+    if (!m || unquotedColonProblems(basename(f, '.md'), pageSettings(text) ?? '').length) continue;
+    const error = parseDocument(m[1], { customTags: ['timestamp'], merge: true, schema: 'core' }).errors[0];
+    if (!error) continue;
+    // The settings start just after the first ---, on that same line.
+    const line = text.slice(0, m.index + m[0].indexOf('---')).split('\n').length - 1 + (error.linePos?.[0]?.line ?? 1);
+    const said = String(error.message).split('\n')[0].replace(/ at line \d+, column \d+:?$/, '');
+    out.push(`${f}, near line ${line}: the settings at the top of the page can't be read, so the site can't be built. Each setting starts at the very beginning of its line, with no spaces or tabs before it, like for: [friday-night]. A list in square brackets needs its closing ], and a quote mark that opens some words needs one that closes them (guides/07-pages.md). (The settings reader said: ${said})`);
+  }
+  return out;
 }
 
 /**
@@ -483,6 +571,47 @@ function gitCantRun() {
 
 function git(...a) {
   return execFileSync('git', a, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+}
+
+/**
+ * On Cloudflare, whether the branch being built has a newer commit on GitHub than the one this build is of:
+ * { tip } when it has, { unread } when GitHub's copy of the branch couldn't be read, and undefined when this
+ * build is of the newest commit or Cloudflare named no branch.
+ */
+function branchMovedOn() {
+  const branch = process.env.WORKERS_CI_BRANCH;
+  if (!branch) return undefined;
+  let building = (process.env.WORKERS_CI_COMMIT_SHA ?? '').toLowerCase();
+  try {
+    building ||= git('rev-parse', 'HEAD');
+  } catch {
+    return { branch, unread: true };
+  }
+  const r = spawnSync('git', ['ls-remote', 'origin', `refs/heads/${branch}`], { encoding: 'utf8', timeout: 30000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
+  const tip = r.status === 0 ? r.stdout.split(/\s/)[0].toLowerCase() : '';
+  if (!/^[0-9a-f]{40,64}$/.test(tip) || building.length < 7) return { branch, unread: true };
+  return tip.startsWith(building) ? undefined : { branch, tip, building };
+}
+
+/**
+ * Stops the run Wrangler started as its last step before publishing. When that step fails, Wrangler prints
+ * its whole record of it, over a hundred lines, after the message above, so the message is lost among them.
+ * A step ended by a signal gets one short error instead, so the shell Wrangler ran this in is ended, but only
+ * when its own command line shows it is that shell. Windows has no such signal, and there the long record
+ * still holds the message near its end.
+ */
+function endBuild() {
+  if (process.env.WRANGLER_COMMAND && process.platform !== 'win32') {
+    const shell = spawnSync('ps', ['-o', 'args=', '-p', String(process.ppid)], { encoding: 'utf8', timeout: 5000 });
+    if (shell.status === 0 && /^\S*sh -c .*check-config\.mjs['"]? --from-wrangler/.test(shell.stdout.trim())) {
+      try {
+        process.kill(process.ppid, 'SIGTERM');
+      } catch {
+        // Already gone, and the failure below stops Wrangler the usual way.
+      }
+    }
+  }
+  process.exit(1);
 }
 
 /**
@@ -558,13 +687,17 @@ function listedWithoutSignIn(repo) {
   // saved password in ~/.netrc is read from the home folder, so both are left out too.
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_CONFIG/i.test(k)));
   const home = mkdtempSync(join(tmpdir(), 'repo-check-'));
+  // An empty settings file, not the null device, because some Git builds on Windows can't open the null
+  // device as a settings file and then never answer, which would stop every Windows deploy.
+  const settings = join(home, 'gitconfig');
   let r;
   try {
+    writeFileSync(settings, '');
     r = spawnSync('git', ['-c', 'credential.helper=', 'ls-remote', '--heads', `${base}/${repo}.git`], {
       cwd: home,
       encoding: 'utf8',
       timeout: 15000,
-      env: { ...env, HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: home, GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', SSH_ASKPASS: '', GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: '1' },
+      env: { ...env, HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: home, GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', SSH_ASKPASS: '', GIT_CONFIG_GLOBAL: settings, GIT_CONFIG_NOSYSTEM: '1' },
     });
   } finally {
     rmSync(home, { recursive: true, force: true });
@@ -603,7 +736,10 @@ async function repoVisibility() {
     if (tries) await new Promise((r) => setTimeout(r, 2000));
     try {
       const res = await fetch(`${api}/repos/${repo}`, { headers: { accept: 'application/vnd.github+json', 'user-agent': 'event-site-check' }, signal: AbortSignal.timeout(8000) });
-      if (res.status === 404) return listed === 'public' ? { public: true, repo } : { repo };
+      if (res.status === 404 && listed === 'public') return { public: true, repo };
+      // GitHub's API answers 404 for a private repository, but so does a proxy or a sign-in page on a
+      // public network that blocks GitHub, and Git, which would have told them apart, got no answer either.
+      if (res.status === 404) return { unknown: 'GitHub didn\'t say whether this repository is private (Git got no answer, and GitHub\'s API answered 404, which a private repository and a network that blocks GitHub both give)', asked: true, repo };
       if (res.status === 200) {
         const body = await res.json().catch(() => ({}));
         if (body.private === true && listed !== 'public') return { repo };
@@ -626,6 +762,7 @@ async function repoVisibility() {
 if (!summary) for (const w of warnings) console.warn(`Warning: ${w}`);
 if (problems.length) {
   console.error(`Found ${problems.length} thing${problems.length === 1 ? '' : 's'} to fix:\n${problems.map((p) => `  - ${p}`).join('\n')}`);
+  if (fromWrangler) endBuild();
   process.exit(1);
 }
 if (!summary) console.log(`event.config.ts, the pages and ${file} look right.`);

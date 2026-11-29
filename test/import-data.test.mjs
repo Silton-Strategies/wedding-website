@@ -4,14 +4,13 @@
 // counts and detail changes, a household renamed with a column of the host's own, double replies through the
 // shared password, replies closing mid-save, the error log, the byte order mark on downloads and the index
 // on sign-in counts. Each runs the site's own code on the local stand-in for D1, and fails if the problem comes back.
-import { register } from 'node:module';
+import './support/astro-hooks.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fakeD1 } from './support/d1.mjs';
 import config from '../event.config.ts';
 
-register('./support/astro-hooks.mjs', import.meta.url);
 const { experimental_AstroContainer } = await import('astro/container');
 const { ensureSchema, db, loadHousehold, setSetting } = await import('../src/lib/db.ts');
 const { saveHouseholdReply, saveOpenReply, householdAnswered, greetingName } = await import('../src/lib/rsvp.ts');
@@ -259,17 +258,20 @@ test('an unchanged sheet with a removed household shows no change in who is invi
 
 test('a sheet without household_name keeps names an earlier sheet gave, and the preview shows names and contacts that change', async () => {
   await site();
-  await apply(sheet(person('H1', 'H1-1', 'Sam', 'Rivera', { name: 'The Rivera family', phone: '+1 404 555 0100' }), person('H1', 'H1-2', 'Lee', 'Rivera'),
-    person('H2', 'H2-1', 'Pat', 'Marlow'), person('H2', 'H2-2', 'Robyn', 'Marlow'), person('H2', 'H2-3', 'Kit', 'Marlow')));
+  await apply(sheet(person('H1', 'H1-1', 'Sam', 'Rivera', { name: 'The Rivera family', phone: '+1 555 555 0100' }), person('H1', 'H1-2', 'Lee', 'Rivera'),
+    person('H2', 'H2-1', 'Pat', 'Marlow'), person('H2', 'H2-2', 'Rory', 'Marlow'), person('H2', 'H2-3', 'Kit', 'Marlow')));
   const noNames = (rows) => [header.replace('household_name,', ''), ...rows.map((r) => r.split(',').filter((_, i) => i !== 2).join(','))].join('\n');
   const { preview } = await apply(noNames([person('H1', 'H1-1', 'Sam', 'Rivera', { phone: '1.56E+10' }), person('H1', 'H1-2', 'Lee', 'Rivera'),
-    person('H2', 'H2-1', 'Pat', 'Marlow'), person('H2', 'H2-2', 'Robyn', 'Marlow')]));
-  const h1 = preview.detailChanges.find((c) => c.id === 'H1');
-  assert.deepEqual(h1.changes, ['phone from +1 404 555 0100 to 1.56E+10']);
-  assert.equal(h1.name, 'The Rivera family', 'a name an earlier sheet gave stays');
+    person('H2', 'H2-1', 'Pat', 'Marlow'), person('H2', 'H2-2', 'Rory', 'Marlow')]));
+  // A phone a spreadsheet turned into 1.56E+10 has lost its digits, so the saved one stays and a problem
+  // line says why, in place of a change to it.
+  assert.equal(preview.detailChanges.find((c) => c.id === 'H1'), undefined, 'nothing about H1 changes');
+  assert.match(preview.problems.join(' '), /A phone number reads like 4\.47946E\+11.*: The Rivera family \(household H1\)\./);
   const h2 = preview.detailChanges.find((c) => c.id === 'H2');
-  assert.deepEqual(h2.changes, ['name from “The Marlow family” to “Pat and Robyn Marlow”'], 'a name the site made follows its people, and the preview says so');
-  assert.equal((await db().prepare("SELECT name FROM households WHERE id = 'H1'").first()).name, 'The Rivera family');
+  assert.deepEqual(h2.changes, ['name from “Pat, Rory and Kit Marlow” to “Pat and Rory Marlow”'], 'a name the site made follows its people, and the preview says so');
+  const saved = await db().prepare("SELECT name, phone FROM households WHERE id = 'H1'").first();
+  assert.equal(saved.name, 'The Rivera family', 'a name an earlier sheet gave stays');
+  assert.equal(saved.phone, '+1 555 555 0100');
 });
 
 test('a household renamed by its id keeps a column the host added to the table', async () => {

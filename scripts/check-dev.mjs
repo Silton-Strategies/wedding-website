@@ -6,17 +6,25 @@
 // The copy has its own .dev.vars and its own local database, so the hosts' own passwords and test guests
 // in this folder are never read or changed.
 //
-//   node scripts/check-dev.mjs            uses port 4399
+//   node scripts/check-dev.mjs            uses a port no other program is using
 //   PORT=4400 node scripts/check-dev.mjs
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CookieJar } from './cookie-jar.mjs';
 
-const port = Number(process.env.PORT || 4399);
+// A fixed port could already be taken, like by the hosts' own npm run dev, and the check would then talk to
+// that server instead. The system names a free one when asked for port 0.
+const port = Number(process.env.PORT) || await new Promise((done, fail) => {
+  const probe = createServer().once('error', fail).listen(0, 'localhost', () => {
+    const { port: free } = probe.address();
+    probe.close(() => done(free));
+  });
+});
 const base = `http://localhost:${port}`;
 const root = fileURLToPath(new URL('..', import.meta.url));
 

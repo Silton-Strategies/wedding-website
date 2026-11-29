@@ -51,7 +51,8 @@ export function readSheet(text: string): { columns: string[]; rows: SheetRow[]; 
     if (!r.some((x) => x.trim())) continue;
     const cells: Record<string, string> = {};
     // The mark toCsv puts before a cell that starts like a formula comes off, so a downloaded sheet imports as it was.
-    keys.forEach((k, j) => { if (k && !(k in cells)) cells[k] = (r[j] ?? '').trim().replace(/^'(?=[\s\u00a0]*[=+\-@＝＋－＠])/, ''); });
+    // So does the one the guest list sheet puts before a phone number made only of digits (textPhone).
+    keys.forEach((k, j) => { if (k && !(k in cells)) cells[k] = (r[j] ?? '').trim().replace(k === 'phone' ? /^'(?=[\s\u00a0]*[\d=+\-@＝＋－＠])/ : /^'(?=[\s\u00a0]*[=+\-@＝＋－＠])/, ''); });
     // Each record is one spreadsheet row, even when a quoted cell holds a line break, so this matches what the host sees.
     rows.push({ row: i + 1, cells });
   }
@@ -69,14 +70,39 @@ export function parseCsv(text: string): Record<string, string>[] {
  * A phone number like +1 555-0100 gets the mark too, because Excel reads it as a sum and shows a
  * number or an error in its place. readSheet takes the mark off again when the file is imported.
  */
-export function toCsv(rows: (string | number | null | undefined)[][]): string {
-  const cell = (v: string | number | null | undefined) => {
+export function toCsv(rows: (string | number | null | undefined)[][], opts: { plainPhones?: number[] } = {}): string {
+  const cell = (v: string | number | null | undefined, j: number) => {
     let s = v === null || v === undefined ? '' : String(v);
-    if (typeof v === 'string' && /^[\s ]*[=+\-@\t\r＝＋－＠]/.test(s)) s = `'${s}`;
+    // A file for a mail merge or a texting tool, like the personal links, keeps its phone numbers as typed,
+    // because those tools would send the mark along. Digits, spaces and + ( ) . - can't make a formula do harm.
+    const plain = opts.plainPhones?.includes(j) && /^[\d\s+().-]+$/.test(s);
+    if (typeof v === 'string' && !plain && /^[\s ]*[=+\-@\t\r＝＋－＠]/.test(s)) s = `'${s}`;
     return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
   return rows.map((r) => r.map(cell).join(',')).join('\r\n') + '\r\n';
 }
+
+/**
+ * A phone number for the guest list sheet. Excel reads a number made only of digits as a number, so it
+ * writes 447946010000 back as 4.47946E+11 and drops the 0 from 07946010000. The same mark toCsv uses keeps
+ * it as text, and readSheet takes it off again.
+ */
+export const textPhone = (v: string | null | undefined) => {
+  const s = (v ?? '').trim();
+  return /^\d+$/.test(s) ? `'${s}` : s;
+};
+
+/** A phone number a spreadsheet wrote as a number in scientific notation, like 4.47946E+11, whose digits are lost. */
+export const unreadablePhone = (v: string | null | undefined) => /^\d+(\.\d+)?E\+?\d+$/i.test((v ?? '').trim());
+/**
+ * Whether a phone number in the sheet is the saved one with only its spacing, plus sign or leading zeros gone,
+ * as a spreadsheet leaves a number it read as a number. The saved one is kept then, since it says more.
+ */
+export const phoneLostFormat = (saved: string | null | undefined, typed: string | null | undefined) => {
+  const t = (typed ?? '').trim();
+  const s = (saved ?? '').trim();
+  return /^\d+$/.test(t) && t !== s && !!normPhone(s) && normPhone(s).replace(/^0+/, '') === t.replace(/^0+/, '');
+};
 
 /** A Y in an event column, as people type it. */
 export const yes = (v: string | undefined) => /^(y|yes|1|true|x)$/i.test((v ?? '').trim());
@@ -84,10 +110,12 @@ export const yes = (v: string | undefined) => /^(y|yes|1|true|x)$/i.test((v ?? '
 const no = (v: string | undefined) => /^(n|no|0|false|)$/i.test((v ?? '').trim());
 
 /**
- * A name for a household when the sheet leaves household_name empty: one person by full name, two by
- * first names, and three or more (or a family listed only by size) as "The Lee family". When their last
- * names differ it is "The Park and Ellis families", and when nobody has a last name it lists first names.
- * A family listed by size with no names at all is "Household H003", which the home page doesn't use as a greeting.
+ * A name for a household when the sheet leaves household_name empty: one person by full name, and two or more
+ * by first names, with the last name once at the end when they all share it ("Sam, Lee and Ari Rivera") and
+ * without it when they don't ("Jamie, Morgan and Sky"). Different last names are common in one family, so the
+ * site never calls a home "families", and only names a family by its last name when that is all the host gave:
+ * a family listed by size, as "The Okafor family". One with no names at all is "Household H003", which the
+ * home page doesn't use as a greeting.
  */
 export function householdName(members: { first?: string; last?: string }[], family: boolean, id = ''): string {
   const people = members.filter((m) => m.first);
@@ -98,12 +126,28 @@ export function householdName(members: { first?: string; last?: string }[], fami
     const last = people[0].last;
     return last && people[0].last === people[1].last ? `${people[0].first} and ${people[1].first} ${last}` : `${full(people[0])} and ${full(people[1])}`;
   }
-  // A family row has no first name but may still carry the last name, so look past the named people for it.
-  const lasts = [...new Set((people.length ? people : members).map((m) => (m.last ?? '').trim()).filter(Boolean))];
-  if (!lasts.length) lasts.push(...[...new Set(members.map((m) => (m.last ?? '').trim()).filter(Boolean))]);
-  if (lasts.length === 1) return `The ${lasts[0]} family`;
-  if (lasts.length > 1) return `The ${list(lasts)} families`;
-  return people.length ? list(people.map((m) => m.first!)) : unnamedHousehold(id);
+  if (people.length) {
+    const lasts = new Set(people.map((m) => (m.last ?? '').trim()));
+    const shared = lasts.size === 1 ? [...lasts][0] : '';
+    return `${list(people.map((m) => m.first!))}${shared ? ` ${shared}` : ''}`;
+  }
+  // A family row has no first name but may still carry the last name.
+  const last = members.map((m) => (m.last ?? '').trim()).find(Boolean);
+  return last ? `The ${last} family` : unnamedHousehold(id);
+}
+
+/**
+ * Whether a saved household name is one the site made from these people, in its own wording or in the older
+ * "The Lee family" and "The Park and Ellis families" a guest list saved before may still hold. A name the site
+ * made keeps following the people, and is never kept as if the host had typed it.
+ */
+export function madeName(name: string, members: { first?: string; last?: string }[], family: boolean, id = ''): boolean {
+  if (name === householdName(members, family, id)) return true;
+  const people = members.filter((m) => m.first);
+  if (family || people.length < 3) return false;
+  const lasts = [...new Set(people.map((m) => (m.last ?? '').trim()).filter(Boolean))];
+  const list = (names: string[]) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
+  return lasts.length === 1 ? name === `The ${lasts[0]} family` : lasts.length > 1 && name === `The ${list(lasts)} families`;
 }
 
 /** The name of a household the sheet gives no name at all. */
@@ -386,7 +430,10 @@ export function planImport(rows: SheetRow[], existing: ExistingPerson[], eventKe
       ids.forEach((id, n) => {
         claimed.set(id, r.row);
         // The last places are the children, so a family that says "2 of 4 coming" counts the adults first.
-        const isChild = kids !== null ? n >= places - kids : (keepAges && saved[n]) || absent.includes('adult_or_child') ? null : /child|kid/i.test(c.adult_or_child ?? '');
+        // Kept ages stay as many children as before, in the last places, so a family grown with children left empty
+        // reads the same from the guest list sheet, which says only how many are children.
+        const isChild = kids !== null ? n >= places - kids : keepAges && savedKids ? n >= places - savedKids
+          : (keepAges && saved[n]) || absent.includes('adult_or_child') ? null : /child|kid/i.test(c.adult_or_child ?? '');
         h.people.push({ id, row: r.row, first: `Guest ${n + 1}`, last: c.last ?? '', isChild, plusOnes: 0, status, cells: c });
       });
       h.family = places;

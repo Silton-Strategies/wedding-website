@@ -1,13 +1,26 @@
 /**
  * An event's title inside a sentence, as in "Coming to the Kiddush?". Most titles need a "the" in front.
- * A title that already starts with "The" keeps its own, in lower case mid-sentence, and a title that says
- * whose event it is ("Avery’s Service", "Sam and Lee’s Party") reads right with none.
- * `start` is for the first word of a sentence.
+ * A title that already starts with "The", "A", "Our" and the like keeps its own word, in lower case
+ * mid-sentence, and a title that says whose event it is ("Avery’s Service", "Sam and Lee’s Party") reads
+ * right with none. `start` is for the first word of a sentence.
  */
+
+// A second article would give "the Our Wedding Ceremony" or "the A Shabbat Dinner".
+const ENGLISH = /^(the|a|an|our|my|your|their)\s+/i;
+// A family may name an event in another language, with that language's own article ("La Ceremonia",
+// "Der Polterabend", "L’Apéro"). Those stay as the hosts wrote them, since the title is a name in that language.
+const OTHER = /^(?:(?:la|el|los|las|le|les|der|die|das|il|lo|gli|un|una|une)\s|l['’]\p{L})/iu;
+
+const upper = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
 export function theEvent(title: string, start = false): string {
   const t = title.trim();
-  const article = start ? 'The' : 'the';
-  if (/^the\s/i.test(t)) return `${article} ${t.slice(3).trim()}`;
+  const own = t.match(ENGLISH);
+  if (own) {
+    const word = own[1].toLowerCase();
+    return `${start ? upper(word) : word} ${t.slice(own[0].length)}`;
+  }
+  if (OTHER.test(t)) return start ? upper(t) : t;
   if (/\p{L}['’](?:s\b|\s|$)/u.test(t)) return t;
-  return `${article} ${t}`;
+  return `${start ? 'The' : 'the'} ${t}`;
 }

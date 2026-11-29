@@ -1,13 +1,12 @@
 // Guards for an Apply on the Guest list page that stops while it saves its new personal links, as on
 // Cloudflare's Error 1102 page: a refresh, the recovery and the household list must all point the host to the
 // households left without a link. Runs the site's own code on the local stand-in for D1.
-import { register } from 'node:module';
+import './support/astro-hooks.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeD1 } from './support/d1.mjs';
 import config from '../event.config.ts';
 
-register('./support/astro-hooks.mjs', import.meta.url);
 const { experimental_AstroContainer } = await import('astro/container');
 const { ensureSchema, db } = await import('../src/lib/db.ts');
 const { importGuests, newLinksForUnopened } = await import('../src/lib/admin.ts');

@@ -2,13 +2,12 @@
 // the site makes from them, like 1-1, can become a date. A family listed by size whose id lost its zeros keeps
 // its link and reply instead of being added a second time, and the preview warns before such ids are used.
 // Each one fails if the problem comes back. Runs the site's own code on the local stand-in for D1.
-import { register } from 'node:module';
+import './support/astro-hooks.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeD1 } from './support/d1.mjs';
 import config from '../event.config.ts';
 
-register('./support/astro-hooks.mjs', import.meta.url);
 const { ensureSchema, loadHousehold } = await import('../src/lib/db.ts');
 const { saveHouseholdReply } = await import('../src/lib/rsvp.ts');
 const { importGuests, summary, sheetColumns, toCsv } = await import('../src/lib/admin.ts');

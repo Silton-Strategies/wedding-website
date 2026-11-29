@@ -2,7 +2,7 @@
 // names nobody to a stranger, a form sent after a sign-in ended says it wasn't saved, a thank-you shows
 // only after a real save, the demo's thank-you matches what was sent, a host opening a guest's link is
 // warned first, and greetings and labels read naturally. Each one fails if the problem comes back.
-import { register } from 'node:module';
+import './support/astro-hooks.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeD1 } from './support/d1.mjs';
@@ -10,7 +10,6 @@ import config from '../event.config.ts';
 import { DEMO_SKIP } from './support/sample-shape.mjs';
 import { asHtml } from './support/event-words.mjs';
 
-register('./support/astro-hooks.mjs', import.meta.url);
 const { experimental_AstroContainer } = await import('astro/container');
 const { ensureSchema, db, loadHousehold } = await import('../src/lib/db.ts');
 const { importGuests } = await import('../src/lib/admin.ts');
@@ -54,7 +53,7 @@ test('the lost-link page names no person and no event to someone who isn’t sig
   for (const e of config.events) assert.ok(!html.includes(asHtml(e.title)), `shows the event title "${e.title}"`);
   assert.match(html, /the people who invited you/);
   // The page's subject is its heading.
-  assert.match(html, /<h1[^>]*>Lost your link\?<\/h1>/);
+  assert.match(html, /<h1[^>]*>Help and contact<\/h1>/);
 
   // Once signed in, the names help.
   const signedIn = await render('lost-link', { path: '/lost-link/', session: guest });

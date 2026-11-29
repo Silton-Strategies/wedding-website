@@ -1,0 +1,45 @@
+// A new site is copied from the kit's main as it is, so a merge that breaks main must show a red X there,
+// while a family's private copy skips the check on its own merges to save its free minutes. These fail if
+// the kit's main stops being checked after a merge, if a family's copy starts checking its merges again, or
+// if the time limit no longer fits a run.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { parse } from 'yaml';
+
+const KITS = ['Silton-Strategies/brit-mitzvah-website', 'Silton-Strategies/wedding-website'];
+const yml = parse(readFileSync(new URL('../.github/workflows/check.yml', import.meta.url), 'utf8'));
+
+/**
+ * Works out one of the check job's GitHub expressions for a repository and a push, for the few forms the
+ * job uses: == and != on the repository, startsWith on the commit's message, !, &&, || and parentheses.
+ */
+function evaluate(expression, { repository, event = 'push', message = '' }) {
+  const js = expression.replace(/^\$\{\{|\}\}$/g, '')
+    .replace(/github\.event_name/g, JSON.stringify(event))
+    .replace(/github\.repository/g, JSON.stringify(repository))
+    .replace(/startsWith\(github\.event\.head_commit\.message, '([^']*)'\)/g, (_, start) => String(message.startsWith(start)))
+    .replace(/'([^']*)'/g, (_, s) => JSON.stringify(s));
+  assert.match(js, /^[\s"\w/.#-]*(?:(?:==|!=|&&|\|\||[!()])[\s"\w/.#-]*)*$/, `an expression this test can't read: ${expression}`);
+  return Function(`return (${js});`)();
+}
+
+test('a merge into main is checked in the kit\'s own repositories, and skipped in a family\'s copy', () => {
+  const merge = { message: 'Merge pull request #12 from someone/fix' };
+  for (const repository of KITS) {
+    assert.equal(evaluate(yml.jobs.check.if, { repository, ...merge }), true, repository);
+    assert.equal(evaluate(yml.jobs.check.if, { repository, message: 'Fix a page' }), true, repository);
+  }
+  const family = 'example-family/spring-party';
+  assert.equal(evaluate(yml.jobs.check.if, { repository: family, ...merge }), false);
+  assert.equal(evaluate(yml.jobs.check.if, { repository: family, message: 'Fix a page' }), true);
+  assert.equal(evaluate(yml.jobs.check.if, { repository: family, event: 'pull_request', ...merge }), true);
+});
+
+test('the check job\'s time limit leaves a family\'s single run room, and fits the kit\'s longer run', () => {
+  const limit = (repository) => Number(evaluate(String(yml.jobs.check['timeout-minutes']), { repository }));
+  // A family's copy runs the tests once, in a few minutes.
+  assert.ok(limit('example-family/spring-party') >= 20, `${limit('example-family/spring-party')}`);
+  // The kit's own repositories also run them inside each sample site shape, about 20 minutes on a busy machine.
+  for (const repository of KITS) assert.ok(limit(repository) >= 40, `${repository}: ${limit(repository)}`);
+});

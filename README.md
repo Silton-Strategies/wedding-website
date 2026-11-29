@@ -1,6 +1,6 @@
 # Your event website
 
-A private website for your wedding, with an RSVP page, that you set up with the help of an AI assistant. It works for a wedding of any size or tradition, with as many events as you have, like a rehearsal dinner, a ceremony, a reception and a farewell brunch. You choose your own wording and pronouns everywhere on the site. The site's own buttons, form questions, dates and times are in US English, with times on a 12-hour clock, like 6:30 PM.
+A private website for your wedding, with an RSVP page, that you set up with the help of an AI assistant. It works for a wedding of any size or tradition, with as many events as you have, like a rehearsal dinner, a ceremony, a reception and a farewell brunch, as long as they're in one time zone. The site has one time zone and one town or city line for all its events, so a wedding in two countries, like a ceremony abroad and a reception at home, can't show each place's own times. You choose your own wording and pronouns everywhere on the site. The site's own buttons, form questions, dates and times are in US English, with times on a 12-hour clock, like 6:30 PM.
 
 You don't need to know how to code. You tell your AI assistant what you want in plain words, and it makes the changes. These guides show you what to ask for at every step.
 
@@ -15,19 +15,17 @@ You don't need to know how to code. You tell your AI assistant what you want in 
 - **Themes.** Pick one of five looks, or ask your AI assistant to make your own from your invitation's colors.
 - **Private addresses stay private.** A dinner at someone's home can have its address typed on the admin page instead of in the code. Only households invited to that dinner ever see it. Your own email or phone number for guests is typed there too, and only signed-in guests see it.
 - **Add to calendar, maps and a livestream link** for guests who watch from home.
-- **Demo mode** fills a separate demo site with made-up guests, so anyone can try it without changing anything. It runs on its own Worker and database, never on your real site.
+- **Demo mode** fills a site with made-up guests and saves nothing, so you can try every part of it on your own computer first. A demo always gets its own database, never your real site's.
 - **Delete everything after the event.** One button on the admin page clears every guest, reply, private address, your contact details and every sign-in from the site. [Guide 9](guides/09-privacy-and-after.md) explains what it doesn't reach, like files you downloaded.
 
-## Try the demo
+## See a preview
 
-See it working before you set anything up. The demo uses made-up guests, and nothing you type is saved.
+See how the site looks before you set anything up. Each kit has a preview built from its sample event, with made-up guests:
 
-- Wedding demo: DEMO_LINK_WEDDING
-- Mitzvah demo: DEMO_LINK
-- Guest password: `welcome`
-- Admin page: add `/admin/` to the end of the address. The admin password is `demo-admin-password`.
+- [Wedding preview](https://silton-strategies.github.io/wedding-website/)
+- [Mitzvah preview](https://silton-strategies.github.io/brit-mitzvah-website/)
 
-The yellow box at the top of the demo has personal links you can open, so you can see the site the way different guests would.
+Each preview shows the sign-in page, the help and contact page, one household's personal invitation and reply form, the guest pages with their events and calendar files, and the hosts' **Replies**, **Guest list** and **Settings** pages. They're read-only copies. Nothing can be typed, sent, uploaded or downloaded there, so signing in, replying and admin changes don't work, and nothing you type is saved or sent anywhere. The sign-in page's **Enter** button just opens the guest pages.
 
 ## What you need
 

@@ -2,13 +2,12 @@
 // its cell empty, or comes back from the guest list download after the family was removed must never turn
 // a child who said yes into an adult or a place of unknown age on the caterer's list. Each one fails if the
 // problem comes back. Runs the site's own code on the local stand-in for D1.
-import { register } from 'node:module';
+import './support/astro-hooks.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeD1 } from './support/d1.mjs';
 import config from '../event.config.ts';
 
-register('./support/astro-hooks.mjs', import.meta.url);
 const { ensureSchema, db, loadHousehold } = await import('../src/lib/db.ts');
 const { saveHouseholdReply } = await import('../src/lib/rsvp.ts');
 const { importGuests, summary, sheetColumns, toCsv, guestListSheet } = await import('../src/lib/admin.ts');

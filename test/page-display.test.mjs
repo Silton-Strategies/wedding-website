@@ -2,13 +2,12 @@
 // name keeps its "the", an optional Hebrew name is marked as Hebrew, the calendar link is named whole,
 // pages hold to a phone's width, the admin pages put focus on their messages and print whole.
 // Each one fails if the problem comes back.
-import { register } from 'node:module';
+import './support/astro-hooks.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fakeD1 } from './support/d1.mjs';
 
-register('./support/astro-hooks.mjs', import.meta.url);
 const { experimental_AstroContainer } = await import('astro/container');
 const { default: config } = await import('../event.config.ts');
 const { ensureSchema } = await import('../src/lib/db.ts');

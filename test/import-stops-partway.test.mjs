@@ -2,13 +2,12 @@
 // of its write batches, as on Cloudflare's Error 1102 page, or the host presses Delete everything while it is
 // still saving. No household may be left half done, and nothing may come back after Delete everything. Each
 // one fails if the problem comes back. Runs the site's own code on the local stand-in for D1.
-import { register } from 'node:module';
+import './support/astro-hooks.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeD1 } from './support/d1.mjs';
 import config from '../event.config.ts';
 
-register('./support/astro-hooks.mjs', import.meta.url);
 const { ensureSchema, loadHousehold } = await import('../src/lib/db.ts');
 const { saveHouseholdReply } = await import('../src/lib/rsvp.ts');
 const { importGuests, deleteEverything } = await import('../src/lib/admin.ts');

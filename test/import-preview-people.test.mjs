@@ -2,13 +2,12 @@
 // which moves their yes between the caterer's counts, and someone who may bring more or fewer guests. Also the
 // guest list download, whose household names follow the people when the site made them. Each runs the site's
 // own code on the local stand-in for D1, and fails if one of these changes again goes through without a word.
-import { register } from 'node:module';
+import './support/astro-hooks.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeD1 } from './support/d1.mjs';
 import config from '../event.config.ts';
 
-register('./support/astro-hooks.mjs', import.meta.url);
 const { experimental_AstroContainer } = await import('astro/container');
 const { ensureSchema, db, loadHousehold } = await import('../src/lib/db.ts');
 const { saveHouseholdReply } = await import('../src/lib/rsvp.ts');

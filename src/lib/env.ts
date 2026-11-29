@@ -14,7 +14,7 @@ export interface SiteEnv {
   LIVESTREAM_LINK?: string;
   /** Extra words beside the livestream link, like a meeting ID. */
   LIVESTREAM_NOTE?: string;
-  /** "true" on the public demo only: fills in made-up guests, shows the demo passwords and saves nothing. */
+  /** "true" in demo mode only: fills in made-up guests, shows the demo passwords and saves nothing. */
   DEMO_MODE?: string;
 }
 

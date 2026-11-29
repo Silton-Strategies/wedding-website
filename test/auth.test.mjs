@@ -5,6 +5,7 @@
 // other websites are refused by the same rule Astro uses. Each one fails if the problem it guards
 // against comes back.
 import { test } from 'node:test';
+import { holdClock } from './support/clock.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fakeD1 } from './support/d1.mjs';
@@ -15,6 +16,9 @@ const auth = await import('../src/lib/auth.ts');
 const { guestPassword, adminPassword } = await import('../src/lib/env.ts');
 const { onRequest } = await import('../src/middleware.ts');
 const { POST: signOut } = await import('../src/pages/sign-out.ts');
+
+// The caps count by ten-minute block and by day, so the clock holds still through every test here (support/clock.mjs).
+holdClock();
 
 // Throwaway passwords made up for these tests.
 const GUEST = 'paper lantern garden';

@@ -3,12 +3,11 @@
 // sent to a door by another spelling of its address, like "//sign-in/" or "/%73ign-in/", isn't checked
 // or counted, so a rate-limiting rule on the doors' own addresses covers every try. Each one fails if
 // the problem it guards against comes back.
-import { register } from 'node:module';
+import './support/astro-hooks.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeD1 } from './support/d1.mjs';
 
-register('./support/astro-hooks.mjs', import.meta.url);
 const { experimental_AstroContainer } = await import('astro/container');
 const { ensureSchema } = await import('../src/lib/db.ts');
 const { onRequest } = await import('../src/middleware.ts');

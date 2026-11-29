@@ -8,8 +8,10 @@ name: Check
 
 # On a private repository every run counts against GitHub's free minutes, so each change is checked once
 # where it matters. A pull request's own commits are checked as a pull request, and a push to its branch
-# doesn't run a second copy. A push to main is checked, except GitHub's own merge of a pull request, whose
-# result the pull request into live checks again before it can publish. A push to live isn't checked here,
+# doesn't run a second copy. A push to main is checked, except GitHub's own merge of a pull request in a
+# family's copy, whose result the pull request into live checks again before it can publish. The kit's own
+# two repositories check every push to main, merges too, because a new site is copied from main as it is,
+# and two pull requests that each passed alone can break it together. A push to live isn't checked here,
 # because live publishes only what one of main's commits holds, and Cloudflare runs the tests before it
 # publishes anything.
 on:
@@ -29,9 +31,14 @@ jobs:
   check:
     if: >-
       ${{ github.event_name != 'push' ||
+      github.repository == 'Silton-Strategies/brit-mitzvah-website' ||
+      github.repository == 'Silton-Strategies/wedding-website' ||
       !startsWith(github.event.head_commit.message, 'Merge pull request #') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # A family's copy runs the tests once, in a few minutes, so 25 leaves room for a slow runner. The kit's
+    # own repositories also run them inside each sample site shape, which took about 20 minutes on a busy
+    # machine, so they get 45, as the Windows run does.
+    timeout-minutes: ${{ (github.repository == 'Silton-Strategies/brit-mitzvah-website' || github.repository == 'Silton-Strategies/wedding-website') && 45 || 25 }}
     steps:
       # Pinned to exact versions, so a moved tag can't change what runs inside a family's private copy.
       # Moving them to a newer release is a step of each kit release (CONTRIBUTING.md).
@@ -58,13 +65,14 @@ jobs:
       - run: npm run check:dev
       # The guest list import page must never be skipped by .gitignore.
       - run: test -f src/pages/admin/guest-list.astro
-      # The kit's own README links to the public demos. A family's copy skips this.
+      # The kit's own README links to the two read-only previews. This stops a release whose README still has
+      # a placeholder where a preview's address belongs. A family's copy skips this.
       - if: >-
           ${{ github.repository == 'Silton-Strategies/brit-mitzvah-website' ||
           github.repository == 'Silton-Strategies/wedding-website' }}
         run: |
           if grep -nE 'DEMO_LINK(_WEDDING)?' README.md; then
-            echo "::error::README.md still has a demo link placeholder. Put in the demo's address before release (CONTRIBUTING.md)."
+            echo "::error::README.md still has a demo link placeholder. Put in the preview's address before release (CONTRIBUTING.md)."
             exit 1
           fi
 

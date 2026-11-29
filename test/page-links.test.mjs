@@ -20,7 +20,7 @@ test('a link to a page that isn\'t there stops the check, and the site\'s own ad
     const own = { ...config };
     delete own.guide;
     writeFileSync(join(dir, 'event.config.ts'), `export default ${JSON.stringify(own)};\n`);
-    const fine = '---\ntitle: Travel\n---\n\n[Reply](/rsvp/), [the calendar](/calendar/party.ics), [the map](/photos/map.png), [up](/#top), [FAQ](/faq/#parking), <a href="/travel">here</a> and [the web](https://example.com/gifts/).\n';
+    const fine = '---\ntitle: Travel\n---\n\n[Reply](/rsvp/), [the calendar](/calendar/party.ics), [the map](/photos/map.png), [up](/#top), [FAQ](/faq/#parking), <a href="/travel">here</a> and [the web](https://gifts.test/).\n';
     writeFileSync(join(dir, 'content/pages/travel.md'), fine);
     writeFileSync(join(dir, 'content/pages/faq.md'), '---\ntitle: FAQ\n---\n\nSee [travel](/travel/).\n');
     const ok = check();

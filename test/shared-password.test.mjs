@@ -3,12 +3,13 @@
 // (support/config-shapes.mjs), keeping the site's own events and RSVP choices, like a missing note box or
 // no question about children. Each one fails if the problem it guards against comes back.
 import { register } from 'node:module';
+import './support/astro-hooks.mjs';
 import { test } from 'node:test';
+import { holdClock } from './support/clock.mjs';
 import assert from 'node:assert/strict';
 import { fakeD1 } from './support/d1.mjs';
 import { literal } from './support/event-words.mjs';
 
-register('./support/astro-hooks.mjs', import.meta.url);
 register('./support/config-fixture.mjs', import.meta.url, { data: { shape: 'open-rsvp' } });
 const { experimental_AstroContainer } = await import('astro/container');
 const { default: config } = await import('../event.config.ts');
@@ -19,6 +20,9 @@ const { site: siteConfig } = await import('../src/lib/config.ts');
 const { CONTACT_KEY } = await import('../src/lib/contact.ts');
 const { resolveBucket } = await import('../src/lib/auth.ts');
 const { GET: exportCsv } = await import('../src/pages/admin/export/[kind].csv.ts');
+
+// The caps count by ten-minute block and by day, so the clock holds still through every test here (support/clock.mjs).
+holdClock();
 const container = await experimental_AstroContainer.create();
 
 // A throwaway password made up for these tests.
@@ -133,7 +137,7 @@ test('removing one shared-password reply on the Replies page gives its room unde
 test('a shared-password reply refused by the day’s cap across everyone says to try tomorrow, not in a few minutes', async () => {
   const send = { attending: 'yes', name: 'Robin Example', email: 'robin@example.com', adults: '1' };
   const sql = (q, ...a) => sqlite().prepare(q).run(...a);
-  const now = new Date();
+  const now = new Date(Date.now());
   await site();
   // Reply counts are keyed to the guest password, so the test asks for the current key.
   sql('INSERT INTO attempts (bucket, day, count) VALUES (?, ?, ?)', await resolveBucket('open-rsvp:all'), now.toISOString().slice(0, 10), 100000);

@@ -3,14 +3,13 @@
 // the replies have a cap for the day across everyone; opening a real personal link never reads the
 // whole table of counts, while old counts are still cleared once a day; and the demo counts nothing.
 // Each one fails if the problem it guards against comes back.
-import { register } from 'node:module';
+import './support/astro-hooks.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeD1 } from './support/d1.mjs';
 import config from '../event.config.ts';
 import { DEMO_SKIP } from './support/sample-shape.mjs';
 
-register('./support/astro-hooks.mjs', import.meta.url);
 const { experimental_AstroContainer } = await import('astro/container');
 const { ensureSchema, db } = await import('../src/lib/db.ts');
 const { importGuests } = await import('../src/lib/admin.ts');

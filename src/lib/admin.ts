@@ -1,7 +1,7 @@
 import { db, type Household, type Person } from './db';
-import { giveBackOpenReplies, randomToken, replaceSigningKey, sha256 } from './auth';
+import { giveBackOpenReplies, randomToken, replaceSigningKey, replySaves, sha256 } from './auth';
 import { site, SLUGS, openRsvpEvent } from './config';
-import { readSheet, planImport, householdRenames, householdName, toCsv, yes, markLatest, normName, normEmail, phoneDigits, samePhone, placeNumber, type ExistingPerson } from './sheet';
+import { readSheet, planImport, householdRenames, madeName, toCsv, textPhone, unreadablePhone, phoneLostFormat, yes, markLatest, normName, normEmail, phoneDigits, samePhone, placeNumber, type ExistingPerson } from './sheet';
 
 export { parseCsv, readSheet, toCsv, householdName } from './sheet';
 
@@ -50,9 +50,9 @@ export async function guestListSheet(): Promise<string> {
     if (!people.length) continue;
     // A name the site made from the people is left blank, so it keeps following them when someone is renamed.
     // It is the name an import would make from these same rows.
-    const made = householdName(hh.headcount ? [{ first: '', last: people.find((x) => x.status === 'invited')?.last ?? people[0].last }] : people, !!hh.headcount, hh.id);
-    const name = hh.name === made ? '' : hh.name;
-    const contact = { household_name: name, email: hh.email ?? '', phone: hh.phone ?? '', group: hh.grouping ?? '' };
+    const made = madeName(hh.name, hh.headcount ? [{ first: '', last: people.find((x) => x.status === 'invited')?.last ?? people[0].last }] : people, !!hh.headcount, hh.id);
+    const name = made ? '' : hh.name;
+    const contact = { household_name: name, email: hh.email ?? '', phone: textPhone(hh.phone), group: hh.grouping ?? '' };
     const row = (vals: Record<string, string>) => sheetColumns().map((c) => vals[c] ?? '');
     if (hh.headcount) {
       // A family listed by size is one row. Its places share their invitations, so the first place gives them.
@@ -190,6 +190,8 @@ const IGNORED = ['side', 'nicknames', 'out_of_town', 'notes', 'demo_reply', 'dem
 const PENDING_LOST = 'import_lost_people';
 /** Changed by every Delete everything, so an import that was saving at that moment stops. */
 const DELETED = 'guests_deleted';
+/** Changed by every Erase, so an import that was saving at that moment can't write the household back. */
+const ERASED = 'household_erased';
 /** How many statements go in one D1 batch, kept under D1's per-request limits for a long guest list. */
 const BATCH_LIMIT = 900;
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -265,7 +267,7 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
 
   const d = db();
   // One read up front, because D1 caps how many queries one request may make.
-  const [hRes, pRes, iRes, tRes, rRes, lRes, eRes, wRes] = await d.batch([
+  const [hRes, pRes, iRes, tRes, rRes, lRes, eRes, wRes, xRes] = await d.batch([
     // Every column, so a household whose id changes is copied whole, columns added to a customized copy included.
     d.prepare('SELECT * FROM households'),
     d.prepare('SELECT id, household_id, first, last, plus_one_of, status, is_child, plus_ones FROM people ORDER BY household_id, sort, id'),
@@ -275,8 +277,10 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
     d.prepare(`SELECT value FROM settings WHERE key = '${PENDING_LOST}'`),
     d.prepare(STORED_EVENTS),
     d.prepare(`SELECT value FROM settings WHERE key = '${DELETED}'`),
+    d.prepare(`SELECT value FROM settings WHERE key = '${ERASED}'`),
   ]);
   const deletedMark = (wRes.results[0] as { value?: string } | undefined)?.value ?? null;
+  const erasedMark = (xRes.results[0] as { value?: string } | undefined)?.value ?? null;
   const gone = lostEvents(eRes.results as { event: string }[]);
   if (gone) problems.push(gone);
   const examples = templateRows(rows);
@@ -340,8 +344,24 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
     for (const h of plan.households) {
       const k = byId.get(h.id);
       const listed = (listedIn.get(h.id) ?? []).filter((p) => p.status === 'invited');
-      if (k && listed.length && k.name !== householdName(listed, !!k.headcount, k.id)) h.name = k.name;
+      if (k && listed.length && !madeName(k.name, listed, !!k.headcount, k.id)) h.name = k.name;
     }
+  }
+
+  // A sheet opened in Excel and saved again can come back with 4.47946E+11 for a phone number, or with its
+  // spacing, plus sign or leading 0 gone. Those digits can't be read back, so the saved number is kept, and the
+  // host is told which households to check.
+  const lostPhones: string[] = [];
+  for (const h of plan.households) {
+    if (h.phone === null) continue;
+    const saved = byId.get(h.id)?.phone ?? null;
+    if (unreadablePhone(h.phone)) {
+      lostPhones.push(`${h.name} (household ${h.id}${saved ? '' : ', no phone saved'})`);
+      h.phone = saved ? null : '';
+    } else if (phoneLostFormat(saved, h.phone)) h.phone = null;
+  }
+  if (lostPhones.length) {
+    problems.push(`${lostPhones.length === 1 ? 'A phone number reads' : `${lostPhones.length} phone numbers read`} like 4.47946E+11, the way Excel saves a long number it changed, so ${lostPhones.length === 1 ? 'its digits are' : 'their digits are'} lost: ${lostPhones.join(', ')}. The phone numbers saved for them stay as they are. To change one, format the phone column as text in your spreadsheet, type the number again, and import again.`);
   }
 
   const movedAway = new Set(plan.moves.map((m) => m.id));
@@ -401,6 +421,12 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
   /** Households that get a link without newLinksFor, which is part of what the preview promised. */
   const freshIds: string[] = [];
   const clearNotes: Known[] = [];
+  /** For each household in clearNotes, its people who aren't staying, so a note one of them saves meanwhile goes too. */
+  const notStaying = new Map<string, string[]>();
+  const clearFor = (k: Known, stays: Set<string>) => {
+    clearNotes.push(k);
+    notStaying.set(k.id, (listedIn.get(k.id) ?? []).map((p) => p.id).filter((id) => !stays.has(id)));
+  };
   /** Households whose people, invitations, note or answers the import changes. Each gets a new rev once it's saved. */
   const newRev = new Set<string>();
   /** Numbered places dropped from a family listed by size that stays one. They hold no link or note of their own. */
@@ -607,7 +633,7 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
         linkFor(h.id, h.name, h.email ?? existing?.email ?? '', h.phone ?? existing?.phone ?? '', fresh ? null : existing!.code_hash);
       }
       const stays = new Set(h.people.filter((m) => m.status === 'invited').map((m) => m.id));
-      if (existing && !restart && (leaving.has(h.id) || comesBack) && answererLeft(existing, stays)) clearNotes.push(existing);
+      if (existing && !restart && (leaving.has(h.id) || comesBack) && answererLeft(existing, stays)) clearFor(existing, stays);
     } else {
       mode = 'clear';
       if (existing?.status === 'invited') {
@@ -680,6 +706,11 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
       }
       if (p.status !== 'uninvited') stmts.push(d.prepare("UPDATE people SET status = 'uninvited' WHERE id = ?").bind(p.id));
     }
+    // A family listed by size answers as one, so its note stays the family's when the numbered place that last
+    // answered goes. Only the credit to that place goes with it, since nobody holds that place any more.
+    if (existing?.changed_by_id && placesDropped.has(existing.changed_by_id)) {
+      stmts.push(d.prepare('UPDATE households SET changed_by = NULL, changed_by_id = NULL WHERE id = ? AND changed_by_id = ?').bind(h.id, existing.changed_by_id));
+    }
     // A named guest someone brings counts only while the person who brought them is still invited.
     stmts.push(d.prepare(
       `UPDATE people SET status = COALESCE((SELECT b.status FROM people b WHERE b.id = people.plus_one_of), 'uninvited')
@@ -724,7 +755,7 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
     if (k.status !== 'invited' || sheetIds.has(k.id)) continue;
     const stays = (listedIn.get(k.id) ?? []).filter((p) => p.status === 'invited' && !movedAway.has(p.id));
     if (stays.length) {
-      if (leaving.has(k.id) && answererLeft(k, new Set(stays.map((p) => p.id)))) clearNotes.push(k);
+      if (leaving.has(k.id) && answererLeft(k, new Set(stays.map((p) => p.id)))) clearFor(k, new Set(stays.map((p) => p.id)));
       // A household outside the sheet can still be given a new link when someone moved out of it.
       if (opts.newLinksFor?.includes(k.id)) {
         result.newLinks++;
@@ -769,16 +800,23 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
   // The note clearing goes first, so it is saved no later than the moves it follows from. A run that stops
   // after the moves would otherwise never clear it, because the next run sees nobody leaving.
   const early: D1PreparedStatement[] = [];
+  /** Each note clearing, by household, so the result names only the notes that were really cleared. */
+  const clearing = new Map<D1PreparedStatement, string>();
   for (const c of clearNotes) {
     const writer = c.changed_by_id ? personById.get(c.changed_by_id) : undefined;
     if (c.note || c.access_note) result.clearedNotes.push({ id: c.id, name: plan.households.find((h) => h.id === c.id)?.name ?? c.name, by: writer ? fullName(writer) : c.changed_by ?? '', note: c.note, access: c.access_note });
-    // Matched on rev too, so a reply saved since this import began is left alone. The household's page asks
-    // for its reply again, so an allergy written by someone who left isn't lost without anyone noticing.
-    early.push(d.prepare(
+    // A reply saved since this import began is left alone when someone who stays saved it, and cleared too when
+    // one of the people leaving saved it. The household's page asks for its reply again, so an allergy written
+    // by someone who left isn't lost without anyone noticing. D1 takes at most 100 values per statement, far
+    // more people than one household has.
+    const out = (notStaying.get(c.id) ?? []).slice(0, 90);
+    const stmt = d.prepare(
       `UPDATE households SET note = NULL, access_note = NULL, changed_by = NULL, changed_by_id = NULL,
          needs_reconfirm = CASE WHEN note IS NOT NULL OR access_note IS NOT NULL THEN 1 ELSE needs_reconfirm END
-       WHERE id = ? AND rev IS ?`,
-    ).bind(c.id, c.rev));
+       WHERE id = ? AND (rev IS ?${out.length ? ` OR changed_by_id IN (${out.map(() => '?').join(', ')})` : ''})`,
+    ).bind(c.id, c.rev, ...out);
+    clearing.set(stmt, c.id);
+    early.push(stmt);
   }
   // Whether a household is coming follows the answers of the people still invited in it, so someone who
   // moved out or was taken off no longer decides it. A household with no answers left hasn't replied, and one
@@ -863,6 +901,8 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
     all.push(d.prepare("INSERT INTO settings (key, value) VALUES (?, datetime('now')) ON CONFLICT(key) DO NOTHING").bind(result.unshown));
   }
   const skippedNames: string[] = [];
+  /** Households whose note a reply from someone who stays saved while this import ran, so it wasn't cleared. */
+  const notCleared = new Set<string>();
 
   // Each batch runs as one transaction. A list too long for one batch goes in parts. If a part fails,
   // importing the same sheet again finishes the job, because every statement is safe to repeat.
@@ -870,6 +910,8 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
   // Fails the whole batch it starts once Delete everything has run since this import read the guest list, so
   // the rest of the import can't bring guests back after the host was told everything was deleted.
   const notDeleted = d.prepare(`INSERT INTO settings (key, value) SELECT '${DELETED}', NULL WHERE (SELECT value FROM settings WHERE key = '${DELETED}') IS NOT ?`).bind(deletedMark);
+  // The same for an Erase, which would otherwise see the household it erased written back, invited, with no link.
+  const notErased = d.prepare(`INSERT INTO settings (key, value) SELECT '${ERASED}', NULL WHERE (SELECT value FROM settings WHERE key = '${ERASED}') IS NOT ?`).bind(erasedMark);
   try {
     const runs: D1PreparedStatement[][] = [];
     for (const x of all) {
@@ -882,10 +924,13 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
       if (last && last.length + run.length <= BATCH_LIMIT) last.push(...run);
       else batches.push([...run]);
     }
-    for (const b of batches) await d.batch([notDeleted, ...b]);
+    for (const b of batches) {
+      const done = (await d.batch([notDeleted, notErased, ...b])).slice(2);
+      b.forEach((x, j) => { if (clearing.has(x) && !done[j]?.meta.changes) notCleared.add(clearing.get(x)!); });
+    }
     for (let i = 0; i < linkParts.length; i += BATCH_LIMIT) {
       const part = await Promise.all(linkParts.slice(i, i + BATCH_LIMIT).map((x) => x.make()));
-      const done = (await d.batch([notDeleted, ...part.map((x) => x.stmt)])).slice(1);
+      const done = (await d.batch([notDeleted, notErased, ...part.map((x) => x.stmt)])).slice(2);
       part.forEach((x, j) => {
         if (done[j]?.meta.changes) result.links.push(x.link);
         else {
@@ -897,17 +942,32 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
   } catch (err) {
     console.error('Guest list import stopped partway', scrubbed(err));
     const now = await d.prepare(`SELECT value FROM settings WHERE key = '${DELETED}'`).first<{ value: string }>().catch(() => null);
+    const erased = await d.prepare(`SELECT value FROM settings WHERE key = '${ERASED}'`).first<{ value: string }>().catch(() => null);
     if (now && now.value !== deletedMark) problems.unshift('Delete everything was used on the Settings page while this import was saving, so the rest of it wasn’t saved, and the guest list stays empty. If you want the guest list back, import the sheet again.');
+    else if (erased && erased.value !== erasedMark) problems.unshift(`A household was erased while this import was saving, so the rest of it wasn’t saved${result.links.length ? '. The personal links below were saved and work now, so keep them' : ''}. Take the erased household out of the sheet, then import it again to finish. Left in, it’s added again as a new household.`);
     else problems.unshift(`The import stopped partway${result.links.length ? '. The personal links below were saved and work now, so keep them' : ', before any new personal link was saved'}. Import the same sheet again to finish.`);
+  }
+  if (notCleared.size) {
+    result.clearedNotes = result.clearedNotes.filter((c) => !notCleared.has(c.id));
+    for (const h of result.lostPeople) if (notCleared.has(h.id)) h.noteCleared = false;
   }
   if (result.linksSkipped) problems.push(`${plural(result.linksSkipped, 'household’s new link wasn’t', 'households’ new links weren’t')} saved, because another import or a New link changed ${one(result.linksSkipped, 'it', 'them')} at the same moment: ${skippedNames.join(', ')}. ${one(result.linksSkipped, 'That household has', 'Those households have')} the link the other one made. If nobody has that link, use New link beside ${one(result.linksSkipped, 'it', 'each of them')} on the guest list below.`);
   return result;
 }
 
-/** A new link for one household. The old one stops working, and "Personal link opened" starts over. */
+/**
+ * A new link for one household. The old one stops working, and "Personal link opened" starts over. So does the
+ * day's count of the household's reply saves (takeReplySave in auth.ts), because
+ * someone holding a forwarded link may have used them all up, and the family with the new link must be able to reply.
+ */
 export async function newLink(householdId: string, origin: string): Promise<string | null> {
   const code = randomToken(16);
-  const res = await db().prepare("UPDATE households SET code_hash = ?, opened_at = NULL, link_batch = NULL WHERE id = ? AND status = 'invited'").bind(await sha256(`link:${code}`), householdId).run();
+  const hash = await sha256(`link:${code}`);
+  const d = db();
+  const [res] = await d.batch([
+    d.prepare("UPDATE households SET code_hash = ?, opened_at = NULL, link_batch = NULL WHERE id = ? AND status = 'invited'").bind(hash, householdId),
+    d.prepare('DELETE FROM attempts WHERE bucket = ? AND EXISTS (SELECT 1 FROM households WHERE id = ? AND code_hash = ?)').bind(replySaves(householdId), householdId, hash),
+  ]);
   return res.meta.changes ? `${origin}/invitation/${code}` : null;
 }
 
@@ -965,18 +1025,23 @@ function contactMatcher<H extends Contact>(households: H[]): (x: Contact) => H |
 /**
  * The shared-password replies with the same email or phone as a household, the ones the Replies page shows as
  * "same email or phone as" it, so Erase can offer to delete them too. They hold the guest's name, contacts and
- * any accommodations they gave.
+ * any accommodations they gave. A newer reply the Replies page counts in place of one of those, such as one
+ * sent again from the same sign-in with only a short phone number, is offered too, because it is the one that
+ * still counts and still carries the guest's name.
  */
 export async function openRepliesOf(id: string): Promise<{ id: string; name: string; created_at: string }[]> {
   const d = db();
   const [h, o] = await d.batch([
     d.prepare('SELECT name, email, phone FROM households WHERE id = ?').bind(id),
-    d.prepare('SELECT id, name, email, phone, created_at FROM open_replies ORDER BY created_at, rowid'),
+    // Newest first, as markLatest reads them.
+    d.prepare('SELECT id, name, email, phone, sign_in, created_at FROM open_replies ORDER BY created_at DESC, rowid DESC'),
   ]);
   const household = (h.results as Contact[])[0];
   if (!household) return [];
   const mine = contactMatcher([household]);
-  return (o.results as (Contact & { id: string; created_at: string })[]).filter((x) => mine(x)).map((x) => ({ id: x.id, name: x.name, created_at: x.created_at }));
+  const all = markLatest(o.results as (Contact & { id: string; created_at: string; sign_in: string | null })[]);
+  const heads = new Set(all.filter((x) => mine(x)).map((x) => (x.replacedBy ?? x).id));
+  return all.filter((x) => mine(x) || heads.has((x.replacedBy ?? x).id)).reverse().map((x) => ({ id: x.id, name: x.name, created_at: x.created_at }));
 }
 
 /**
@@ -1004,6 +1069,7 @@ export async function deleteHousehold(id: string, openReplies: string[] = []) {
     d.prepare('DELETE FROM invitations WHERE person_id IN (SELECT id FROM people WHERE household_id = ?)').bind(id),
     d.prepare('DELETE FROM people WHERE household_id = ?').bind(id),
     d.prepare('DELETE FROM households WHERE id = ?').bind(id),
+    d.prepare(`INSERT INTO settings (key, value) VALUES ('${ERASED}', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).bind(randomToken(9)),
   ]);
   // Their places go back to the counts across everyone, as when the host removes replies on the Replies page.
   const sentAt = done.slice(0, replyParts.length).flatMap((r) => (r.results as { created_at: string }[]).map((x) => x.created_at));

@@ -13,6 +13,8 @@ export const clean = (v: FormDataEntryValue | null, max = 500) => String(v ?? ''
 /** The most each field keeps. The form's boxes take no more, so nothing typed is cut off without a word. */
 export const MAX = { name: 120, guestName: 80, email: 200, phone: 40, text: 1000 } as const;
 const count = (v: FormDataEntryValue | null) => Math.max(0, Math.floor(Number(v) || 0));
+/** A count as people type it: 2, or 2.0 from a number box. A fraction, a minus sign or a word isn't one. */
+export const wholeNumber = (v: string) => /^\d+(\.0*)?$/.test(v.trim());
 /** The most people one shared-password reply may count, adults and children together. */
 export const OPEN_REPLY_MAX = 20;
 const titleOf = (slug: string) => theEvent(site.events.find((e) => e.slug === slug)?.title ?? slug);
@@ -214,11 +216,12 @@ export async function saveHouseholdReply(
         : [{ list: places, field: `n:${slug}`, word: '' }];
       for (const g of groups) {
         const raw = String(form.get(g.field) ?? '').trim();
-        const n = /^\d+$/.test(raw) ? Number(raw) : NaN;
+        const n = wholeNumber(raw) ? Number(raw) : NaN;
         if (!(n >= 0 && n <= g.list.length)) {
-          add(raw === ''
-            ? `how many ${g.word ? `${g.word} are` : 'are'} coming to ${titleOf(slug)}`
-            : `a number up to ${g.list.length} for ${g.word ? `the ${g.word} at ` : ''}${titleOf(slug)}`, g.field);
+          // 1.5 is below the limit, so it is told it needs a whole number rather than a smaller one.
+          const at = `for ${g.word ? `the ${g.word} at ` : ''}${titleOf(slug)}`;
+          add(raw === '' ? `how many ${g.word ? `${g.word} are` : 'are'} coming to ${titleOf(slug)}`
+            : wholeNumber(raw) ? `a number up to ${g.list.length} ${at}` : `a whole number from 0 to ${g.list.length} ${at}`, g.field);
           continue;
         }
         g.list.forEach((p, i) => answers.push({ person: p.id, event: slug, attending: i < n ? 1 : 0 }));
@@ -393,7 +396,10 @@ export async function saveOpenReply(form: FormData, mayCreate = true, signIn?: s
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) add('a full email address', 'email');
   // "call me" or "12" fills the box but gives the hosts no way to reach the guest when plans change.
   if (phone && !phoneDigits(phone)) add('a full phone number', 'phone');
-  if (attending === 1 && adults + children === 0) add('how many are coming', ...counts);
+  // A count like 1.5 would otherwise be saved as 1 without a word, where the household form asks again.
+  const typed = counts.filter((k) => String(form.get(k) ?? '').trim() !== '');
+  if (attending === 1 && typed.some((k) => !wholeNumber(String(form.get(k))))) add('a whole number for how many are coming', ...counts);
+  else if (attending === 1 && adults + children === 0) add('how many are coming', ...counts);
   if (attending === 1 && adults + children > OPEN_REPLY_MAX) add(`a smaller count, since one reply can count up to ${OPEN_REPLY_MAX} people in all (send another reply for the rest of a bigger group)`, ...counts);
   if (missing.length) return { missing, invalid, at };
   if (!mayCreate) return { missing: [], limited: true };

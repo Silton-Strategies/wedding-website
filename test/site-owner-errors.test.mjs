@@ -1,11 +1,10 @@
 // What the error page tells whoever opens the site when something on the hosts' side is wrong. These fail
 // if a used-up daily allowance is called a passing outage, or if a host trying the site on their own
 // computer is sent to Cloudflare logs that don't exist there.
-import { register } from 'node:module';
+import './support/astro-hooks.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-register('./support/astro-hooks.mjs', import.meta.url);
 const { experimental_AstroContainer } = await import('astro/container');
 const { SiteSetupError } = await import('../src/lib/db.ts');
 const { default: ErrorPage } = await import('../src/pages/500.astro');

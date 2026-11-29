@@ -38,6 +38,8 @@ order: 30
 | `livestream` | `livestream: true` adds a **Watching from home** section with your livestream link at the end. |
 | `sample` | `sample: true` marks one of the kit's sample pages. Every deploy stops while it's there. Delete the line once you've read the page through and made every word yours. A page you write yourself doesn't need it. |
 
+Each setting starts at the very beginning of its line, with no spaces or tabs before it. A list in square brackets needs its closing `]`, and a quote mark that opens some words needs one that closes them. When the settings can't be read, the build stops with a message that names the page and a line near the mistake.
+
 Every page ends with an **RSVP** button while replies are open.
 
 Here's the top of a page for the guests of one event. Only households invited to the event with the slug `party` see it in their menu, and guests with the shared password never do. Put one of your own event slugs there, like `reception` or `rehearsal-dinner` in the wedding kit. The mitzvah kit's sample page `content/pages/evening.md` works this way, and so does the wedding kit's `content/pages/schedule.md`, which describes the reception.
@@ -60,7 +62,7 @@ To feature a page in a band on the home page, like a guide for guests new to the
 - **Our story.** How the couple met, or the family's journey to this day.
 - **What to expect.** Describe what you're planning, since customs differ from one community to the next. For a mitzvah: how long the service is, what to wear, what a Torah reading and a d'var Torah are, and customs like tossing soft candies, which some congregations don't do. Who can be called for an aliyah or another honor differs by movement and by congregation, and so does the Torah portion for your date, so check every detail with your rabbi. For a wedding: how long the ceremony is, its traditions, whatever your families' cultures and faiths, or none, and whether it's indoors or out.
 - **Travel and hotels.** Room blocks, the nearest airport, parking and things to do.
-- **Registry or tzedakah.** Gift ideas, a mitzvah project, or charities you care about. Tzedakah is giving to those in need.
+- **Registry or tzedakah.** A registry, gift ideas, a mitzvah project, or charities you care about. Tzedakah is giving to those in need.
 - **FAQ.** Kids, dress code, dietary needs, whether the food is kosher and who supervises it, parking, photos during the service.
 - **Schedule.** The day or the weekend at a glance.
 - **For kids.** What there is to do, and where they'll be during the party.
@@ -76,8 +78,8 @@ If the hosts are co-parents in two households, say who is hosting the way you'd 
 
    ```
    Write a new page for my event site at content/pages/what-to-expect.md.
-   It's a guide for guests who have never been to a [bat mitzvah /
-   Jewish wedding / ceremony like ours]. Use the same front matter as
+   It's a guide for guests who have never been to a [wedding like ours /
+   bat mitzvah / ceremony like ours]. Use the same front matter as
    the other pages in content/pages, with menu: Guide and order: 20.
    Use ## headings for each section, short paragraphs and plain words.
    Here's what guests should know: [your notes].
@@ -115,7 +117,7 @@ Keep headings in order, starting at `##`. The page title is already the biggest 
 
 ## Things to leave out
 
-- **Real email addresses and phone numbers.** The site's privacy check stops any deploy that finds one in your pages or in `event.config.ts`, because those are part of your site's files. Link to a hotel's website instead of giving its phone number. For your own email or phone, put one in admin **Settings**, under **How guests can reach you**, not in the config or pages. A page can't show it, so where a page tells guests to get in touch, point them to the **Lost your link** page (`/lost-link/`), which shows it to anyone signed in.
+- **Real email addresses and phone numbers.** The site's privacy check stops any deploy that finds one in your pages or in `event.config.ts`, because those are part of your site's files. Link to a hotel's website instead of giving its phone number. For your own email or phone, put one in admin **Settings**, under **How guests can reach you**, not in the config or pages. A page can't show it, so where a page tells guests to get in touch, point them to the **Help and contact** page (`/lost-link/`), which shows it to anyone signed in.
 - **Pictures from other websites.** Your site's security rules only show photos stored in your own site. Put the photo in `content/photos` instead.
 - **Anything you wouldn't want every signed-in guest to read.** Use `for:` to keep a page to the guests of one event. A photo on that page can still be opened by any signed-in guest ([guide 8](08-photos.md)).
 - **Details that tell a stranger where to find a child.** A child's school, grade, teams, or a place they go every week. The shared guest password can travel far, through a congregation's or community's newsletter or a forwarded email, so people you've never met may read any page without `for:`. Write about interests instead, like music, books or a favorite food.

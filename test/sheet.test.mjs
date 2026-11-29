@@ -51,7 +51,7 @@ test('householdName for one, two and more people, and a family listed by size', 
   assert.equal(householdName([{ first: 'Ann', last: 'Lee' }], false), 'Ann Lee');
   assert.equal(householdName([{ first: 'Ann', last: 'Lee' }, { first: 'Bo', last: 'Lee' }], false), 'Ann and Bo Lee');
   assert.equal(householdName([{ first: 'Ann', last: 'Lee' }, { first: 'Bo', last: 'Park' }], false), 'Ann Lee and Bo Park');
-  assert.equal(householdName([{ first: 'Ann', last: 'Lee' }, { first: 'Bo', last: 'Lee' }, { first: 'Cy', last: 'Lee' }], false), 'The Lee family');
+  assert.equal(householdName([{ first: 'Ann', last: 'Lee' }, { first: 'Bo', last: 'Lee' }, { first: 'Cy', last: 'Lee' }], false), 'Ann, Bo and Cy Lee');
   assert.equal(householdName([{ first: '', last: 'Okafor' }], true), 'The Okafor family');
 });
 
@@ -115,9 +115,9 @@ test('a newer shared-password reply with the same email or phone counts in place
   // Newest first, the way the admin page reads them.
   const rows = [
     { name: 'Pat and Sam Lee', email: 'PAT@example.com', phone: null },
-    { name: 'Pat Lee', email: 'pat@example.com', phone: '404-555-0101' },
-    { name: 'Pat', email: null, phone: '(404) 555-0101' },
-    { name: 'Cy', email: null, phone: '404-555-0100' },
+    { name: 'Pat Lee', email: 'pat@example.com', phone: '555-555-0101' },
+    { name: 'Pat', email: null, phone: '(555) 555-0101' },
+    { name: 'Cy', email: null, phone: '555-555-0100' },
     { name: 'Dee', email: 'dee@example.com', phone: null },
   ];
   const out = markLatest(rows);

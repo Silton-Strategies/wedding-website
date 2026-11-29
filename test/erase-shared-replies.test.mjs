@@ -2,13 +2,12 @@
 // name, contacts and accommodations, so Erase offers to delete them with the household, and deletes only
 // the ones it showed. Fails if they are left behind once the host chose to delete them, or if someone
 // else's reply goes with them. Runs the site's own code on the local stand-in for D1.
-import { register } from 'node:module';
+import './support/astro-hooks.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeD1 } from './support/d1.mjs';
 import config from '../event.config.ts';
 
-register('./support/astro-hooks.mjs', import.meta.url);
 const { ensureSchema } = await import('../src/lib/db.ts');
 const { saveOpenReply } = await import('../src/lib/rsvp.ts');
 const { importGuests, deleteHousehold, openRepliesOf } = await import('../src/lib/admin.ts');
@@ -35,11 +34,11 @@ async function reply(fields) {
 test('Erase deletes the shared-password replies with the household’s email or phone, when the host chooses', async () => {
   globalThis.testEnv = { DB: fakeD1(), DEMO_MODE: 'false' };
   await ensureSchema();
-  const csv = [header, ['H1', 'H1-1', 'Pat', 'Lee', 'pat@example.com', '+1 404-555-0100', ...slugs.map(() => 'Y')].join(',')].join('\n');
+  const csv = [header, ['H1', 'H1-1', 'Pat', 'Lee', 'pat@example.com', '+1 555-555-0100', ...slugs.map(() => 'Y')].join(',')].join('\n');
   await importGuests(csv, 'https://x.test');
   await reply({ name: 'Pat Lee', email: 'PAT@example.com', access_detail: 'A nut allergy' });
-  await reply({ name: 'Pat and Sam Lee', phone: '(404) 555-0100' });
-  await reply({ name: 'Robin Shaw', email: 'robin@example.com', phone: '(770) 555-0100' });
+  await reply({ name: 'Pat and Sam Lee', phone: '(555) 555-0100' });
+  await reply({ name: 'Robin Shaw', email: 'robin@example.com', phone: '(299) 555-0100' });
 
   const shown = await openRepliesOf('H1');
   assert.deepEqual(shown.map((o) => o.name).sort(), ['Pat Lee', 'Pat and Sam Lee']);

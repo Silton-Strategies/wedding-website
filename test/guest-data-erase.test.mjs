@@ -2,13 +2,12 @@
 // password form saves no new names or emails afterwards, and Erase takes a person's name out of another
 // household's who-left list kept by an unfinished import. Each runs the site's own code on the local stand-in
 // for D1, and fails if personal details can be saved or kept again.
-import { register } from 'node:module';
+import './support/astro-hooks.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeD1 } from './support/d1.mjs';
 import config from '../event.config.ts';
 
-register('./support/astro-hooks.mjs', import.meta.url);
 const { ensureSchema, db, setSetting } = await import('../src/lib/db.ts');
 const { saveOpenReply, rsvpOpen } = await import('../src/lib/rsvp.ts');
 const { importGuests, deleteEverything, deleteHousehold } = await import('../src/lib/admin.ts');

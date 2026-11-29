@@ -2,13 +2,12 @@
 // answers count again, a reply form opened before an import that changed the household, and the answers of
 // a person moved while a long import is saved in parts. Each runs the site's own code on the local stand-in
 // for D1, and fails if the problem comes back.
-import { register } from 'node:module';
+import './support/astro-hooks.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeD1 } from './support/d1.mjs';
 import config from '../event.config.ts';
 
-register('./support/astro-hooks.mjs', import.meta.url);
 const { experimental_AstroContainer } = await import('astro/container');
 const { ensureSchema, db, loadHousehold, setSetting } = await import('../src/lib/db.ts');
 const { saveHouseholdReply, householdAnswered } = await import('../src/lib/rsvp.ts');

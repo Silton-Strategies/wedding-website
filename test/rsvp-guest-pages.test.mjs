@@ -2,12 +2,12 @@
 // by saving over and over, a family listed by size sees its adults and children read back, and the
 // doors and pages say the right thing when a guest comes back, reloads, signs out late or pastes a
 // link with a full stop after it. Each one fails if the problem comes back.
-import { register } from 'node:module';
+import './support/astro-hooks.mjs';
 import { test } from 'node:test';
+import { holdClock } from './support/clock.mjs';
 import assert from 'node:assert/strict';
 import { fakeD1 } from './support/d1.mjs';
 
-register('./support/astro-hooks.mjs', import.meta.url);
 const { experimental_AstroContainer } = await import('astro/container');
 const { default: config } = await import('../event.config.ts');
 const { ensureSchema, db, loadHousehold, setSetting } = await import('../src/lib/db.ts');
@@ -15,6 +15,9 @@ const { importGuests } = await import('../src/lib/admin.ts');
 const { saveHouseholdReply, replyLines } = await import('../src/lib/rsvp.ts');
 const auth = await import('../src/lib/auth.ts');
 const { onRequest } = await import('../src/middleware.ts');
+
+// The caps count by ten-minute block and by day, so the clock holds still through every test here (support/clock.mjs).
+holdClock();
 const container = await experimental_AstroContainer.create();
 
 // A throwaway password made up for these tests.
@@ -140,7 +143,11 @@ test('“Who is answering?” is left for the guest to choose on a first reply',
   assert.doesNotMatch(page, /name="by" value="H1-\d" checked/);
   const sent = await render('rsvp', { path: '/rsvp/', method: 'POST', session: household('H1'), form: await replyAll('H1', 'yes', { by: 'H1-2' }) });
   assert.equal(sent.res.status, 303);
-  assert.match((await render('rsvp', { path: '/rsvp/', session: household('H1') })).html, /name="by" value="H1-2" checked/);
+  // After a reply it is still left open, since the next change may come from someone else in the household,
+  // and the page says who changed it last.
+  const again = (await render('rsvp', { path: '/rsvp/', session: household('H1') })).html;
+  assert.doesNotMatch(again, /name="by" value="H1-\d" checked/);
+  assert.match(text(again), /Your household replied on .+, last changed by Jo\./);
 });
 
 test('a household_name from the sheet is the greeting, and a household of three isn’t greeted by two names', async () => {
@@ -155,7 +162,7 @@ test('a household_name from the sheet is the greeting, and a household of three 
     row('H3', 'H3-1', '', 'Pat', 'Tester', 'adult', 0, '', '', ...all),
   ].join('\n'), 'https://x.test');
   assert.match(text((await render('index', { session: household('H1') })).html), /Welcome, Grandma Ruth and Grandpa Mo/);
-  assert.match(text((await render('index', { session: household('H2') })).html), /Welcome, Rivera family/);
+  assert.match(text((await render('index', { session: household('H2') })).html), /Welcome, Sam, Lee and Ari Rivera/);
   assert.match(text((await render('index', { session: household('H3') })).html), /Welcome, Pat\b/);
 });
 
@@ -189,10 +196,10 @@ test('Sign out pressed after a sign-in already ended just says “You’re signe
   // A form sent from any other page still says it wasn't saved.
   const lost = await render('sign-in', { path: `/sign-in/?${auth.IN_PLACE}`, method: 'POST', form: { note: 'hi' }, asked: '/rsvp/' });
   assert.match(text(lost.html), /what you sent wasn’t saved/);
-  // A household's form says its link may have been replaced, and the Lost-link line shows once.
+  // A household's form says its link may have been replaced, and the help line shows once.
   const reply = await render('sign-in', { path: `/sign-in/?${auth.IN_PLACE}`, method: 'POST', form: { rev: 'x' }, asked: '/rsvp/' });
   assert.match(text(reply.html), /If it doesn’t work, we may have sent you a new one/);
-  assert.equal((reply.html.match(/Lost your personal link\?/g) ?? []).length, 1);
+  assert.equal((reply.html.match(/Lost your personal link, or need help\?/g) ?? []).length, 1);
 });
 
 test('reloading “Open your invitation” points a household back to its link, not only to a password box', async () => {

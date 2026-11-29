@@ -29,7 +29,7 @@ export default {
       time: '18:30',
       endTime: '21:30',
       place: 'Quillmere Orchard Hall',
-      address: ['48 Orchard Road', 'Quillmere'],
+      address: ['48 Quillmere Orchard Road', 'Quillmere'],
       maps: false,
       note: 'For family and the wedding party. Casual dress.',
     },
@@ -41,7 +41,7 @@ export default {
       time: '16:00',
       endTime: '16:45',
       place: 'Quillmere Mill',
-      address: ['1 Mill Race Way', 'Quillmere'],
+      address: ['1 Quillmere Mill Road', 'Quillmere'],
       public: true,
       // Set this to true once you have a livestream link, and change the online answer in
       // content/pages/faq.md to match.
@@ -59,7 +59,7 @@ export default {
       time: '17:00',
       endTime: '23:00',
       place: 'Quillmere Mill',
-      address: ['1 Mill Race Way', 'Quillmere'],
+      address: ['1 Quillmere Mill Road', 'Quillmere'],
       // Not public, so the shared guest password shows only the ceremony. Guests invited to the
       // ceremony alone, and anyone the password is passed on to, never see the reception. Guests invited to
       // the reception alone see it without the ceremony, so its label, this note and content/pages/schedule.md

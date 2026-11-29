@@ -5,7 +5,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { copySite, cleanEnv } from './support/site-copy.mjs';
@@ -48,7 +48,10 @@ test('the copy passes as it is, so each stop below comes from the page it adds',
 });
 
 test('a page file with capitals or spaces in its name stops the build with a name that would work', async () => {
-  for (const [name, better] of [['Travel.md', 'travel.md'], ['things to do.md', 'things-to-do.md']]) {
+  // Names no site of the kit holds in any letter case, since on Windows and on a Mac "Travel.md" would
+  // overwrite a page named travel.md and keep its name.
+  for (const [name, better] of [['Name-Check.md', 'name-check.md'], ['name check two.md', 'name-check-two.md']]) {
+    assert.ok(!readdirSync(join(dir, 'content/pages')).some((f) => f.toLowerCase() === name.toLowerCase()), name);
     const r = await withPage(name, page());
     assert.equal(r.code, 1, name);
     assert.ok(r.out.includes(`content/pages/${name}: a page's file name may only use lowercase letters, numbers and hyphens`), r.out);

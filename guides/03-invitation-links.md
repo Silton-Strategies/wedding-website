@@ -20,7 +20,7 @@ The shared guest password still works for anyone without a link. It opens only y
 
 ## Steps
 
-1. **Get the links.** After you import your guest list ([guide 2](02-guest-list.md)), choose **Download the personal links as a CSV**. The file has the columns `household_id`, `household`, `email`, `phone` and `link`, with one row for each new household. Keep it private, out of your site's files and out of shared folders.
+1. **Get the links.** After you import your guest list ([guide 2](02-guest-list.md)), choose **Download the personal links as a CSV**. The file has the columns `household_id`, `household`, `email`, `phone` and `link`, with one row for each new household. Its phone numbers are just as you typed them, with no mark in front, so a mail merge or texting tool sends them as they are. Keep it private, out of your site's files and out of shared folders.
 
 2. **Write your message.** Start from one of these and make it yours.
 
@@ -115,7 +115,7 @@ A personal link is too long to type from paper. Two good ways:
 
 ## Lost or leaked links
 
-- **A guest lost their link.** Your site has a **Lost your link?** page that tells guests to reply to the message their link came in. Guests signed in with the password also see the email or phone you saved under **Settings**, **How guests can reach you**. Because the site can't show an old link, make a new one: on the admin **Guest list** page, find the household and choose **New link**. Send them the new link.
+- **A guest lost their link.** Your site has a **Help and contact** page (`/lost-link/`), linked from the sign-in page as "Lost your personal link, or need help?". It opens "We’re glad to help." and names you as the people to get in touch with. Then it says "Lost your personal link? If it came by email or text, reply to that message and we’ll send it again. If it was on a printed card, or you can’t find it, get in touch with us and we’ll send it." Guests signed in with the password also see the email or phone you saved under **Settings**, **How guests can reach you**. Because the site can't show an old link, make a new one: on the admin **Guest list** page, find the household and choose **New link**. The page asks "Make a new personal link for …?" first, and makes it only when you select **Make a new link**. The old link stops working, everyone signed in with it is signed out, and the household's count of reply saves for the day starts fresh. Send them the new link.
 - **A link got shared with the wrong person.** Do the same thing. **New link** stops the old link at once, and any session that came from it. The **Replies** page then shows that household's link as not opened yet, until the new one is opened.
 - **Someone left a household.** Whoever had the household's link still has it, even after you move them to another household or take them off. The import preview offers a new link for that household, so check its box and send the new link to the people still in it.
 

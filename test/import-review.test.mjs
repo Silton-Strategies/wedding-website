@@ -2,7 +2,7 @@
 // person who gains or loses an event, cells the site reads its own way, a note matched to the wrong person by
 // first name, two people sharing a person_id, an Apply from an older tab, and the admin pages that show the
 // result. Each runs the site's own code on the local stand-in for D1, and fails if the problem comes back.
-import { register } from 'node:module';
+import './support/astro-hooks.mjs';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -10,7 +10,6 @@ import { fakeD1 } from './support/d1.mjs';
 import config from '../event.config.ts';
 import { theEvent } from './support/event-words.mjs';
 
-register('./support/astro-hooks.mjs', import.meta.url);
 const { experimental_AstroContainer } = await import('astro/container');
 const { ensureSchema, db, loadHousehold, getSetting, setSetting } = await import('../src/lib/db.ts');
 const { saveHouseholdReply } = await import('../src/lib/rsvp.ts');
@@ -310,7 +309,7 @@ test('after Apply and after New link, focus goes to the result, and the new link
   assert.match(applied.html, /id="import-result" tabindex="-1"/);
   // The page's script focuses the first of these that the page shows.
   const source = readFileSync(new URL('../src/pages/admin/guest-list.astro', import.meta.url), 'utf8');
-  assert.match(source, /\['import-preview', 'import-result', 'single-link', 'unopened-check', 'unopened-result', 'erase-check', 'page-message'\]\.map\(\(id\) => document\.getElementById\(id\)\)\.find\(Boolean\)\)\?\.focus\(\)/);
+  assert.match(source, /\['import-preview', 'import-result', 'single-link', 'unopened-check', 'unopened-result', 'link-check', 'remove-check', 'erase-check', 'page-message'\]\.map\(\(id\) => document\.getElementById\(id\)\)\.find\(Boolean\)\)\?\.focus\(\)/);
 });
 
 test('a page of many new links puts them in one box to copy and leaves out the household list', async () => {

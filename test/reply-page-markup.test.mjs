@@ -1,13 +1,12 @@
 // Guards for how the reply pages read to a screen reader and on screen: a household's questions are marked
 // as needing an answer before anything is sent, a note keeps the line breaks the guest typed, and the list
 // of problems that stop an import stays a list. Each one fails if the problem comes back.
-import { register } from 'node:module';
+import './support/astro-hooks.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fakeD1 } from './support/d1.mjs';
 
-register('./support/astro-hooks.mjs', import.meta.url);
 const { experimental_AstroContainer } = await import('astro/container');
 const { default: config } = await import('../event.config.ts');
 const { ensureSchema, setSetting, db } = await import('../src/lib/db.ts');

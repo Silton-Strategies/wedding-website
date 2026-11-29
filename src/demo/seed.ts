@@ -1,5 +1,5 @@
 /**
- * Fills the public demo with the made-up guests in demo/guests.csv, so visitors can try every
+ * Fills a site in demo mode with the made-up guests in demo/guests.csv, so visitors can try every
  * door. It runs only when DEMO_MODE is "true", and only once per database.
  * Every name here is invented. Never put a real guest in this file.
  */
@@ -28,7 +28,7 @@ export async function seedDemo() {
   }
   stmts.push(d.prepare(
     `INSERT OR IGNORE INTO open_replies (id, name, email, attending, adults, children, note) VALUES
-      ('o-demo-1', 'Robin Example', 'robin@example.com', 1, 2, 0, 'So happy for you all.'),
+      ('o-demo-1', 'Rory Example', 'rory@example.com', 1, 2, 0, 'So happy for you all.'),
       ('o-demo-2', 'Casey Sample', 'casey@example.com', 0, 0, 0, 'Sorry to miss it.')`,
   ));
   await d.batch(stmts);

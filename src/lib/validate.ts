@@ -213,6 +213,31 @@ const realZone = (z: unknown) => {
     return false;
   }
 };
+/** The city zone a host most likely meant by a short name, which Intl may read as another place's zone. */
+const ZONE_MEANT: Record<string, string> = {
+  EST: 'America/New_York', EDT: 'America/New_York', CST: 'America/Chicago', CDT: 'America/Chicago',
+  MST: 'America/Denver', MDT: 'America/Denver', PST: 'America/Los_Angeles', PDT: 'America/Los_Angeles',
+  AKST: 'America/Anchorage', AKDT: 'America/Anchorage', HST: 'Pacific/Honolulu', GMT: 'Europe/London', BST: 'Europe/London',
+};
+/**
+ * What's wrong with a time zone that Intl takes but that isn't a place's own zone, or undefined when it is one.
+ * An abbreviation like EST, or an offset like UTC or Etc/GMT+5, stays on the same hours all year, so where
+ * the clocks change, every time in guests' calendars would be an hour off for part of the year. The site shows
+ * the times as typed, so nothing else would show the mistake. A place's zone is an area and a city.
+ */
+function zoneNameProblem(z: string): string | undefined {
+  if (z.includes('/') && !/^etc\//i.test(z)) return undefined;
+  let named: string | undefined;
+  try {
+    named = new Intl.DateTimeFormat('en-US', { timeZone: z }).resolvedOptions().timeZone;
+  } catch {
+    // Only zones Intl takes come here.
+  }
+  // Intl may read EST as Panama's zone, which has no daylight saving, so a known short name comes first.
+  const suggest = ZONE_MEANT[z.toUpperCase()] ?? (named?.includes('/') && !/^etc\//i.test(named) ? named : 'America/New_York');
+  const what = /^etc\//i.test(z) || /^(utc|gmt|uct|zulu|universal|greenwich)$/i.test(z) || /^[+-]\d/.test(z) ? 'a fixed offset' : 'a short or old name';
+  return `timeZone "${z}" is ${what}, not the name of a place's time zone. A name like EST or UTC stays on the same hours all year, so where the clocks change for summer, guests' calendars would show the event's times an hour off. Use one like "${suggest}", named for a city in the event's own time zone.`;
+}
 // A two- or three-letter language, then any script or region parts, like ko, zh-Hant or pa-Guru-IN. A word like
 // "korean" is shaped like a tag, but no browser or screen reader knows it.
 const langTag = (t: unknown) => {
@@ -244,6 +269,7 @@ export function validateConfig(c: any, themes: string[], pages?: { slug: string;
     if (other && typeof other === 'object' && other.dir !== undefined && other.dir !== 'ltr' && other.dir !== 'rtl') out.push(`${at} hero.otherName's dir should be 'rtl' for a language written right to left, 'ltr', or left out.`);
   }
   if (!realZone(c.timeZone)) out.push(`${at} timeZone "${c.timeZone}" isn't a time zone. Use one like "America/New_York".`);
+  else if (zoneNameProblem(c.timeZone)) out.push(`${at} ${zoneNameProblem(c.timeZone)}`);
   if (!realDate(c.rsvpBy)) out.push(`${at} rsvpBy should be a real date like 2027-05-15.`);
   if (!themes.includes(c.theme)) out.push(`${at} there is no theme called "${c.theme}". Pick one of: ${themes.join(', ')}.`);
   if (!c.rsvp || typeof c.rsvp !== 'object') out.push(`${at} add an rsvp block, even an empty one: rsvp: {},`);

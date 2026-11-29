@@ -44,7 +44,7 @@ test('a demo refuses an unmarked database that already holds guests', async () =
 test('a real site refuses the demo database', async () => {
   const DB = await site({ DEMO_MODE: 'true' });
   globalThis.testEnv = { DB: fakeD1(DB.sqlite), DEMO_MODE: 'false' };
-  await assert.rejects(ensureSchema(), /made for the public demo/);
+  await assert.rejects(ensureSchema(), /made for demo mode/);
 });
 
 test('the published demo passwords never open a real site', async () => {

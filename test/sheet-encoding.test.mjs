@@ -1,13 +1,12 @@
 // Guards for reading an uploaded guest list file that isn't UTF-8: Excel set to English saves Windows-1252,
 // which reads right, but Excel set to Hebrew, Greek, Polish or Turkish saves its own code page, which no file
 // names. The preview must tell the host to check, so garbled names aren't imported without a word.
-import { register } from 'node:module';
+import './support/astro-hooks.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeD1 } from './support/d1.mjs';
 import config from '../event.config.ts';
 
-register('./support/astro-hooks.mjs', import.meta.url);
 const { experimental_AstroContainer } = await import('astro/container');
 const { ensureSchema } = await import('../src/lib/db.ts');
 const container = await experimental_AstroContainer.create();

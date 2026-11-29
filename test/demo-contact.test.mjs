@@ -1,4 +1,4 @@
-// The public demo should show where guests are told how to reach the hosts. This fails if the demo
+// Demo mode should show where guests are told how to reach the hosts. This fails if the demo
 // seed stops saving its made-up contact, or saves anything but an example address.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

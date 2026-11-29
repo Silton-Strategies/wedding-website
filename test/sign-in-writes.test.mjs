@@ -5,14 +5,14 @@
 // give replies room back; a household's link earns no room at the guest password; the middleware's
 // own answers are never kept by a browser; and error logs on Cloudflare leave out what a guest sent.
 // Each one fails if the problem it guards against comes back.
-import { register } from 'node:module';
+import './support/astro-hooks.mjs';
 import { test } from 'node:test';
+import { holdClock } from './support/clock.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fakeD1 } from './support/d1.mjs';
 import config from '../event.config.ts';
 
-register('./support/astro-hooks.mjs', import.meta.url);
 const { experimental_AstroContainer } = await import('astro/container');
 const { ensureSchema, db } = await import('../src/lib/db.ts');
 const { importGuests, removeOpenReplies } = await import('../src/lib/admin.ts');
@@ -22,6 +22,9 @@ const { guestPassword, adminPassword } = await import('../src/lib/env.ts');
 const { onRequest } = await import('../src/middleware.ts');
 const log = await import('../src/lib/log.ts');
 const page = async (name) => (await import(`../src/pages/${name}.astro`)).default;
+
+// The caps count by ten-minute block and by day, so the clock holds still through every test here (support/clock.mjs).
+holdClock();
 const container = await experimental_AstroContainer.create();
 
 // Throwaway passwords made up for these tests.
@@ -91,41 +94,35 @@ async function cookieFor(role, household, codeHash) {
 test('a loop of right guest passwords stops writing at the day’s cap, and a browser already signed in writes nothing', async () => {
   await site();
   const signIn = (ip, cookie, session) => render('sign-in', { path: '/sign-in/', form: { password: GUEST, to: '/' }, ip, cookie, session });
-  for (let i = 0; i < auth.GUEST_SIGN_INS_PER_VISITOR_DAY; i++) assert.equal((await signIn('192.0.2.200')).status, 302);
+  // Each IPv6 /64 is one visitor with the visitor's cap. An IPv4 address counts as a shared network, whose
+  // larger cap has its own tests (shared-ipv4-sign-ins.test.mjs).
+  for (let i = 0; i < auth.GUEST_SIGN_INS_PER_VISITOR_DAY; i++) assert.equal((await signIn('2001:db8:200:1::1')).status, 302);
   const before = writes();
-  for (let i = 0; i < 50; i++) assert.equal((await signIn('192.0.2.200')).status, 429);
+  for (let i = 0; i < 50; i++) assert.equal((await signIn('2001:db8:200:1::1')).status, 429);
   assert.equal(writes(), before, 'sign-ins past the cap write nothing');
 
   // Another connection is its own count, and a browser that is signed in skips the count altogether.
-  const first = await signIn('192.0.2.201');
+  const first = await signIn('2001:db8:201:1::1');
   assert.equal(first.status, 302);
   const held = cookieValue(first.set, '__Host-site');
   const session = payload(held);
   const quiet = writes();
   for (let i = 0; i < 50; i++) {
-    const again = await signIn('192.0.2.201', `__Host-site=${held}`, session);
+    const again = await signIn('2001:db8:201:1::1', `__Host-site=${held}`, session);
     assert.equal(again.status, 302);
     assert.equal(payload(cookieValue(again.set, '__Host-site')).i, session.i, 'signing in again keeps the same sign-in');
   }
   // A wrong password from a signed-in browser is turned down, and counted nowhere either.
-  assert.equal((await render('sign-in', { path: '/sign-in/', form: { password: 'nope', to: '/' }, ip: '192.0.2.201', cookie: `__Host-site=${held}`, session })).status, 401);
+  assert.equal((await render('sign-in', { path: '/sign-in/', form: { password: 'nope', to: '/' }, ip: '2001:db8:201:1::1', cookie: `__Host-site=${held}`, session })).status, 401);
   assert.equal(writes(), quiet, 'a signed-in browser writes nothing');
   // The capped connection's own signed-in browsers still get through.
-  assert.equal((await signIn('192.0.2.200', `__Host-site=${held}`, session)).status, 302);
+  assert.equal((await signIn('2001:db8:200:1::1', `__Host-site=${held}`, session)).status, 302);
 });
 
 test('fresh sign-ins from one IPv6 /48 slow to a few every ten minutes after the /48’s day, however many /64s they use', async () => {
   await site();
   const results = [];
-  // The clock holds still, so the loop can't cross into a new ten-minute block.
-  const realNow = Date.now;
-  const frozen = realNow();
-  Date.now = () => frozen;
-  try {
-    for (let n = 0; n < auth.GUEST_SIGN_INS_PER_NETWORK_DAY + 20; n++) results.push(await guestDoor(`2001:db8:5100:${n.toString(16)}::1`, GUEST));
-  } finally {
-    Date.now = realNow;
-  }
+  for (let n = 0; n < auth.GUEST_SIGN_INS_PER_NETWORK_DAY + 20; n++) results.push(await guestDoor(`2001:db8:5100:${n.toString(16)}::1`, GUEST));
   assert.equal(tally(results).in, auth.GUEST_SIGN_INS_PER_NETWORK_DAY + auth.GUEST_SIGN_INS_PER_BUSY_NETWORK);
   assert.equal(await guestDoor('2001:db8:5101:1::1', GUEST), 'in', 'another /48 has its own count');
   assert.ok(auth.GUEST_SIGN_INS_PER_VISITOR_DAY < auth.GUEST_SIGN_INS_PER_NETWORK_DAY);
@@ -185,7 +182,7 @@ test('a host’s device mark lets the host in however full strangers have made t
 test('removing shared-password replies gives their places back, and a new guest password starts the counts fresh', async () => {
   await site();
   const all = await auth.resolveBucket('open-rsvp:all');
-  const day = new Date().toISOString().slice(0, 10);
+  const day = new Date(Date.now()).toISOString().slice(0, 10);
   sqlite().prepare('INSERT INTO attempts (bucket, day, count) VALUES (?, ?, ?)').run(all, day, auth.OPEN_REPLIES_ALL_PER_DAY);
   const guest = `__Host-site=${await cookieFor('guest')}`;
   const refused = await auth.openReplyTry(post('192.0.2.230', guest));

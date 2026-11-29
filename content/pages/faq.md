@@ -26,9 +26,9 @@ Our wedding is for adults only. If you have little ones, please plan for a sitte
 
 ## Is the venue accessible?
 
-If you use a wheelchair, walker or cane, or need anything else to be comfortable, please tell us. With your personal link, check the dietary or accessibility box on your RSVP and say what you need. Otherwise, get in touch with Jamie or Morgan. The [Lost your link](/lost-link/) page has our email or phone number. We'll let you know what's possible, or how we can help.
+If you use a wheelchair, walker or cane, or need anything else to be comfortable, please tell us. With your personal link, check the dietary or accessibility box on your RSVP and say what you need. Otherwise, get in touch with Jamie or Morgan. The [Help and contact](/lost-link/) page has our email or phone number. We'll let you know what's possible, or how we can help.
 
-<!-- Hosts: guests with only the shared password have no RSVP form, so this answer also gives them a way to ask. Type your email or phone number in admin Settings, under "How guests can reach you", so the Lost your link page shows it. A page can't hold it, because the privacy check stops a deploy that has one in your files. This note doesn't show on the page. -->
+<!-- Hosts: guests with only the shared password have no RSVP form, so this answer also gives them a way to ask. Type your email or phone number in admin Settings, under "How guests can reach you", so the Help and contact page shows it. A page can't hold it, because the privacy check stops a deploy that has one in your files. This note doesn't show on the page. -->
 
 <!-- Hosts: once your venue has confirmed it, add a sentence here about the way in, the ground at the ceremony, the seating and the restrooms, like "The barn is step-free with accessible restrooms, and the ceremony is on grass." Leave it out until then, so no guest counts on a route nobody checked. This note doesn't show on the page. -->
 

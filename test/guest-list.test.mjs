@@ -96,35 +96,53 @@ test('a household that keeps one of its people keeps its link and reply', async 
   assert.equal((await one("SELECT coming FROM households WHERE id = 'H6'")).coming, 1);
 });
 
-// A timing check can fail on a slow build machine with nothing wrong, so it runs only in the kit itself.
-// In a host's copy it would run inside every Cloudflare build and could hold up a deploy.
-test('planning a 1,500-person sheet and the Replies page for 600 households stays quick', { skip: !kitCopy && 'timing checks run only in the kit itself' }, async () => {
-  // 600 households of two or three people, 1,500 people in all.
-  const rows = [];
-  for (let h = 1; rows.length < 1500; h++) for (let n = 1; n <= (h % 2 ? 3 : 2) && rows.length < 1500; n++) rows.push(person(`H${h}`, `H${h}-${n}`, `P${n}`, `L${h}`));
-  const csv = sheet(...rows);
-  const existing = readSheet(csv).rows.map((r) => ({ id: r.cells.person_id, household_id: r.cells.household_id, first: r.cells.first, last: r.cells.last, plus_one_of: null, status: 'invited' }));
-  let t = performance.now();
-  const p = planImport(readSheet(csv).rows, existing);
-  const planMs = performance.now() - t;
-  assert.equal(p.households.length, 600);
-  assert.equal(p.households.reduce((n, h) => n + h.people.length, 0), 1500);
-
-  await site();
-  await importGuests(csv, origin);
-  await db().prepare(`INSERT INTO replies (person_id, event, attending) SELECT p.id, i.event, (abs(random()) % 2) FROM people p JOIN invitations i ON i.person_id = p.id`).run();
-  t = performance.now();
-  const s = await summary();
-  const summaryMs = performance.now() - t;
-  t = performance.now();
-  const statuses = householdStatuses(s);
-  const statusMs = performance.now() - t;
-  assert.equal(statuses.size, 600);
-  console.log(`1,500-person sheet: plan ${planMs.toFixed(1)} ms. Replies page for 600 households: summary ${summaryMs.toFixed(1)} ms, statuses ${statusMs.toFixed(1)} ms.`);
-  // Loose bounds that a search of every person for every household would break as the list grows. Both
-  // usually take well under a tenth of this, so a busy machine running other tests beside it still passes.
-  assert.ok(planMs < 1000, `plan took ${planMs} ms`);
-  assert.ok(statusMs < 400, `statuses took ${statusMs} ms`);
+// How long a step takes depends on the machine and on what else runs beside it, so these compare a list with
+// how the same list four times as long goes, on the same machine and in the same run: work that grows with
+// the list takes about four times as long, and a search of every person for every household about sixteen.
+// They still run only in the kit itself, so no host's deploy waits on them.
+test('planning a sheet and the Replies page take about four times as long for a list four times as long, not sixteen', { skip: !kitCopy && 'timing checks run only in the kit itself' }, async () => {
+  // Households of two or three people.
+  const sheetOf = (people) => {
+    const rows = [];
+    for (let h = 1; rows.length < people; h++) for (let n = 1; n <= (h % 2 ? 3 : 2) && rows.length < people; n++) rows.push(person(`H${h}`, `H${h}-${n}`, `P${n}`, `L${h}`));
+    return sheet(...rows);
+  };
+  // Counted in time this process spent working, which other programs taking turns on the machine don't add
+  // to. Windows counts it only every 16 ms or so, so each step runs again and again for a quarter of a second
+  // of that time, and the time for one run is the average.
+  const timed = (fn) => {
+    const start = process.cpuUsage();
+    let runs = 0;
+    let used;
+    do {
+      fn();
+      runs += 1;
+      used = process.cpuUsage(start);
+    } while (used.user + used.system < 250_000);
+    return (used.user + used.system) / 1000 / runs;
+  };
+  const measure = async (people) => {
+    const csv = sheetOf(people);
+    const existing = readSheet(csv).rows.map((r) => ({ id: r.cells.person_id, household_id: r.cells.household_id, first: r.cells.first, last: r.cells.last, plus_one_of: null, status: 'invited' }));
+    const p = planImport(readSheet(csv).rows, existing);
+    assert.equal(p.households.reduce((n, h) => n + h.people.length, 0), people);
+    const planMs = timed(() => planImport(readSheet(csv).rows, existing));
+    await site();
+    await importGuests(csv, origin);
+    await db().prepare(`INSERT INTO replies (person_id, event, attending) SELECT p.id, i.event, (abs(random()) % 2) FROM people p JOIN invitations i ON i.person_id = p.id`).run();
+    const s = await summary();
+    assert.equal(householdStatuses(s).size, p.households.length);
+    return { planMs, statusMs: timed(() => householdStatuses(s)), households: p.households.length };
+  };
+  // Once first, so the timed runs below all use code Node has already made fast.
+  await measure(375);
+  const small = await measure(375);
+  const large = await measure(1500);
+  assert.equal(large.households, 600);
+  console.log(`Plan: ${small.planMs.toFixed(1)} ms for 375 people, ${large.planMs.toFixed(1)} ms for 1,500. Statuses: ${small.statusMs.toFixed(1)} ms for ${small.households} households, ${large.statusMs.toFixed(1)} ms for 600.`);
+  const grows = (a, b) => b / a;
+  assert.ok(grows(small.planMs, large.planMs) < 12, `planning took ${small.planMs} ms for 375 people and ${large.planMs} ms for 1,500`);
+  assert.ok(grows(small.statusMs, large.statusMs) < 12, `statuses took ${small.statusMs} ms for ${small.households} households and ${large.statusMs} ms for 600`);
 });
 
 test('a household whose only person moved away is marked uninvited, and its form saves nothing', async () => {

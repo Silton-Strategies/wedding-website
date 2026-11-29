@@ -3,14 +3,14 @@
 // signing key takes effect at once and sign-ins made just after it last; a real personal link is
 // never turned away by a cap; and the doors say when a visitor was signed out. Each one fails if
 // the problem it guards against comes back.
-import { register } from 'node:module';
+import './support/astro-hooks.mjs';
 import { test } from 'node:test';
+import { holdClock } from './support/clock.mjs';
 import assert from 'node:assert/strict';
 import { createHmac, randomBytes } from 'node:crypto';
 import { fakeD1 } from './support/d1.mjs';
 import config from '../event.config.ts';
 
-register('./support/astro-hooks.mjs', import.meta.url);
 const { experimental_AstroContainer } = await import('astro/container');
 const { ensureSchema, db } = await import('../src/lib/db.ts');
 const { importGuests, signEveryoneOut } = await import('../src/lib/admin.ts');
@@ -19,6 +19,9 @@ const { onRequest } = await import('../src/middleware.ts');
 const { GET: robots } = await import('../src/pages/robots.txt.ts');
 const page = async (name) => (await import(`../src/pages/${name}.astro`)).default;
 const container = await experimental_AstroContainer.create();
+
+// The caps count by ten-minute block and by day, so the clock holds still through every test here (support/clock.mjs).
+holdClock();
 
 // Throwaway passwords made up for these tests.
 const GUEST = 'paper lantern garden';

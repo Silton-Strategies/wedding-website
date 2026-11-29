@@ -2,18 +2,18 @@
 // replied but still has a question open, because a resize cleared some numbers or someone was added after it
 // answered, reads Needs to finish, the same test its own page uses to ask it to finish. Each runs the site's own
 // code on the local stand-in for D1, and fails if such a household reads as Coming or Partly again.
-import { register } from 'node:module';
+import './support/astro-hooks.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeD1 } from './support/d1.mjs';
 import config from '../event.config.ts';
 
-register('./support/astro-hooks.mjs', import.meta.url);
 const { experimental_AstroContainer } = await import('astro/container');
 const { ensureSchema, loadHousehold } = await import('../src/lib/db.ts');
 const { saveHouseholdReply, householdAnswered } = await import('../src/lib/rsvp.ts');
 const { importGuests, summary, householdStatuses } = await import('../src/lib/admin.ts');
 const { GET: exportCsv } = await import('../src/pages/admin/export/[kind].csv.ts');
+const { readSheet } = await import('../src/lib/sheet.ts');
 const container = await experimental_AstroContainer.create();
 const repliesPage = (await import('../src/pages/admin/index.astro')).default;
 
@@ -48,9 +48,9 @@ async function save(hid, fill) {
 const status = async (hid) => householdStatuses(await summary()).get(hid);
 const answered = async (hid) => householdAnswered({ ...(await loadHousehold(hid)), events });
 async function csvReply(hid) {
-  const rows = (await (await exportCsv({ params: { kind: 'households' } })).text()).replace(/^﻿/, '').trim().split('\r\n').map((r) => r.split(','));
-  const at = rows[0].indexOf('reply');
-  return rows.find((r) => r[0] === hid)?.[at];
+  // Read the way the site reads a sheet, since a household name like "Ann, Bo and Sam Marlow" is quoted.
+  const { columns, rows } = readSheet(await (await exportCsv({ params: { kind: 'households' } })).text());
+  return rows.find((r) => r.cells[columns[0]] === hid)?.cells.reply;
 }
 
 test('a counted family whose resize cleared some numbers reads Needs to finish, on the page and in the file', async () => {
