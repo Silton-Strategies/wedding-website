@@ -5,6 +5,7 @@ import './support/astro-hooks.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeD1 } from './support/d1.mjs';
+import { GUEST } from './support/passwords.mjs';
 
 const { experimental_AstroContainer } = await import('astro/container');
 const { ensureSchema, setSetting } = await import('../src/lib/db.ts');
@@ -13,7 +14,7 @@ const container = await experimental_AstroContainer.create();
 const page = async (name) => (await import(`../src/pages/${name}.astro`)).default;
 
 async function site() {
-  globalThis.testEnv = { DB: fakeD1(), DEMO_MODE: 'false', GUEST_PASSWORD: 'paper lantern garden' };
+  globalThis.testEnv = { DB: fakeD1(), DEMO_MODE: 'false', GUEST_PASSWORD: GUEST };
   await ensureSchema();
 }
 async function render(name, session = null) {

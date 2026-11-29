@@ -8,6 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeD1 } from './support/d1.mjs';
 import config from '../event.config.ts';
+import { GUEST } from './support/passwords.mjs';
 
 const { experimental_AstroContainer } = await import('astro/container');
 const { ensureSchema, db } = await import('../src/lib/db.ts');
@@ -21,7 +22,7 @@ const header = ['household_id', 'person_id', 'household_name', 'first', 'last', 
 const CODE = 'test-code-made-up-for-misses';
 
 async function site() {
-  globalThis.testEnv = { DB: fakeD1(), DEMO_MODE: 'false', GUEST_PASSWORD: 'paper lantern garden' };
+  globalThis.testEnv = { DB: fakeD1(), DEMO_MODE: 'false', GUEST_PASSWORD: GUEST };
   await ensureSchema();
   await importGuests([header, ['H1', 'H1-1', '', 'Pat', 'Tester', 'adult', 0, ...slugs.map(() => 'Y')].join(',')].join('\n'), 'https://x.test');
   await db().prepare('UPDATE households SET code_hash = ? WHERE id = ?').bind(await auth.sha256(`link:${CODE}`), 'H1').run();

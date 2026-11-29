@@ -102,7 +102,7 @@ test('a Cloudflare build publishes only when the tests ran on that build', async
     // `npm test` after the build leaves its note, and the same build then goes on.
     execFileSync('git', ['init', '-q', '-b', 'live', site]);
     execFileSync('git', ['-C', site, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-q', '--allow-empty', '-m', 'start']);
-    execFileSync(process.execPath, [join(site, 'scripts/record-tests.mjs')], { cwd: site });
+    execFileSync(process.execPath, [join(site, 'scripts/record-tests.mjs')], { cwd: site, env: { ...process.env, npm_lifecycle_event: 'test' } });
     const head = execFileSync('git', ['-C', site, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
     assert.equal((await gate(head)).code, 0);
     // A note left by tests on another commit doesn't count for this build.

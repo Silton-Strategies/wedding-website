@@ -10,7 +10,7 @@ order: 50
 
 ## Can I bring a guest?
 
-Your personal link shows everyone we invited. If you can bring a guest, the RSVP asks whether you're bringing one. Add their name if you know it, or leave it blank for now.
+If you got a personal link, it shows everyone we invited. If you can bring a guest, the RSVP there asks whether you're bringing one. Add their name if you know it, or leave it blank for now. If you didn't get a link, please ask Jamie or Morgan.
 
 ## What should I wear?
 

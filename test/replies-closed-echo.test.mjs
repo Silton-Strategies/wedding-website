@@ -1,13 +1,14 @@
 // Guards for a reply sent after replies closed. Nothing is saved, so the page shows the guest what they sent,
 // answers and note, as plain text to copy into a message to the hosts instead of losing what they typed.
 // Runs on this site's own config with one public event open to replies (support/config-shapes.mjs).
-import { register } from 'node:module';
+import { useConfigShape } from './support/config-fixture.mjs';
 import './support/astro-hooks.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeD1 } from './support/d1.mjs';
+import { GUEST } from './support/passwords.mjs';
 
-register('./support/config-fixture.mjs', import.meta.url, { data: { shape: 'open-rsvp' } });
+useConfigShape('open-rsvp');
 const { experimental_AstroContainer } = await import('astro/container');
 const { default: config } = await import('../event.config.ts');
 const { ensureSchema, setSetting, loadHousehold } = await import('../src/lib/db.ts');
@@ -22,7 +23,7 @@ const esc = (s) => s.replace(/'/g, '’').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 const text = (html) => html.replace(/<script[\s\S]*?<\/script>/g, ' ').replace(/<[^>]+>/g, ' ').replace(/&#39;|&rsquo;/g, '’').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/\s+/g, ' ');
 
 async function site() {
-  globalThis.testEnv = { DB: fakeD1(), DEMO_MODE: 'false', GUEST_PASSWORD: 'paper lantern garden' };
+  globalThis.testEnv = { DB: fakeD1(), DEMO_MODE: 'false', GUEST_PASSWORD: GUEST };
   await ensureSchema();
 }
 async function send(session, form) {

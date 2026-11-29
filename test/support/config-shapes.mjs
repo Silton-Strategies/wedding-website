@@ -28,4 +28,11 @@ export function withoutOpenRsvp(config) {
   return c;
 }
 
-export const shapes = { 'open-rsvp': withOpenRsvp, 'no-open-rsvp': withoutOpenRsvp };
+/** Shared-password guests count their own children, and the host says who counts as one. */
+export function withChildrenHint(config) {
+  const c = withOpenRsvp(config);
+  c.rsvp = { ...c.rsvp, askChildren: true, childrenHint: 'Under 13' };
+  return c;
+}
+
+export const shapes = { 'open-rsvp': withOpenRsvp, 'no-open-rsvp': withoutOpenRsvp, 'children-hint': withChildrenHint };

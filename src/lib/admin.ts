@@ -1,7 +1,8 @@
 import { db, type Household, type Person } from './db';
 import { giveBackOpenReplies, randomToken, replaceSigningKey, replySaves, sha256 } from './auth';
 import { site, SLUGS, openRsvpEvent } from './config';
-import { readSheet, planImport, householdRenames, householdName, inNameOrder, lettersLost, madeName, toCsv, textPhone, unreadablePhone, phoneLostFormat, yes, markLatest, normName, normEmail, phoneDigits, samePhone, placeNumber, type ExistingPerson } from './sheet';
+import { wallToUtc } from './calendar';
+import { readSheet, planImport, householdRenames, householdName, inNameOrder, lettersLost, questionMarkName, fullEmail, rowList, madeName, toCsv, textPhone, unreadablePhone, phoneLostFormat, yes, markLatest, normName, normEmail, phoneDigits, samePhone, placeNumber, type ExistingPerson } from './sheet';
 
 export { parseCsv, readSheet, toCsv, householdName } from './sheet';
 
@@ -49,10 +50,12 @@ export async function guestListSheet(): Promise<string> {
     const people = peopleOf.get(hh.id) ?? [];
     if (!people.length) continue;
     // A name the site made from the people is left blank, so it keeps following them when someone is renamed.
-    // It is the name an import would make from these same rows: the ones marked invited, or all of them when
-    // the whole household is off the list. Any other name was typed by the host, and is written out to keep.
+    // It is made from the people invited: those marked invited now, or, for a household taken off with Remove,
+    // the ones who were invited when it was removed, which the import compares it with too. Only when nobody
+    // in it was invited is it made from all of them. Any other name was typed by the host, and is written out to keep.
     const listedNow = people.filter((x) => hh.status === 'invited' && x.status === 'invited');
-    const made = madeName(hh.name, hh.headcount ? [{ first: '', last: people.find((x) => x.status === 'invited')?.last ?? people[0].last }] : listedNow.length ? listedNow : people, !!hh.headcount, hh.id);
+    const listedThen = people.filter((x) => x.status === 'invited');
+    const made = madeName(hh.name, hh.headcount ? [{ first: '', last: people.find((x) => x.status === 'invited')?.last ?? people[0].last }] : listedNow.length ? listedNow : listedThen.length ? listedThen : people, !!hh.headcount, hh.id);
     const name = made ? '' : hh.name;
     const contact = { household_name: name, email: hh.email ?? '', phone: textPhone(hh.phone), group: hh.grouping ?? '' };
     // The contact goes on the first row still invited, so deleting the uninvited rows to tidy the sheet keeps it.
@@ -91,6 +94,8 @@ export interface ImportResult {
   /** Households new to the guest list, and households that get a new personal link. */
   added: number; newLinks: number;
   addedNames: string[];
+  /** Households new to the guest list that the sheet marks uninvited, so they're saved but get no link and don't count. */
+  addedUninvited: string[];
   /**
    * People added to a household that was already on the guest list, with that household. Someone listed there
    * before and added back keeps their answers, and `earlier` says what they were, event by event, because they
@@ -361,6 +366,14 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
       if (k && listed.length && !madeName(k.name, listed, !!k.headcount, k.id)) h.name = k.name;
     }
   }
+  // A household that stays off the list after a Remove keeps the name the site made from the people invited
+  // then. Its rows all say uninvited, so the name made from them would also greet someone taken off on their own.
+  for (const h of plan.households) {
+    const k = byId.get(h.id);
+    if (!k || k.status === 'invited' || h.status === 'invited' || k.headcount || h.headcount || h.people.some((m) => (m.cells.household_name ?? '').trim())) continue;
+    const then = (listedIn.get(h.id) ?? []).filter((p) => p.status === 'invited');
+    if (then.length && madeName(k.name, then, false, k.id)) h.name = k.name;
+  }
 
   // A sheet opened in Excel and saved again can come back with 4.47946E+11 for a phone number, or with its
   // spacing, plus sign or leading 0 gone. Those digits can't be read back, so the saved number is kept, and the
@@ -387,7 +400,7 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
   }
 
   const result: ImportResult = {
-    previewOnly: true, households: plan.households.length, people: 0, removed: 0, removedNames: [], added: 0, addedNames: [], addedPeople: [], newLinks: 0,
+    previewOnly: true, households: plan.households.length, people: 0, removed: 0, removedNames: [], added: 0, addedNames: [], addedUninvited: [], addedPeople: [], newLinks: 0,
     moves: plan.moves, renames: plan.renames,
     householdRenames: renamed.map((r) => ({ ...r, name: plan.households.find((h) => h.id === r.to)?.name ?? byId.get(r.to)?.name ?? r.to })), toCounted: plan.toCounted, restarted: [], emptied: [], lostPeople: [], clearedNotes: [], shrunk: [], grown: [], recounted: [], closed: [], detailChanges: [], eventChanges: [], ageChanges: [], plusChanges: [], comingBack: [], guestsRemoved: [],
     keptColumns: [], links: [], linksSkipped: 0, plan: '', problems, blockers, invited: [],
@@ -562,7 +575,8 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
     // again, where a reply sent from its page would wipe the answers of the people it no longer shows.
     const householdStart = stmts.length;
     const existing = byId.get(h.id);
-    if (!existing) {
+    if (!existing && h.status === 'uninvited') result.addedUninvited.push(h.name);
+    else if (!existing) {
       result.added++;
       result.addedNames.push(h.name);
     }
@@ -684,6 +698,9 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
         d.prepare('DELETE FROM people WHERE household_id = ? AND plus_one_of IS NOT NULL').bind(h.id),
       ]));
     }
+    // While a household stays off the list, each person keeps their own status, so the people who were invited
+    // when it was removed are still known by the next import and download, and the name made from them holds.
+    const keepStatus = !!existing && existing.status !== 'invited' && h.status !== 'invited' ? 1 : 0;
     h.people.forEach((m, i) => {
       result.people++;
       // A guest someone named stays only while that person may still bring that many. Someone who moves
@@ -700,8 +717,9 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
       const upsert = d.prepare(
         `INSERT INTO people (id, household_id, first, last, is_child, plus_ones, status, sort) VALUES (?, ?, ?, ?, COALESCE(?, 0), COALESCE(?, 0), ?, ?)
          ON CONFLICT(id) DO UPDATE SET household_id = excluded.household_id, first = excluded.first, last = excluded.last,
-           is_child = COALESCE(?, people.is_child), plus_ones = COALESCE(?, people.plus_ones), status = excluded.status, sort = excluded.sort`,
-      ).bind(m.id, h.id, m.first, m.last, m.isChild === null ? null : m.isChild ? 1 : 0, m.plusOnes, m.status, i, m.isChild === null ? null : m.isChild ? 1 : 0, m.plusOnes);
+           is_child = COALESCE(?, people.is_child), plus_ones = COALESCE(?, people.plus_ones),
+           status = CASE WHEN ? AND people.household_id = excluded.household_id THEN people.status ELSE excluded.status END, sort = excluded.sort`,
+      ).bind(m.id, h.id, m.first, m.last, m.isChild === null ? null : m.isChild ? 1 : 0, m.plusOnes, m.status, i, m.isChild === null ? null : m.isChild ? 1 : 0, m.plusOnes, keepStatus);
       // A person who moves starts fresh in the new household: their old answers and named guests stay behind
       // and are cleared. That happens in the same batch as the move, because the old household's page can
       // still save answers for them until then, and those would come with them.
@@ -873,6 +891,33 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
   if (garbled.length) {
     blockers.push(`${garbled.length === 1 ? 'A name comes' : `${garbled.length} names come`} back with question marks where ${garbled.length === 1 ? 'its' : 'their'} letters were, like “${garbled[0][0]}”, which this sheet has as “${garbled[0][1]}”. Excel does that when it saves a sheet as CSV (Comma delimited), which keeps only Western European letters. Save the sheet again as CSV UTF-8 and import that file. In Excel, that’s File, then Save As, then CSV UTF-8 (Comma delimited). If your copy shows the question marks too, download the guest list sheet again and make your changes there.`);
   }
+  // A name new to the guest list has no saved name to compare, so one made only of question marks where its
+  // letters were is caught on its own, as on a first import or for guests added to a downloaded sheet.
+  const emptiedNames = new Map<number, string>();
+  const unlike = (now: string, was: string | undefined) => questionMarkName(now) && normName(now) !== normName(was) && !(was && lettersLost(was, now));
+  for (const h of plan.households) {
+    const typed = h.people.find((m) => (m.cells.household_name ?? '').trim());
+    if (typed && unlike(h.name, byId.get(h.id)?.name)) emptiedNames.set(typed.row, h.name);
+    for (const m of h.people) {
+      const p = personById.get(m.id);
+      if (!emptiedNames.has(m.row) && (unlike(m.first, p?.first) || unlike(m.last, p?.last))) emptiedNames.set(m.row, fullName(m));
+    }
+  }
+  if (emptiedNames.size) {
+    const at = [...emptiedNames.keys()].sort((a, b) => a - b);
+    blockers.push(`${rowList(at)} ${at.length === 1 ? 'has a name' : 'have names'} made of question marks, like “${emptiedNames.get(at[0])}”. Excel writes names that way when it saves a sheet as CSV (Comma delimited), which keeps only Western European letters, so their letters aren’t in this file. Save the sheet again as CSV UTF-8 and import that file. In Excel, that’s File, then Save As, then CSV UTF-8 (Comma delimited). If you typed a question mark yourself for a name you don’t know yet, put a word there instead, like Guest, or leave last empty.`);
+  }
+  // The reply form refuses an email like ada@example or a phone number too short to call. Here the host typed
+  // them, so they import, but a mail merge or a text to that household would fail without anyone noticing.
+  const unreachable: string[] = [];
+  for (const h of plan.households) {
+    if (h.email && !fullEmail(h.email)) unreachable.push(`${h.name} (household ${h.id}), email “${h.email}”`);
+    if (h.phone && !phoneDigits(h.phone)) unreachable.push(`${h.name} (household ${h.id}), phone “${h.phone}”`);
+  }
+  if (unreachable.length) {
+    const shown = unreachable.length > 12 ? `${unreachable.slice(0, 12).join('; ')} and ${unreachable.length - 12} more` : unreachable.join('; ');
+    problems.push(`${unreachable.length === 1 ? 'This contact looks' : 'These contacts look'} incomplete, so an email or text sent to ${unreachable.length === 1 ? 'it' : 'them'} may not arrive: ${shown}. An email needs a name, an @ and a full domain, like name@example.com, and a phone number needs at least 7 digits. Fix ${unreachable.length === 1 ? 'it' : 'them'} in the sheet and import again. Everything else imports either way.`);
+  }
   // A sheet whose ids a spreadsheet changed, such as 1-1 turned into a date, matches none of the saved people,
   // so most households would start over and every link sent so far would stop working.
   const alreadyListed = plan.households.filter((h) => (listedIn.get(h.id) ?? []).length > 0).length;
@@ -915,7 +960,7 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
   result.plan = (await sha256(JSON.stringify([
     plan.households.map((h) => [h.id, h.name, h.status, h.email, h.phone, h.group, h.headcount,
       h.people.map((m) => [m.id, m.first, m.last, m.status, m.isChild, m.plusOnes, eventsOf(m)])]),
-    stored, result.removedNames, result.addedNames, result.addedPeople, result.moves, result.renames, result.householdRenames, result.toCounted, result.restarted,
+    stored, result.removedNames, result.addedNames, result.addedUninvited, result.addedPeople, result.moves, result.renames, result.householdRenames, result.toCounted, result.restarted,
     result.emptied, result.lostPeople, result.clearedNotes, result.shrunk, result.grown, result.recounted, result.closed, result.detailChanges, result.eventChanges, result.ageChanges, result.plusChanges, result.comingBack, result.guestsRemoved,
 
     result.invited, result.keptColumns, freshIds, closed,
@@ -1184,14 +1229,7 @@ export function utcFromLocal(local: string, timeZone: string = site.timeZone): s
   if (!m) return null;
   const wall = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] ?? 0));
   if (Number.isNaN(wall)) return null;
-  const offset = (t: number) => {
-    const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' })
-      .formatToParts(t).map((x) => [x.type, x.value]));
-    return Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second) - t;
-  };
-  // The offset is read at the guess, then again at the corrected time, which settles it across a clock change.
-  const t = wall - offset(wall - offset(wall));
-  return new Date(t).toISOString().slice(0, 19).replace('T', ' ');
+  return new Date(wallToUtc(wall, timeZone)).toISOString().slice(0, 19).replace('T', ' ');
 }
 
 /** Shared-password replies sent from `since` on, oldest first, for removing a flood of made-up replies in one go. */
@@ -1219,6 +1257,15 @@ export async function removeOpenReplies(since: string, ids: string[]): Promise<n
   }
   await giveBackOpenReplies(sentAt);
   return sentAt.length;
+}
+
+/**
+ * The older shared-password replies that count again once these are removed: a guest's newest reply replaced
+ * their earlier one, so removing the newest brings the earlier answer back. The host is shown which first.
+ */
+export function revivedBy(open: OpenReply[], removing: Set<string>): OpenReply[] {
+  const after = markLatest(open.filter((o) => !removing.has(o.id)));
+  return open.filter((o) => !o.latest && !removing.has(o.id) && after.find((x) => x.id === o.id)?.latest);
 }
 
 export interface OpenReply {

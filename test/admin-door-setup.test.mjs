@@ -7,14 +7,13 @@ import './support/astro-hooks.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeD1 } from './support/d1.mjs';
+import { GUEST } from './support/passwords.mjs';
 
 const { experimental_AstroContainer } = await import('astro/container');
 const { ensureSchema } = await import('../src/lib/db.ts');
 const container = await experimental_AstroContainer.create();
 const door = (await import('../src/pages/admin/sign-in.astro')).default;
 
-// Throwaway passwords made up for these tests.
-const GUEST = 'paper lantern garden window';
 
 async function site(env) {
   globalThis.testEnv = { DB: fakeD1(), DEMO_MODE: 'false', GUEST_PASSWORD: GUEST, ...env };
@@ -43,8 +42,9 @@ async function tryDoor(password) {
 
 test('an admin password that matches the guest password is named only in the log, which says which secret to change', async () => {
   // Case and spaces don't count as a difference for the guest password.
-  await site({ ADMIN_PASSWORD: 'Paper Lantern Garden Window' });
-  const { status, page, log } = await tryDoor('Paper Lantern Garden Window');
+  const shouted = GUEST.toUpperCase();
+  await site({ ADMIN_PASSWORD: shouted });
+  const { status, page, log } = await tryDoor(shouted);
   assert.notEqual(status, 302);
   assert.match(page, /The admin sign-in is switched off/);
   assert.match(page, /change ADMIN_PASSWORD in Cloudflare/);
@@ -54,8 +54,9 @@ test('an admin password that matches the guest password is named only in the log
 });
 
 test('an admin password that is too short is named only in the log', async () => {
-  await site({ ADMIN_PASSWORD: 'short-but-ok-pw' });
-  const { page, log } = await tryDoor('short-but-ok-pw');
+  const short = GUEST.slice(0, 15);
+  await site({ ADMIN_PASSWORD: short });
+  const { page, log } = await tryDoor(short);
   assert.match(page, /The admin sign-in is switched off/);
   assert.match(page, /change ADMIN_PASSWORD in Cloudflare/);
   assert.doesNotMatch(page, /characters|short/i);

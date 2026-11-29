@@ -12,6 +12,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fakeD1 } from './support/d1.mjs';
 import config from '../event.config.ts';
+import { ADMIN, GUEST, NEW_ADMIN, NEW_GUEST } from './support/passwords.mjs';
 
 const { experimental_AstroContainer } = await import('astro/container');
 const { ensureSchema, db } = await import('../src/lib/db.ts');
@@ -27,9 +28,6 @@ const page = async (name) => (await import(`../src/pages/${name}.astro`)).defaul
 holdClock();
 const container = await experimental_AstroContainer.create();
 
-// Throwaway passwords made up for these tests.
-const GUEST = 'paper lantern garden';
-const ADMIN = 'throwaway-admin-password-one';
 const slugs = config.events.map((e) => e.slug);
 const header = ['household_id', 'person_id', 'household_name', 'first', 'last', 'adult_or_child', 'plus_ones_allowed', ...slugs.map((s) => s.replace(/-/g, '_'))].join(',');
 
@@ -68,7 +66,7 @@ async function guestDoor(ip, typed, cookie) {
   if (await auth.passwordMatches(typed, guestPassword(), 'guest')) {
     await attempt.giveBack();
     // As src/pages/sign-in.astro: the right password still waits for a place among the day's sign-ins.
-    return (await auth.guestSignedIn(req)) ? 'in' : 'limited';
+    return (await auth.guestSignedIn(req, attempt)) ? 'in' : 'limited';
   }
   await attempt.wrongPassword?.();
   return 'wrong';
@@ -173,10 +171,10 @@ test('a host’s device mark lets the host in however full strangers have made t
   // A made-up mark, or one from before ADMIN_PASSWORD changed, counts for nothing.
   const [id, exp] = cookieValue(signIn.set, '__Host-host-device').split('.');
   assert.equal(await adminDoor(venue, ADMIN, `__Host-host-device=${id}.${exp}.AAAAAAAA`), 'limited');
-  globalThis.testEnv.ADMIN_PASSWORD = 'throwaway-admin-password-two';
+  globalThis.testEnv.ADMIN_PASSWORD = NEW_ADMIN;
   assert.equal(await auth.adminTry(post('203.0.113.223', mark)).then((t) => t.allowed), true, 'a new password starts fresh counts');
   for (let i = 0; i < auth.ADMIN_PER_VISITOR; i++) await adminDoor('203.0.113.224', 'nope', mark);
-  assert.equal(await adminDoor('203.0.113.224', 'throwaway-admin-password-two', mark), 'limited', 'the old mark is only an ordinary visitor now');
+  assert.equal(await adminDoor('203.0.113.224', NEW_ADMIN, mark), 'limited', 'the old mark is only an ordinary visitor now');
 });
 
 test('removing shared-password replies gives their places back, and a new guest password starts the counts fresh', async () => {
@@ -202,7 +200,7 @@ test('removing shared-password replies gives their places back, and a new guest 
   // Full again, and the hosts change the guest password instead.
   sqlite().prepare('UPDATE attempts SET count = ? WHERE bucket = ? AND day = ?').run(auth.OPEN_REPLIES_ALL_PER_DAY, all, day);
   assert.equal((await auth.openReplyTry(post('192.0.2.231', guest))).allowed, false);
-  globalThis.testEnv.GUEST_PASSWORD = 'copper kettle meadow';
+  globalThis.testEnv.GUEST_PASSWORD = NEW_GUEST;
   assert.equal((await auth.openReplyTry(post('192.0.2.231', `__Host-site=${await cookieFor('guest')}`))).allowed, true);
 });
 

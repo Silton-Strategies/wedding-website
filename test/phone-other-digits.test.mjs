@@ -3,13 +3,14 @@
 // who replies again with the number written either way is counted once. A number too short to call gets a
 // message that fits countries without area codes too. Runs on this site's own config with one public event
 // open to replies (support/config-shapes.mjs).
-import { register } from 'node:module';
+import { useConfigShape } from './support/config-fixture.mjs';
 import './support/astro-hooks.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeD1 } from './support/d1.mjs';
+import { GUEST } from './support/passwords.mjs';
 
-register('./support/config-fixture.mjs', import.meta.url, { data: { shape: 'open-rsvp' } });
+useConfigShape('open-rsvp');
 const { experimental_AstroContainer } = await import('astro/container');
 const { ensureSchema } = await import('../src/lib/db.ts');
 const { saveOpenReply } = await import('../src/lib/rsvp.ts');
@@ -34,7 +35,7 @@ test('digits in Arabic, Persian or another script read as the same number', () =
 });
 
 test('the shared-password form takes a phone typed in Arabic digits, and a short one gets the plain message', async () => {
-  globalThis.testEnv = { DB: fakeD1(), DEMO_MODE: 'false', GUEST_PASSWORD: 'paper lantern garden' };
+  globalThis.testEnv = { DB: fakeD1(), DEMO_MODE: 'false', GUEST_PASSWORD: GUEST };
   await ensureSchema();
   const form = (phone) => { const f = new FormData(); for (const [k, v] of Object.entries({ attending: 'yes', name: 'Rana Example', phone, adults: '1' })) f.set(k, v); return f; };
   assert.deepEqual((await saveOpenReply(form(arabic(number)), false)).missing, []);

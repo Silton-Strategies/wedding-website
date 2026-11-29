@@ -13,10 +13,10 @@
 // a commit nobody else can see. The commit is made as the kit, not as the person running this, because
 // gh-pages is public and Git would otherwise put their own name, email and time zone on it.
 import { spawnSync } from 'node:child_process';
-import { lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { PREVIEW_CSP, PREVIEW_SOURCE, stillActive } from './build-preview.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -146,7 +146,17 @@ export function publish(dir, repo = root) {
   }
 }
 
-if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+// Node runs a script from its real place on disk, so in a folder reached through a link (like macOS's /var,
+// which is /private/var) this file's own address differs from the path it was started with. Both are
+// compared as real paths, or the script would quietly do nothing when run from such a folder.
+const startedHere = () => {
+  try {
+    return Boolean(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+};
+if (startedHere()) {
   try {
     const args = process.argv.slice(2);
     if (args.length !== 1 || args[0].startsWith('-')) throw new Error('Usage: node scripts/publish-preview.mjs <preview-folder>, like node scripts/publish-preview.mjs static-preview');

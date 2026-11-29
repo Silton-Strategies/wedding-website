@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeD1 } from './support/d1.mjs';
 import { theEvent, literal } from './support/event-words.mjs';
+import { GUEST } from './support/passwords.mjs';
 
 const { experimental_AstroContainer } = await import('astro/container');
 const { default: config } = await import('../event.config.ts');
@@ -26,7 +27,7 @@ const guest = { r: 'guest', v: 'x', exp: later };
 const text = (html) => html.replace(/<[^>]+>/g, ' ').replace(/&#39;|&rsquo;/g, '’').replace(/&amp;/g, '&').replace(/\s+/g, ' ');
 
 async function site() {
-  globalThis.testEnv = { DB: fakeD1(), DEMO_MODE: 'false', GUEST_PASSWORD: 'paper lantern garden' };
+  globalThis.testEnv = { DB: fakeD1(), DEMO_MODE: 'false', GUEST_PASSWORD: GUEST };
   await ensureSchema();
 }
 async function render(name, { session = null, path = '/', method = 'GET', form, cookie } = {}) {

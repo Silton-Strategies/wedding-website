@@ -52,6 +52,19 @@ test('Remove on a shared-password reply asks on the page first, and only the ans
   assert.match(text(late.html), /That reply was already removed\./);
 });
 
+test('Removing a guest’s newest shared-password reply says the older one it replaced counts again', async () => {
+  await site();
+  const add = (id, attending, adults, at) => sqlite().prepare('INSERT INTO open_replies (id, name, email, attending, adults, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(id, 'Pat Lee', 'pat@example.com', attending, adults, at);
+  add('old', 1, 4, '2026-01-01 10:00:00');
+  add('new', 0, 0, '2026-01-02 10:00:00');
+  const newest = await render('admin/index', { path: '/admin/', form: { action: 'open-remove-check', open_id: 'new' } });
+  assert.match(text(newest.html), /It replaced an older reply, which counts again in its place: Pat Lee’s reply from [^(]+\(yes for 4\)/);
+  const older = await render('admin/index', { path: '/admin/', form: { action: 'open-remove-check', open_id: 'old' } });
+  assert.doesNotMatch(text(older.html), /counts again/);
+  const since = await render('admin/index', { path: '/admin/', form: { action: 'open-since-check', since: '2026-01-02T00:00' } });
+  assert.match(text(since.html), /which counts again once they’re gone: Pat Lee’s reply from [^(]+\(yes for 4\)/);
+});
+
 test('Sign everyone out asks on the page first, and only the answer signs anyone out', async () => {
   await site();
   const key = () => sqlite().prepare("SELECT value FROM settings WHERE key = 'signing_key'").get()?.value ?? null;

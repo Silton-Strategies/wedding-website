@@ -10,7 +10,10 @@ export interface SiteEnv {
   GUEST_PASSWORD?: string;
   /** The hosts' own password for the admin pages. At least 16 characters. Never the same as the guest password. */
   ADMIN_PASSWORD?: string;
-  /** A livestream link (Zoom, YouTube or similar), shown only to signed-in guests. Must start with https://. */
+  /**
+   * A livestream link (Zoom, YouTube or similar). Every signed-in guest who can see the streamed event or
+   * page sees it, which on a public event is everyone with the guest password. Must start with https://.
+   */
   LIVESTREAM_LINK?: string;
   /** Extra words beside the livestream link, like a meeting ID. */
   LIVESTREAM_NOTE?: string;
@@ -42,7 +45,13 @@ export const isDemo = () => env.DEMO_MODE === 'true';
 export const DEMO_PASSWORDS = { guest: 'welcome', admin: 'demo-admin-password' } as const;
 /** The sample values in .dev.vars.example. They are printed in the kit's public repositories too. */
 export const EXAMPLE_PASSWORDS = { guest: 'pick-a-guest-password', admin: 'pick-a-long-admin-password' } as const;
-const PUBLISHED = [...Object.values(DEMO_PASSWORDS), ...Object.values(EXAMPLE_PASSWORDS)];
+/**
+ * The example guest passwords the guides show. A host or their assistant may copy one as it is, and a
+ * stranger who finds a site made with the kit can try them, so they open nothing either.
+ * test/published-passwords.test.mjs fails if the guides show an example that isn't listed here.
+ */
+export const GUIDE_PASSWORDS = ['maple river lantern', 'blue kite orchard sunday'] as const;
+const PUBLISHED = [...Object.values(DEMO_PASSWORDS), ...Object.values(EXAMPLE_PASSWORDS), ...GUIDE_PASSWORDS].map(normalizePassword);
 const told = new Set<string>();
 
 /**
@@ -55,7 +64,7 @@ export function normalizePassword(s: string): string {
 }
 
 /**
- * Everyone can read the demo's and the example file's passwords, so a real site treats them as not set.
+ * Everyone can read the demo's, the example file's and the guides' passwords, so a real site treats them as not set.
  * They are compared the way the guest door compares a typed password, so a sample pasted with a phone's
  * dashes in place of its hyphens is still caught, since the door would let in anyone typing the hyphens.
  */
@@ -63,7 +72,7 @@ const notPublished = (name: string, pw: string | undefined) => {
   if (!pw || !PUBLISHED.includes(normalizePassword(pw))) return pw;
   if (!told.has(name)) {
     told.add(name);
-    console.error(`${name} is a sample password from the kit (the demo's, or the one in .dev.vars.example), and anyone can read those, so the site treats it as not set. Set ${name} to a password of your own (guides/01-setup.md).`);
+    console.error(`${name} is a sample password from the kit (the demo's, the one in .dev.vars.example, or an example from the guides), and anyone can read those, so the site treats it as not set. Set ${name} to a password of your own (guides/01-setup.md).`);
   }
   return undefined;
 };

@@ -100,8 +100,24 @@ export function pageSwitchProblems(slug: string, head: string): string[] {
   return out;
 }
 
+/**
+ * An order: setting that isn't a plain number, like order: first or order: '2'. The menu sorts by it, so
+ * words would leave the pages in no set order, with nothing saying why.
+ */
+export function pageOrderProblems(slug: string, head: string): string[] {
+  const out: string[] = [];
+  for (const line of head.split(/\r?\n/)) {
+    const m = /^order[ \t]*:([^\n]*)$/.exec(line);
+    if (!m) continue;
+    const value = dropComment(m[1]).trim();
+    if (!value || /^-?\d+(\.\d+)?$/.test(value)) continue;
+    out.push(`content/pages/${slug}.md: order: should be a plain number with no quote marks, like order: 2, not ${value}. Lower numbers come first in the menu.`);
+  }
+  return out;
+}
+
 /** Every typing mistake in a page's settings that the check before the build stops on. */
-export const pageSettingProblems = (slug: string, head: string) => [...unquotedColonProblems(slug, head), ...pageSwitchProblems(slug, head)];
+export const pageSettingProblems = (slug: string, head: string) => [...unquotedColonProblems(slug, head), ...pageSwitchProblems(slug, head), ...pageOrderProblems(slug, head)];
 
 /**
  * Names an event slug can't take. Each event becomes a guest list column (its hyphens turned into
@@ -384,7 +400,7 @@ const CONFIG_KEYS: Record<string, string[]> = {
   '': ['sample', 'kind', 'siteName', 'doorTitle', 'showNameOnDoor', 'siteNameLines', 'hero', 'hosts', 'contact', 'placeLine', 'timeZone', 'rsvpBy', 'events', 'rsvp', 'theme', 'lang', 'doorLabel', 'guide'],
   hero: ['before', 'name', 'hebrewName', 'otherName', 'after'],
   otherName: ['text', 'lang', 'dir'],
-  rsvp: ['noteLabel', 'askChildren', 'openIntro'],
+  rsvp: ['noteLabel', 'askChildren', 'childrenHint', 'openIntro'],
   guide: ['page', 'label', 'title', 'text', 'button'],
   event: ['slug', 'title', 'label', 'date', 'time', 'endTime', 'place', 'address', 'note', 'public', 'openRsvp', 'privateAddress', 'maps', 'livestream'],
 };
@@ -425,6 +441,14 @@ export function configWarnings(c: any, pages: { slug: string; for?: unknown }[] 
     if (shown.length && shown.length < list.length) {
       const names = shown.map((s) => `"${s}"`).join(' and ');
       out.push(`content/pages/${p.slug}.md: for: names ${names}, which ${shown.length === 1 ? 'is' : 'are'} public, so everyone with the shared guest password can read this page, not only the households invited to the other events listed. To keep it to invited households, take ${names} out of the list (guides/07-pages.md).`);
+    }
+  }
+  // A private address is typed on the admin Settings page and kept in the database. One also left here is
+  // never shown, but it sits in the repository, where anyone who can read the code sees it.
+  for (const e of events) {
+    const lines = Array.isArray(e?.address) ? e.address : typeof e?.address === 'string' ? [e.address] : [];
+    if (e?.privateAddress === true && lines.some((l: unknown) => String(l ?? '').trim())) {
+      out.push(`event.config.ts: the event "${e?.slug ?? e?.title ?? '?'}" has privateAddress: true and also an address. The site never shows that address, since a private one is typed on the admin Settings page, but it is still in your code on GitHub. Delete the address lines from that event and type the address in admin Settings instead (guides/06-rsvp-and-events.md).`);
     }
   }
   return out;

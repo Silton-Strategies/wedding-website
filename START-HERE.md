@@ -120,7 +120,7 @@ In wrangler.jsonc, please set "name" to (your site name) and set the
 "database_name" in d1_databases to the same thing. Don't change anything else.
 ```
 
-Pick the name now and keep it. Changing the database name after the site is live would give it a new, empty database.
+Pick the name now and keep it. Changing it once the site is live takes several steps, and every personal link you've sent with the `workers.dev` address has the old name in it, so each one stops working until you send it again ([guide 1](guides/01-setup.md#if-something-goes-wrong), under "This site isn't ready yet"). On Path B, a new name before the `database_id` is in `wrangler.jsonc` would also give the site a new, empty database.
 
 ## Step 5. Pick a look
 
@@ -189,6 +189,8 @@ you'd otherwise have to invent.
 **Do this:** Ask your assistant to look over everything before it goes online.
 
 **You'll see:** On Path B, or in Claude Code or Codex, your assistant runs the same checks Cloudflare will run. It builds the site and checks that nothing private would be left out in the open. On Path A in a regular chat, these checks run for you on GitHub for each pull request and each change to main, and on Cloudflare each time you publish. Either way, your assistant should read the changed files and say plainly what's left. Every deploy also stops while the sample's own names and places, the placeholder photo, a visible "(Hosts: …)" note or a `sample: true` line are still in the site. Notes for you between `<!--` and `-->` are fine, because the site drops them when it's built and guests never see them. That check can't spot a sample promise that names nothing, like a dress code or a children policy, so the list in step 6 still matters. The build also stops when `guide` in `event.config.ts` points to a page that isn't there.
+
+If your assistant runs these checks on your computer, the tests need Git that the terminal can use, from git-scm.com, even on Path A, because GitHub Desktop's own Git doesn't count. Without it, the tests stop right away and say so.
 
 **Paste this to your AI assistant:**
 
@@ -264,7 +266,7 @@ Cloudflare calls this Workers Builds. A Worker is the small program that runs yo
 
 The build command builds the site and runs its checks and tests. They stop a deploy if something private would be left out in the open, if your copy is public, if the sample's made-up names are still in it, or if a test fails. The deploy command puts it online.
 
-If this is your first time using Cloudflare Workers, the dashboard may ask you to pick your free `workers.dev` name first. That name becomes part of every address, so pick something neutral, with no family names.
+If this is your first time using Cloudflare Workers, the dashboard may ask you to pick your free `workers.dev` name first. That name becomes part of every address, so pick something neutral, with no family names. If you've used Workers before, your account already has one, and it may hold your family name. Look on the **Workers & Pages** overview, under **Account details**, for **Subdomain**, and change it there before you send any links, because links already sent stop working when it changes.
 
 **You'll see:** A build log scrolling by. This first build stops before going live, with a message that only the `live` branch publishes the site. If you picked the live branch here, it lists several things to fix instead, like the site's name, the sample's text and the `database_id`. That's expected too, because live was made before your changes reached main, and 8A-3 brings them in. Go on to 8A-3.
 
@@ -284,7 +286,7 @@ What went wrong, and what should I change? Please explain in plain words.
 
 1. In the Cloudflare dashboard, open **Workers & Pages**, then your new Worker, then **Settings**, **Build**, **Branch control**.
 2. Set the **production branch** to `live`. Make sure **Enable Preview Builds** is unchecked. Save.
-3. Publish: on your repository's page on GitHub, open **Pull requests**, select **New pull request**, set **base** to `live` and **compare** to `main`, then select **Create pull request** and **Merge pull request**. Use that button as it is, which makes a merge commit. Don't pick **Squash and merge** or **Rebase and merge** from its menu, because then the next publish shows old changes again or stops with a conflict. Or ask your assistant to do it.
+3. Publish: on your repository's page on GitHub, open **Pull requests**, select **New pull request**, set **base** to `live` and **compare** to `main`, then select **Create pull request**. Wait a few minutes for its check to finish with a green check, then select **Merge pull request**. A red X means something is wrong, so don't merge then, and paste the error to your assistant. Use that button as it is, which makes a merge commit. Don't pick **Squash and merge** or **Rebase and merge** from its menu, because then the next publish shows old changes again or stops with a conflict. Or ask your assistant to do it.
 
 **You'll see:** A new build in Cloudflare. After a few minutes, it says the deploy succeeded and shows your site's address. If you changed the deploy command to `npx wrangler versions upload`, it says it uploaded a version instead, and you deploy that version from the Worker's **Deployments** tab. Your site shows a sign-in box, but no password works until step 9. That's expected. If the build fails, copy the last 20 lines of the log and paste them to your assistant.
 
@@ -295,8 +297,8 @@ What went wrong, and what should I change? Please explain in plain words.
 ```text
 Please publish my site: show me in plain words what changed on main since
 the last publish, then ask me before you merge main into the live branch.
-Merge it the way a pull request would. Never commit to live directly or
-force-push it.
+Merge it with a pull request into live, and only once GitHub's check on
+that pull request has passed. Never commit to live directly or force-push it.
 ```
 
 The green check on GitHub tests your files, not your Cloudflare settings. Look in the dashboard yourself: the Worker's name, its database, the build command, the two secrets in step 9, that the production branch is `live`, and that preview builds are off.
@@ -309,7 +311,7 @@ Now skip ahead to step 9.
 
 **Do this:**
 
-1. Install **Node.js** from nodejs.org, version 24 or the newest one marked LTS, which means long-term support. It's the engine that builds the site. The kit is tested on both, and Cloudflare's builds use 24.
+1. Install **Node.js** from nodejs.org, version 24 or the newest one marked LTS, which means long-term support. It's the engine that builds the site. The kit is tested on both, and Cloudflare's builds use 24. On a Windows computer with an ARM processor (Windows **Settings**, **System**, **About** says "ARM-based processor"), pick the **x64** installer, not ARM64. The local test site in **Optional: try it on your computer first** below has no ARM64 version for Windows. If you already have the ARM64 Node, `npm run deploy` should still work, but skip that local tryout.
 2. Install **Git** from git-scm.com, and take the choices the installer suggests. The deploy uses it to check that your folder matches your copy on GitHub. GitHub Desktop has a Git of its own, but a terminal can't use that one, so install Git even if you use GitHub Desktop. Claude Code and Codex usually have it already. On a Mac, if the deploy later says Git is installed but can't run, run `xcode-select --install`, which adds the Apple tools Git needs.
 3. Get your copy onto your computer. Claude Code and Codex do this for you. Otherwise, use GitHub Desktop: on your repository's page, select the green **Code** button, then **Open with GitHub Desktop**. Don't choose **Download ZIP**. A ZIP copy isn't connected to GitHub, so nothing you change in it is saved there, and the deploy refuses it.
 4. Open a terminal in the folder, or ask your assistant to run these for you. In GitHub Desktop, open the **Repository** menu, then **Open in Command Prompt** on Windows or **Open in Terminal** on a Mac.
@@ -327,7 +329,7 @@ Now skip ahead to step 9.
 
    That login lets your computer, and any assistant working on it, reach everything in your Cloudflare account, including the guest list. When setup is done, run `npx wrangler logout`, and log in again only when you publish.
 
-**You'll see:** The first `npm run deploy` creates your database by itself, using the database name from step 4, and prints your site's address. When you run it in your own terminal, it also writes the new database's id into `wrangler.jsonc`. When your AI assistant runs it, the id usually isn't written, because Wrangler only does that in a terminal where you can answer it. Your assistant then finds the id with `npx wrangler d1 info (your site name) --json`, or in the list from `npx wrangler d1 list`, and pastes it in as `database_id`. The database already exists, so it never needs a new one. If this is your first time using Cloudflare Workers, it may ask you to pick your free `workers.dev` name first. Your site shows a sign-in box, but no password works until step 9. That's expected.
+**You'll see:** The first `npm run deploy` creates your database by itself, using the database name from step 4, and prints your site's address. When you run it in your own terminal, it also writes the new database's id into `wrangler.jsonc`. When your AI assistant runs it, the id usually isn't written, because Wrangler only does that in a terminal where you can answer it. Your assistant then finds the id with `npx wrangler d1 info (your site name) --json`, or in the list from `npx wrangler d1 list`, and pastes it in as `database_id`. The database already exists, so it never needs a new one. If this is your first time using Cloudflare Workers, it may ask you to pick your free `workers.dev` name first. That name becomes part of every address, so leave out family names. If you've used Workers before, check the one your account already has on the dashboard's **Workers & Pages** overview, under **Account details**, **Subdomain**, and change it before you send any links. Your site shows a sign-in box, but no password works until step 9. That's expected.
 
 **Keep that id.** Save the changed `wrangler.jsonc` to GitHub (in GitHub Desktop, commit it to main, then select **Push origin**), so every later deploy uses the same database and no replies are lost. It also lets you switch to Path A later.
 
@@ -485,12 +487,13 @@ Your site is live, tested and on its way to your guests.
   (paste the kit's address, the GitHub page you started from)
   My copy's version is the "version" in its package.json. Please find the
   kit's newest release on its GitHub Releases page, and use the kit's files
-  as they are in that release, not its main branch. Read its CHANGELOG.md
-  from the newest entry back to my version, starting with any security
-  fixes and anything I need to do myself. Then compare my copy with that
-  release and list, in
-  plain words, what changed in each file that the kit's AGENTS.md, under
-  "Updating from the kit", says an update may change. Follow that list
+  as they are in that release, not its main branch. If the kit has no
+  release yet, stop and tell me. Don't read its main branch instead. Read
+  its CHANGELOG.md from the newest entry back to my version, starting with
+  any security fixes and anything I need to do myself. Then compare my
+  copy with that release and list, in plain words, what changed in each
+  file that the kit's AGENTS.md, under "Updating from the kit", says an
+  update may change. Follow that list
   exactly: copy only what it says to copy, show me wrangler.jsonc line by
   line, and never touch my event.config.ts, content or the database. Keep
   anything I added myself, like my own theme. Ask me before you copy

@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { holdClock } from './support/clock.mjs';
 import { fakeD1 } from './support/d1.mjs';
+import { GUEST, NEW_GUEST } from './support/passwords.mjs';
 
 const { experimental_AstroContainer } = await import('astro/container');
 const { ensureSchema } = await import('../src/lib/db.ts');
@@ -22,9 +23,8 @@ const admin = { r: 'admin', v: 'x', exp: now + 3600_000 };
 const sqlite = () => globalThis.testEnv.DB.sqlite;
 const source = (path) => readFileSync(new URL(`../src/${path}`, import.meta.url), 'utf8');
 
-// Throwaway passwords made up for these tests.
-const OLD = 'paper lantern garden';
-const NEW = 'copper kettle meadow';
+const OLD = GUEST;
+const NEW = NEW_GUEST;
 
 async function site() {
   globalThis.testEnv = { DB: fakeD1(), DEMO_MODE: 'false', GUEST_PASSWORD: OLD };

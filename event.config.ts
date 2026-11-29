@@ -69,7 +69,7 @@ export default {
       // the reception alone see it without the ceremony, so its label, this note and content/pages/schedule.md
       // never refer back to it.
       maps: false,
-      note: 'Cocktails on the lawn, then dinner and dancing in the mill barn.',
+      note: 'Drinks on the lawn, then dinner and dancing in the mill barn.',
     },
     {
       slug: 'farewell-brunch',

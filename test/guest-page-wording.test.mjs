@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fakeD1 } from './support/d1.mjs';
 import { literal, asHtml } from './support/event-words.mjs';
+import { GUEST } from './support/passwords.mjs';
 
 const { experimental_AstroContainer } = await import('astro/container');
 const { default: config } = await import('../event.config.ts');
@@ -19,8 +20,6 @@ const { reachFor, checkContact, CONTACT_KEY } = await import('../src/lib/contact
 const { theEvent } = await import('../src/components/event-title.ts');
 const container = await experimental_AstroContainer.create();
 
-// A throwaway password made up for these tests.
-const GUEST = 'quiet harbor lamp';
 const slugs = config.events.map((e) => e.slug);
 const col = (s) => s.replace(/-/g, '_');
 const header = ['household_id', 'person_id', 'household_name', 'first', 'last', 'adult_or_child', 'plus_ones_allowed', 'family_size', 'children', ...slugs.map(col)].join(',');
@@ -82,7 +81,8 @@ test('Settings keeps how guests can reach the hosts in the database, refuses any
 test('signed-in guests see the hosts’ email as a link wherever they are told to get in touch, and nobody signed out does', async () => {
   await site();
   await importGuests([header, row('H1', 'H1-1', '', 'Quinn', 'Tester', 'adult', 0, '', '', ...all)].join('\n'), 'https://x.test');
-  const link = /get in touch with [^<]*at <a href="mailto:dana@example\.com">dana@example\.com<\/a>/;
+  // The address sits in a span that lets a long one break on a phone (test/contact-reflow.test.mjs).
+  const link = /get in touch with [^<]*at <span class="reach-detail[^"]*"><a href="mailto:dana@example\.com"[^>]*>dana@example\.com<\/a><\/span>/;
 
   // With nothing saved, the sentences still end with the names alone.
   await setSetting('rsvp_closed', '1');
@@ -105,7 +105,7 @@ test('a saved contact that isn’t an email or phone shows as plain, escaped tex
   await setSetting(CONTACT_KEY, '<b onclick="x()">Dana</b>');
   const { html } = await render('index', { session: household('H1') });
   assert.doesNotMatch(html, /<b onclick/);
-  assert.match(html, /at &lt;b onclick=/);
+  assert.match(html, /at <span class="reach-detail[^"]*">&lt;b onclick=/);
   assert.doesNotMatch(html, /href="(mailto|tel|javascript):[^"]*Dana/);
 });
 

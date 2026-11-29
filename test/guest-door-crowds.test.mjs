@@ -7,16 +7,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeD1 } from './support/d1.mjs';
+import { ADMIN, GUEST } from './support/passwords.mjs';
 
 const { ensureSchema } = await import('../src/lib/db.ts');
 const auth = await import('../src/lib/auth.ts');
 const { guestPassword } = await import('../src/lib/env.ts');
 
-// Throwaway password made up for these tests.
-const GUEST = 'paper lantern garden';
 
 async function site() {
-  globalThis.testEnv = { DB: fakeD1(), DEMO_MODE: 'false', GUEST_PASSWORD: GUEST, ADMIN_PASSWORD: 'throwaway-admin-password-one' };
+  globalThis.testEnv = { DB: fakeD1(), DEMO_MODE: 'false', GUEST_PASSWORD: GUEST, ADMIN_PASSWORD: ADMIN };
   await ensureSchema();
 }
 const sqlite = () => globalThis.testEnv.DB.sqlite;
@@ -41,7 +40,7 @@ async function guestDoor(ip, typed) {
   if (await auth.passwordMatches(typed, guestPassword(), 'guest')) {
     await attempt.giveBack();
     // As src/pages/sign-in.astro: the right password still waits for a place among the day's sign-ins.
-    return (await auth.guestSignedIn(req)) ? 'in' : 'limited';
+    return (await auth.guestSignedIn(req, attempt)) ? 'in' : 'limited';
   }
   await attempt.wrongPassword?.();
   return 'wrong';
@@ -60,7 +59,7 @@ test('a crowd that mistypes once and then gets the password right never fills th
   // Guests arriving one after another, each on a phone of its own, many on one carrier's IPv6 /48.
   for (let n = 0; n < 60; n++) {
     const phone = n % 2 ? `198.51.100.${n}` : `2001:db8:77:${n.toString(16)}::1`;
-    assert.equal(await guestDoor(phone, 'paper lantern gardn'), 'wrong', `phone ${n}'s typo`);
+    assert.equal(await guestDoor(phone, GUEST.slice(0, -1)), 'wrong', `phone ${n}'s typo`);
     assert.equal(await guestDoor(phone, GUEST), 'in', `phone ${n}`);
   }
   assert.equal(await sharedCount(), 0);

@@ -19,7 +19,7 @@
 // commit on the gh-pages branch. --allow-uncommitted builds anyway, for a look on this computer only, and
 // publish-preview.mjs then turns the preview down.
 import { spawn, spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -613,7 +613,17 @@ async function main() {
   }
 }
 
-if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+// Node runs a script from its real place on disk, so in a folder reached through a link (like macOS's /var,
+// which is /private/var) this file's own address differs from the path it was started with. Both are
+// compared as real paths, or the script would quietly do nothing when run from such a folder.
+const startedHere = () => {
+  try {
+    return Boolean(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+};
+if (startedHere()) {
   main().catch((err) => {
     stopAll();
     console.error(err?.message ?? err);

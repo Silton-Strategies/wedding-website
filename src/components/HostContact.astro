@@ -9,4 +9,10 @@ import type { Reach } from '../lib/contact';
 interface Props { reach?: Reach | null }
 const { reach } = Astro.props;
 ---
-{site.contact}{reach && <>{' at '}{reach.href ? <a href={reach.href}>{reach.text}</a> : reach.text}</>}
+{site.contact}{reach && <>{' at '}<span class="reach-detail">{reach.href ? <a href={reach.href}>{reach.text}</a> : reach.text}</span></>}
+
+<style>
+  /* An email address has no spaces, so a long one would push the page sideways on a phone, and in the door's
+     narrow frame push the whole frame off screen. It breaks only when it can't fit the line. */
+  .reach-detail { overflow-wrap: anywhere; }
+</style>

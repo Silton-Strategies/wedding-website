@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fakeD1 } from './support/d1.mjs';
 import config from '../event.config.ts';
+import { ADMIN, NEW_GUEST } from './support/passwords.mjs';
 
 const { validateConfig, readPageKeys } = await import('../src/lib/validate.ts');
 const { guestPassword, adminPassword, EXAMPLE_PASSWORDS } = await import('../src/lib/env.ts');
@@ -40,8 +41,8 @@ test('the sample passwords in .dev.vars.example never open a real site, in any s
   globalThis.testEnv = { DB: fakeD1(), DEMO_MODE: 'false', GUEST_PASSWORD: 'Pick-A-Guest-Password ', ADMIN_PASSWORD: EXAMPLE_PASSWORDS.admin };
   assert.equal(guestPassword(), undefined);
   assert.equal(adminPassword(), undefined);
-  globalThis.testEnv = { DB: fakeD1(), DEMO_MODE: 'false', GUEST_PASSWORD: 'copper kettle', ADMIN_PASSWORD: 'throwaway-admin-password' };
-  assert.equal(guestPassword(), 'copper kettle');
+  globalThis.testEnv = { DB: fakeD1(), DEMO_MODE: 'false', GUEST_PASSWORD: NEW_GUEST, ADMIN_PASSWORD: ADMIN };
+  assert.equal(guestPassword(), NEW_GUEST);
 });
 
 test('a new database is stamped with the current schema version, and an older one is left to upgrade', async () => {

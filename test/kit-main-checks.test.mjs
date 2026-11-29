@@ -1,7 +1,7 @@
 // A new site is copied from the kit's main as it is, so a merge that breaks main must show a red X there,
 // while a family's private copy skips the check on its own merges to save its free minutes. These fail if
-// the kit's main stops being checked after a merge, if a family's copy starts checking its merges again, or
-// if the time limit no longer fits a run.
+// the kit's main stops being checked after a merge, if a family's copy starts checking its merges again or
+// spends minutes on the weekly run, or if the time limit no longer fits a run.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -34,6 +34,15 @@ test('a merge into main is checked in the kit\'s own repositories, and skipped i
   assert.equal(evaluate(yml.jobs.check.if, { repository: family, ...merge }), false);
   assert.equal(evaluate(yml.jobs.check.if, { repository: family, message: 'Fix a page' }), true);
   assert.equal(evaluate(yml.jobs.check.if, { repository: family, event: 'pull_request', ...merge }), true);
+});
+
+test('the weekly run checks the kit\'s own repositories, and every job skips it in a family\'s copy', () => {
+  assert.ok(yml.on.schedule?.length, 'the check has a schedule');
+  for (const repository of KITS) assert.equal(evaluate(yml.jobs.check.if, { repository, event: 'schedule' }), true, repository);
+  const family = 'example-family/spring-party';
+  for (const [name, job] of Object.entries(yml.jobs)) {
+    assert.equal(evaluate(job.if, { repository: family, event: 'schedule' }), false, name);
+  }
 });
 
 test('the check job\'s time limit leaves a family\'s single run room, and fits the kit\'s longer run', () => {

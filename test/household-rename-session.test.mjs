@@ -5,12 +5,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeD1 } from './support/d1.mjs';
+import { ADMIN, GUEST } from './support/passwords.mjs';
 
 const { ensureSchema, db } = await import('../src/lib/db.ts');
 const auth = await import('../src/lib/auth.ts');
 
 async function site() {
-  globalThis.testEnv = { DB: fakeD1(), DEMO_MODE: 'false', GUEST_PASSWORD: 'paper lantern garden', ADMIN_PASSWORD: 'throwaway-admin-password-one' };
+  globalThis.testEnv = { DB: fakeD1(), DEMO_MODE: 'false', GUEST_PASSWORD: GUEST, ADMIN_PASSWORD: ADMIN };
   await ensureSchema();
 }
 

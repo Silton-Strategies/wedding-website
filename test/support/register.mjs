@@ -1,4 +1,4 @@
-import { register } from 'node:module';
+import { registerHooks } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
 // Cloudflare's build sets these, and hosts may set the deploy checks' own variables there too, so a build
@@ -39,4 +39,7 @@ if (process.env.TEST_NOW) {
   });
 }
 
-register('./hooks.mjs', import.meta.url);
+// The hooks run in each process's own thread. Every Node the kit supports has registerHooks, and the older
+// module.register() prints a deprecation warning on newer Nodes, into output that tests and hosts read.
+const { resolve, load } = await import('./hooks.mjs');
+registerHooks({ resolve, load });

@@ -153,6 +153,8 @@ const loud = [];
 // A link to a page that was renamed or deleted, like [gifts](/gifts/) once gifts.md is gone, shows guests
 // the page-not-found page. The site's own addresses, like /rsvp/, and the files in public/ are fine.
 const ownPaths = new Set([...pages.map((p) => p.slug), ...RESERVED_PAGES, ...(existsSync(join(root, 'public')) ? readdirSync(join(root, 'public')) : [])]);
+/** The pages another page links to, so a page left off the menu can still be found. */
+const linkedPages = new Set();
 for (const [f, text] of Object.entries(pageText)) {
   const body = visibleText(text.replace(/^\uFEFF?(?:\s*\n)?---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/, ''));
   const links = [...body.matchAll(/\]\(\s*<?(\/[^\s)>]*)/g), ...body.matchAll(/href\s*=\s*["'](\/[^"']*)/g), ...body.matchAll(/^[ \t]*\[[^\]]+\]:[ \t]*<?(\/\S*?)>?(?:[ \t]|$)/gm)].map((m) => m[1]);
@@ -164,9 +166,17 @@ for (const [f, text] of Object.entries(pageText)) {
     } catch {
       // Kept as written.
     }
+    if (first && `content/pages/${first}.md` !== f) linkedPages.add(first);
     if (!first || ownPaths.has(first)) continue;
     problems.push(`${f}: the link to ${link} leads to a page that isn't there, because content/pages has no ${first}.md. ${pages.length ? `The pages are: ${pages.map((p) => `/${p.slug}/`).join(', ')}. ` : ''}Change the link to one of them, or remove it (guides/07-pages.md).`);
   }
+}
+
+// A page with no menu: line is built, but the menu has no link to it. One that no other page links to, and that
+// isn't the home page's guide button, can't be found by any guest.
+for (const p of pages) {
+  if (p.keys.includes('menu') || linkedPages.has(p.slug) || config?.guide?.page === p.slug) continue;
+  warnings.push(`content/pages/${p.slug}.md has no menu: line, so the menu has no link to it, and no other page links to it, so guests can't find it. Add a line like menu: ${p.title && p.title.length <= 20 ? p.title : 'Travel'} at its top, or link to /${p.slug}/ from another page (guides/07-pages.md).`);
 }
 
 // A photo line pointing at a missing file, or at a kind of file the site doesn't serve, like a phone's .heic,
@@ -360,7 +370,10 @@ if (deploying && !ci) {
     }
   }
   const onMain = branch === 'main';
-  if (branch !== undefined && !onMain) stop(`This folder is on the branch "${branch}", not main. A deploy publishes whatever is in this folder, so only main goes live. Merge your change into main, then switch to main (\`git switch main\`, or the Current branch menu in GitHub Desktop) and deploy again.`, `This folder is on the branch "${branch}", not main`);
+  // The staging branch publishes only through Cloudflare's staging Worker and never goes into main, so it
+  // isn't told to merge into main.
+  if (branch === STAGING_BRANCH) stop(`This folder is on the ${STAGING_BRANCH} branch. That branch publishes only through Cloudflare's staging Worker, and it is never merged into main or ${LIVE_BRANCH} (guides/01-setup.md, "Optional: a staging site to look at changes first"). To publish your site from this computer, switch to main (\`git switch main\`, or the Current branch menu in GitHub Desktop) and deploy again.`, `This folder is on the ${STAGING_BRANCH} branch, not main`);
+  else if (branch !== undefined && !onMain) stop(`This folder is on the branch "${branch}", not main. A deploy publishes whatever is in this folder, so only main goes live. Merge your change into main, then switch to main (\`git switch main\`, or the Current branch menu in GitHub Desktop) and deploy again.`, `This folder is on the branch "${branch}", not main`);
   // A bare `npx wrangler deploy` publishes the last build, which may have been made on another branch or
   // before changes were undone, so the folder passing these checks says nothing about what goes live.
   // npm run deploy always builds fresh, so it is the way past, and no variable is.
@@ -384,6 +397,7 @@ if (deploying && !ci) {
       if (behind.behind && onMain) problems.push(`GitHub's main has ${n} change${s} that this folder doesn't have yet, like one merged on GitHub's website. A deploy now would put the older version back online. Run git pull, or select Pull origin in GitHub Desktop, then deploy again.`);
       else if (behind.behind) problems.push(`GitHub's main has ${n} change${s} that this folder's branch "${branch}" doesn't have yet, like one merged on GitHub's website. A deploy now would put the older version back online. Bring ${n === 1 ? 'it' : 'them'} into this branch with git merge origin/main, or in GitHub Desktop with Branch, Update from main, then deploy again.`);
       else if (behind.ahead && onMain) problems.push(`This folder has ${n} commit${s} on main that ${n === 1 ? "isn't" : "aren't"} on GitHub yet. Push ${n === 1 ? 'it' : 'them'} first with git push, or Push origin in GitHub Desktop, so GitHub holds what goes live, then deploy again.`);
+      else if (behind.ahead && branch === STAGING_BRANCH) problems.push(`This folder's ${STAGING_BRANCH} branch has ${n} commit${s} that ${n === 1 ? "isn't" : "aren't"} on GitHub's main, as the ${STAGING_BRANCH} branch always does. It is never merged into main, and it publishes only through Cloudflare's staging Worker. To publish your site, switch to main, pull and deploy from there.`);
       else if (behind.ahead) problems.push(`This folder's branch "${branch}" has ${n} commit${s} that ${n === 1 ? "isn't" : "aren't"} on GitHub's main. Only what main holds goes live, so merge ${n === 1 ? 'it' : 'them'} into main first, then switch to main, pull and deploy from there.`);
     }
   }
@@ -402,13 +416,33 @@ if (ci) {
   // A file that couldn't be read says nothing about its id or name, and its own problem above comes first.
   if (read && !dbId) problems.push(`${file}: add the "database_id" of your D1 database before connecting GitHub deploys (START-HERE.md, step 8A-1).`);
 
+  // Cloudflare may skip the step Wrangler runs before it publishes, which is where a build with no tests run
+  // on it is otherwise stopped, so the build checks the command it was started by. Only a real Workers Builds
+  // run, which always names its build, is checked, and a command that can't be read is left to that step and
+  // to the build's own lock (scripts/site-name.mjs).
+  if (process.env.WORKERS_CI_BUILD_UUID && !summary) {
+    const { testsFollowBuild } = await import('./build-command.mjs');
+    const seen = testsFollowBuild();
+    if (seen.follow === false) {
+      const typed = seen.command.trim().replace(/\s+/g, ' ');
+      problems.push(`Nothing was published, because this build's command (${typed.length > 80 ? `${typed.slice(0, 77)}...` : typed}) doesn't run the kit's tests after the build, so a change that breaks the site could go live. In the Cloudflare dashboard, open Workers & Pages, then your Worker, then Settings, Build, and set the Build command to npm run build && npm test. Then build again (START-HERE.md, step 8A-2).`);
+    }
+  }
+
   // Workers Builds deploys every push to its production branch without waiting for any other check,
   // and a free private repository can't protect a branch. So main never publishes: only a deliberate
   // push or merge to the live branch does, and a build for any other branch stops here.
   const branch = process.env.WORKERS_CI_BRANCH;
+  // Workers Builds deploys under the Worker name typed in the dashboard, whatever wrangler.jsonc says.
+  const override = process.env.WRANGLER_CI_OVERRIDE_NAME;
+  // A new staging Worker's first build runs on main, before its production branch can be set to staging, so
+  // it is told that one thing, and not to rename itself to the live site's name or to change main's names.
+  const stagingWorker = STAGING_SUFFIX.test(override ?? '');
   // A staging Worker is a second Worker with its own empty database, so its own branch may publish it.
-  const staging = branch === STAGING_BRANCH && STAGING_SUFFIX.test(name ?? '');
-  if (!branch && process.env.ALLOW_UNKNOWN_BRANCH === '1') warnings.push(`Cloudflare didn't say which branch this build is for, so the check that only the ${LIVE_BRANCH} branch publishes was skipped, because ALLOW_UNKNOWN_BRANCH is 1.`);
+  const staging = branch === STAGING_BRANCH && (STAGING_SUFFIX.test(name ?? '') || stagingWorker);
+  const stagingSection = 'guides/01-setup.md, "Optional: a staging site to look at changes first"';
+  if (branch && branch !== STAGING_BRANCH && stagingWorker) problems.push(`This build is for the staging Worker "${override}", but Cloudflare built the branch "${branch}" for it, so nothing was put online. A staging Worker publishes only the ${STAGING_BRANCH} branch, and its first build always stops here, because Cloudflare builds main before the branch can be set. In the Cloudflare dashboard, open Workers & Pages, then ${override}, then Settings, Build, Branch control. Set the production branch to ${STAGING_BRANCH}, leave Enable Preview Builds unchecked, and build again. Keep the Worker's name as it is, and leave ${file} on ${branch} unchanged (${stagingSection}).`);
+  else if (!branch && process.env.ALLOW_UNKNOWN_BRANCH === '1') warnings.push(`Cloudflare didn't say which branch this build is for, so the check that only the ${LIVE_BRANCH} branch publishes was skipped, because ALLOW_UNKNOWN_BRANCH is 1.`);
   else if (!branch) problems.push(`Nothing was published, because Cloudflare didn't say which branch this build is for, so there is no way to tell whether it's the ${LIVE_BRANCH} branch. Check under your Worker's Settings, Build, Branch control that the production branch is ${LIVE_BRANCH}, then try the build again. If it keeps stopping and you're sure this build is for ${LIVE_BRANCH}, set the variable ALLOW_UNKNOWN_BRANCH to 1 under your Worker's Settings, Build, Variables and secrets (guides/01-setup.md).`);
   else if (branch !== LIVE_BRANCH && !staging) problems.push(`This build is for the branch "${branch}". Only the "${LIVE_BRANCH}" branch publishes the site, so nothing was put online. In the Cloudflare dashboard, open Workers & Pages, then your Worker, then Settings, Build, Branch control. Set the production branch to ${LIVE_BRANCH} and leave Enable Preview Builds unchecked. To publish, merge main into ${LIVE_BRANCH} (START-HERE.md, step 8A-3).`);
 
@@ -427,10 +461,11 @@ if (ci) {
     else if (onMain === undefined) loud.push(`GitHub's main couldn't be read from Cloudflare's copy of the repository, so nothing checked that the ${LIVE_BRANCH} branch holds only what main holds. The build goes on. Make every change on main and publish it by merging main into ${LIVE_BRANCH} (START-HERE.md, step 8A-3), and check under your Worker's Deployments that what went live is what you merged.`);
   }
 
-  // Workers Builds deploys under the Worker name typed in the dashboard, whatever wrangler.jsonc says,
-  // so every check above would be about a different Worker than the one going live.
-  const override = process.env.WRANGLER_CI_OVERRIDE_NAME;
-  if (read && override && override !== name) {
+  // The Worker name typed in the dashboard is the one that goes live, so every check above would be about a
+  // different Worker than the one going live.
+  if (read && override && override !== name && stagingWorker && branch === STAGING_BRANCH) {
+    problems.push(`Cloudflare is building the staging Worker "${override}" from the ${STAGING_BRANCH} branch, but ${file} on that branch still says "name": "${name}". On the ${STAGING_BRANCH} branch only, set "name" and "database_name" in ${file} to ${override}, and "database_id" to the id of the staging database, as the D1 page of the Cloudflare dashboard shows it. Keep the Worker's name as it is, and never make this change on main or ${LIVE_BRANCH} (${stagingSection}).`);
+  } else if (read && override && override !== name && !stagingWorker) {
     // Cloudflare names a Worker after the repository when it's connected, so the dashboard's name may carry the
     // family's name into the public workers.dev address. The name in wrangler.jsonc was picked for that address.
     const address = 'The Worker\'s name becomes part of the site\'s public workers.dev address, so it should hold no family names.';
@@ -692,6 +727,12 @@ function gitCantRun() {
   const r = spawnSync('git', ['--version'], { encoding: 'utf8', timeout: 15000 });
   if (r.error || r.status === 0) return undefined;
   const said = `${r.stderr ?? ''}\n${r.stdout ?? ''}`.split('\n').map((l) => l.trim()).find(Boolean) ?? `it stopped with code ${r.status}`;
+  // Git that can't read one of its own settings files, like the .gitconfig in the user's folder, stops on every
+  // command, and installing the developer tools wouldn't help.
+  if (/\bbad (?:numeric )?config\b|\bconfig(?:uration)? files?\b|\bin file\b/i.test(said)) {
+    const settings = /in file '?(.+?)'?(?: at line \d+)?(?::\s.*)?$/.exec(said)?.[1];
+    return `Git is installed, but it can't read one of its own settings files${settings ? ` (${settings})` : ''}, so it stops on every command and this folder can't be compared with your copy on GitHub. Git said: "${said.replace(/[.\s]+$/, '')}". Open that file in a plain text editor and fix or remove the line Git names, or ask your assistant to. Then deploy again (START-HERE.md, step 8B).`;
+  }
   return `Git is installed but can't run, so this folder can't be compared with your copy on GitHub. Git said: "${said.replace(/[.\s]+$/, '')}". On a Mac, run xcode-select --install in the terminal and finish the install it opens. Then close this terminal, open a new one in the same folder and deploy again (START-HERE.md, step 8B).`;
 }
 
@@ -907,7 +948,10 @@ function lastFetchOfMain(origin, before) {
  */
 function networkSettings(cwd) {
   const SIGNS_IN = new Set(['extraheader', 'cookiefile', 'savecookies', 'proactiveauth']);
+  // Git reads \\ and \" in a quoted value, as well as \n and \t. In a section's quoted site address only the
+  // first two count, and Git drops a backslash before anything else there.
   const quote = (v) => `"${v.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n').replace(/\t/g, '\\t')}"`;
+  const quoteSite = (v) => `"${v.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
   let text = '';
   // The system's settings first, then the user's own, so the user's win, as they do for Git itself.
   for (const scope of ['--system', '--global']) {
@@ -921,7 +965,7 @@ function networkSettings(cwd) {
       const name = key.slice(key.lastIndexOf('.') + 1);
       const site = key.slice('http.'.length, key.lastIndexOf('.'));
       if (SIGNS_IN.has(name.toLowerCase()) || !/^[a-z][a-z0-9-]*$/i.test(name)) continue;
-      text += `[http${site ? ` ${quote(site)}` : ''}]\n\t${name}${value === undefined ? '' : ` = ${quote(value)}`}\n`;
+      text += `[http${site ? ` ${quoteSite(site)}` : ''}]\n\t${name}${value === undefined ? '' : ` = ${quote(value)}`}\n`;
     }
   }
   return text;
@@ -1057,7 +1101,10 @@ if (!summary) for (const w of warnings) console.warn(`Warning: ${w}`);
 if (problems.length) {
   if (!summary) for (const w of loud) console.warn(loudly(w));
   console.error(`Found ${problems.length} thing${problems.length === 1 ? '' : 's'} to fix:\n${problems.map((p) => `  - ${p}`).join('\n')}`);
-  if (!ci && offered.size > 1) console.error(`To pass all ${offered.size} of the checks above that name a variable, on purpose and in one run, run it as ${runWith(...offered)}.`);
+  // The command for all of them can't help while a stop with no way past, like a folder ahead of GitHub's
+  // main, is also there, so it is offered for after that one is fixed.
+  const others = problems.filter((p) => ![...offered].some((v) => p.includes(runWith(v)))).length;
+  if (!ci && offered.size > 1) console.error(`${others ? `Once the ${others === 1 ? 'other thing' : `other ${others} things`} above ${others === 1 ? 'is' : 'are'} fixed, which no variable gets past: to` : 'To'} pass all ${offered.size} of the checks above that name a variable, on purpose and in one run, run it as ${runWith(...offered)}.`);
   if (fromWrangler) endBuild();
   process.exit(1);
 }

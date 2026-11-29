@@ -530,8 +530,11 @@ async function hostMark(request: Request): Promise<string | null> {
  * arriving. Only tries the visitor added are taken off, never anyone else's, so a stranger, who never
  * gets the password right, is held to the cap exactly as before.
  * 30 wrong tries in ten minutes is plenty of room for a crowd's typos. It still limits a stranger
- * to about 4,300 guesses a day however many addresses they use, and each address to 100, which is
- * far too few to stumble on three ordinary words in the months before an event. A guest password
+ * to about 4,300 guesses a day across the addresses no guest has signed in from today, and each
+ * address to 100, which is far too few to stumble on three ordinary words in the months before an
+ * event. An address a guest signed in from today, such as a phone carrier's shared address, a hotel's
+ * or a venue's, skips the cap across everyone, and its own room grows with each sign-in up to 300
+ * wrong tries a day, so a stranger who shares one gets those on top of the 4,300. A guest password
  * built from the names on the invitation is easier to guess than that, and no cap can make up for it.
  * One IPv6 /48 may add only a third of the cap across everyone, so one machine handed a /48 can't
  * fill it alone by moving through its /64s.
@@ -674,8 +677,11 @@ async function addedByVisitor(request: Request): Promise<{ name: string; tracker
  * False when this visitor's note was already at the day's cap, so the sign-in must not start. `guestTry`
  * reads the note before the compare, and right passwords sent at the same moment all read it below the
  * cap, so this one statement, which adds to the note only while there is room, is what holds the cap exact.
- * Past an IPv4 address's day, `attempt` (the try `guestTry` counted) says whether it took one of the
+ * Past a network's day, `attempt` (the try `guestTry` counted) says whether it took one of the
  * busy network's places, which hold that cap exact in the same way.
+ * On IPv6 the /48's note holds its day's cap exact too. Right passwords from many /64s at once all read
+ * the /48 below its cap in `guestTry`, so the ones that find it full here take one of the busy network's
+ * places instead, as they would have a moment later, and give back their /64's note when none is left.
  */
 export async function guestSignedIn(request: Request, attempt?: Try): Promise<boolean> {
   if (isDemo() || (await signedInWithPassword(request))) return true;
@@ -683,12 +689,19 @@ export async function guestSignedIn(request: Request, attempt?: Try): Promise<bo
   const day = today();
   const v6 = onIpv6(request);
   const upTo = 'INSERT INTO attempts (bucket, day, count) VALUES (?, ?, 1) ON CONFLICT(bucket, day) DO UPDATE SET count = count + 1 WHERE count < ? RETURNING count';
-  const notes = [d.prepare(upTo).bind(await resolveBucket(await clientBucket(request, 'guest-ok')), day, v6 ? GUEST_SIGN_INS_PER_VISITOR_DAY : GUEST_SIGN_INS_PER_NETWORK_DAY)];
+  const ownKey = await resolveBucket(await clientBucket(request, 'guest-ok'));
+  const notes = [d.prepare(upTo).bind(ownKey, day, v6 ? GUEST_SIGN_INS_PER_VISITOR_DAY : GUEST_SIGN_INS_PER_NETWORK_DAY)];
   if (v6) {
     notes.push(d.prepare(upTo).bind(await resolveBucket(await clientBucket(request, 'guest-oknet', 48)), day, GUEST_SIGN_INS_PER_NETWORK_DAY));
   }
-  const [own] = await d.batch(notes);
-  return own.results.length > 0 || (!v6 && !!attempt?.busy);
+  const [own, network] = await d.batch(notes);
+  if (!v6) return own.results.length > 0 || !!attempt?.busy;
+  if (!own.results.length) return false;
+  if (network.results.length > 0 || attempt?.busy) return true;
+  const late = await takeTry([{ bucket: await clientBucket(request, 'guest-busy', 48), perWindow: GUEST_SIGN_INS_PER_BUSY_NETWORK, siteWide: true }]);
+  if (late.allowed) return true;
+  await d.prepare('UPDATE attempts SET count = count - 1 WHERE bucket = ? AND day = ? AND count > 0').bind(ownKey, day).run();
+  return false;
 }
 
 /**
@@ -877,7 +890,7 @@ async function secretMark(secret: string | undefined): Promise<string> {
  * instead, and a real link is never counted at all.
  */
 export async function clientBucket(request: Request, kind: string, bits: 48 | 64 = kind === 'link' ? 48 : 64): Promise<string> {
-  const ip = ipNetwork(request.headers.get('cf-connecting-ip') ?? 'local', bits);
+  const ip = ipNetwork(visitorAddress(request), bits);
   // Keyed, so the stored value isn't the address itself. The key sits in the same database, so
   // someone with a copy of it could still test every IPv4 address against a value.
   const mac = new Uint8Array(await crypto.subtle.sign('HMAC', await bucketKey(), enc.encode(`ip:${ip}`)));
@@ -897,7 +910,19 @@ async function networkLimits(request: Request, kind: string, perWindow: number, 
   ];
 }
 
-const onIpv6 = (request: Request) => ipNetwork(request.headers.get('cf-connecting-ip') ?? 'local').endsWith('::/48');
+const onIpv6 = (request: Request) => ipNetwork(visitorAddress(request)).endsWith('::/48');
+
+/**
+ * The visitor's address as Cloudflare saw it. A zone with Pseudo IPv4 set to overwrite headers hands an
+ * IPv6 visitor a made-up address from 240.0.0.0/4 and puts the real one in cf-connecting-ipv6, so then
+ * the real one is used and IPv6 visitors keep their /64 and /48 counts. Only then, because a visitor can
+ * send cf-connecting-ipv6 themselves, and believing it otherwise would let them pick a fresh count each try.
+ */
+export function visitorAddress(request: Request): string {
+  const ip = request.headers.get('cf-connecting-ip') ?? 'local';
+  const real = request.headers.get('cf-connecting-ipv6')?.trim();
+  return real?.includes(':') && /^(?:24\d|25[0-5])\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(ip) ? real : ip;
+}
 
 export function ipNetwork(ip: string, bits: 48 | 64 = 48): string {
   if (!ip.includes(':')) return ip;

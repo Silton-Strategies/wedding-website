@@ -42,9 +42,19 @@ test('a header with semicolons and no commas is read as a semicolon list', () =>
 
 test('toCsv keeps formulas from running and quotes what needs it', () => {
   const out = toCsv([['=SUM(A1)', ' +1', '-2', '@x', '\tx', 'plain', 'a,b', 'say "hi"', 5, null]]);
-  assert.equal(out, `'=SUM(A1),' +1,'-2,'@x,'\tx,plain,"a,b","say ""hi""",5,\r\n`);
+  assert.equal(out, `'=SUM(A1),' +1,'-2,'@x,"'\tx",plain,"a,b","say ""hi""",5,\r\n`);
   // Numbers are written as numbers, even negative ones.
   assert.equal(toCsv([[-3]]), '-3\r\n');
+});
+
+test('toCsv quotes a semicolon or a tab, so a spreadsheet that splits on them never sees a formula after one', () => {
+  const out = toCsv([['name', 'note'], ['Pat', 'see you;=HYPERLINK("https://x.invalid")'], ['Kim', 'a\tb;@SUM(1)']]);
+  const lines = out.split('\r\n');
+  assert.equal(lines[1], 'Pat,"see you;=HYPERLINK(""https://x.invalid"")"');
+  assert.equal(lines[2], 'Kim,"a\tb;@SUM(1)"');
+  // Read the way Excel reads a semicolon list, the note stays one cell. The file still imports as it was.
+  assert.equal(readSheet(`name;note\n${lines[1].replace(',', ';')}`).rows[0].cells.note, 'see you;=HYPERLINK("https://x.invalid")');
+  assert.equal(readSheet(out).rows[1].cells.note, 'a\tb;@SUM(1)');
 });
 
 test('householdName for one, two and more people, and a family listed by size', () => {

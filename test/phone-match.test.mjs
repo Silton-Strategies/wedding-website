@@ -2,13 +2,14 @@
 // form again, from the same browser or with their phone written another way, is counted once, so the
 // caterer's numbers don't grow with every change. Two families whose numbers only look alike are never
 // merged. Runs on this site's own config with one public event open to replies (support/config-shapes.mjs).
-import { register } from 'node:module';
+import { useConfigShape } from './support/config-fixture.mjs';
 import './support/astro-hooks.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeD1 } from './support/d1.mjs';
+import { GUEST } from './support/passwords.mjs';
 
-register('./support/config-fixture.mjs', import.meta.url, { data: { shape: 'open-rsvp' } });
+useConfigShape('open-rsvp');
 const { experimental_AstroContainer } = await import('astro/container');
 const { ensureSchema } = await import('../src/lib/db.ts');
 const { saveOpenReply } = await import('../src/lib/rsvp.ts');
@@ -20,7 +21,7 @@ const later = Date.now() + 3600_000;
 const guest = (i) => ({ r: 'guest', v: 'x', i, exp: later });
 
 async function site() {
-  globalThis.testEnv = { DB: fakeD1(), DEMO_MODE: 'false', GUEST_PASSWORD: 'paper lantern garden' };
+  globalThis.testEnv = { DB: fakeD1(), DEMO_MODE: 'false', GUEST_PASSWORD: GUEST };
   await ensureSchema();
 }
 async function post(session, form) {

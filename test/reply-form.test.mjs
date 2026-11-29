@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeD1 } from './support/d1.mjs';
 import { literal, asHtml } from './support/event-words.mjs';
+import { GUEST } from './support/passwords.mjs';
 
 const { experimental_AstroContainer } = await import('astro/container');
 const { default: config } = await import('../event.config.ts');
@@ -16,8 +17,6 @@ const { importGuests } = await import('../src/lib/admin.ts');
 const { theEvent } = await import('../src/components/event-title.ts');
 const container = await experimental_AstroContainer.create();
 
-// A throwaway password made up for these tests.
-const GUEST = 'paper lantern garden';
 const slugs = config.events.map((e) => e.slug);
 const col = (s) => s.replace(/-/g, '_');
 const header = ['household_id', 'person_id', 'household_name', 'first', 'last', 'adult_or_child', 'plus_ones_allowed', 'family_size', 'children', ...slugs.map(col)].join(',');

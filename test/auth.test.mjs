@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fakeD1 } from './support/d1.mjs';
 import { isForbiddenCrossOriginRequest } from '../node_modules/astro/dist/core/app/origin-check.js';
+import { ADMIN, GUEST, NEW_ADMIN, NEW_GUEST } from './support/passwords.mjs';
 
 const { ensureSchema } = await import('../src/lib/db.ts');
 const auth = await import('../src/lib/auth.ts');
@@ -20,9 +21,6 @@ const { POST: signOut } = await import('../src/pages/sign-out.ts');
 // The caps count by ten-minute block and by day, so the clock holds still through every test here (support/clock.mjs).
 holdClock();
 
-// Throwaway passwords made up for these tests.
-const GUEST = 'paper lantern garden';
-const ADMIN = 'throwaway-admin-password-one';
 
 async function site(env = {}) {
   globalThis.testEnv = { DB: fakeD1(), DEMO_MODE: 'false', GUEST_PASSWORD: GUEST, ADMIN_PASSWORD: ADMIN, ...env };
@@ -39,7 +37,7 @@ async function guestDoor(ip, typed, cookie) {
   if (await auth.passwordMatches(typed, guestPassword(), 'guest')) {
     await attempt.giveBack();
     // As src/pages/sign-in.astro: the right password still waits for a place among the day's sign-ins.
-    return (await auth.guestSignedIn(req)) ? 'in' : 'limited';
+    return (await auth.guestSignedIn(req, attempt)) ? 'in' : 'limited';
   }
   await attempt.wrongPassword?.();
   return 'wrong';
@@ -148,8 +146,8 @@ test('wrong guest passwords from many addresses stop at a cap across everyone th
   // Ten minutes on, the cap across everyone starts again, and the right password works.
   assert.equal(await later(10, () => guestDoor('203.0.113.1', GUEST)), 'in');
   // A new guest password starts a fresh count at once too.
-  globalThis.testEnv.GUEST_PASSWORD = 'copper kettle meadow';
-  assert.equal(await guestDoor('203.0.113.2', 'copper kettle meadow'), 'in');
+  globalThis.testEnv.GUEST_PASSWORD = NEW_GUEST;
+  assert.equal(await guestDoor('203.0.113.2', NEW_GUEST), 'in');
 });
 
 test('strangers using up the cap across everyone can’t lock out a network that has already signed in', async () => {
@@ -234,8 +232,8 @@ test('changing ADMIN_PASSWORD lifts the per-visitor lock', async () => {
   await site();
   for (let i = 0; i < auth.ADMIN_PER_VISITOR; i++) await adminDoor('192.0.2.20', 'nope');
   assert.equal(await adminDoor('192.0.2.20', ADMIN), 'limited');
-  globalThis.testEnv.ADMIN_PASSWORD = 'throwaway-admin-password-two';
-  assert.equal(await adminDoor('192.0.2.20', 'throwaway-admin-password-two'), 'in');
+  globalThis.testEnv.ADMIN_PASSWORD = NEW_ADMIN;
+  assert.equal(await adminDoor('192.0.2.20', NEW_ADMIN), 'in');
 });
 
 test('strangers using up the admin cap across everyone hold the hosts up for minutes, not the day, and never a host who signed in before', async () => {
@@ -348,6 +346,7 @@ test('a sample password pasted with a phone’s dashes is still treated as not s
   await site({ ADMIN_PASSWORD: 'pick–a–long–admin–password' });
   assert.equal(adminPassword(), undefined);
   // A password of the host's own with the same dashes is kept as it is.
-  await site({ GUEST_PASSWORD: 'copper–kettle–meadow' });
-  assert.equal(guestPassword(), 'copper–kettle–meadow');
+  const dashed = NEW_GUEST.replaceAll(' ', '–');
+  await site({ GUEST_PASSWORD: dashed });
+  assert.equal(guestPassword(), dashed);
 });

@@ -7,6 +7,7 @@ import './support/astro-hooks.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeD1 } from './support/d1.mjs';
+import { ADMIN, GUEST } from './support/passwords.mjs';
 
 const { experimental_AstroContainer } = await import('astro/container');
 const { ensureSchema } = await import('../src/lib/db.ts');
@@ -15,11 +16,9 @@ const { guestPassword } = await import('../src/lib/env.ts');
 const container = await experimental_AstroContainer.create();
 const signInPage = (await import('../src/pages/sign-in.astro')).default;
 
-// A throwaway password made up for these tests.
-const GUEST = 'paper lantern garden';
 
 async function site() {
-  globalThis.testEnv = { DB: fakeD1(), DEMO_MODE: 'false', GUEST_PASSWORD: GUEST, ADMIN_PASSWORD: 'throwaway-admin-password-one' };
+  globalThis.testEnv = { DB: fakeD1(), DEMO_MODE: 'false', GUEST_PASSWORD: GUEST, ADMIN_PASSWORD: ADMIN };
   await ensureSchema();
 }
 const post = (ip) => new Request('https://x.test/sign-in/', { method: 'POST', headers: { 'cf-connecting-ip': ip } });

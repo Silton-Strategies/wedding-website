@@ -5,7 +5,7 @@ import { theEvent } from '../components/event-title';
 import { site } from './config';
 import { randomToken, sha256 } from './auth';
 import { isDemo } from './env';
-import { isUnnamedHousehold, phoneDigits } from './sheet';
+import { fullEmail, isUnnamedHousehold, phoneDigits } from './sheet';
 
 // A browser sends each line break in a text box as two characters, where the box counted one, so they
 // are made one again before the text is cut to its limit.
@@ -393,12 +393,13 @@ export async function saveOpenReply(form: FormData, mayCreate = true, signIn?: s
   if (!name) add('your name', 'name');
   // Someone who can't come needn't say how to reach them, though without it they can't change the reply later.
   if (attending !== 0 && !email && !phone) add('an email or phone number', 'email', 'phone');
-  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) add('a full email address', 'email');
+  if (email && !fullEmail(email)) add('a full email address', 'email');
   // "call me" or "12" fills the box but gives the hosts no way to reach the guest when plans change.
   if (phone && !phoneDigits(phone)) add('a full phone number', 'phone');
   // A count like 1.5 would otherwise be saved as 1 without a word, where the household form asks again.
-  const typed = counts.filter((k) => String(form.get(k) ?? '').trim() !== '');
-  if (attending === 1 && typed.some((k) => !wholeNumber(String(form.get(k))))) add('a whole number for how many are coming', ...counts);
+  // Only the box that holds it is marked, so a 0 left in Children isn't read out as wrong beside 1.5 adults.
+  const notWhole = counts.filter((k) => String(form.get(k) ?? '').trim() !== '' && !wholeNumber(String(form.get(k))));
+  if (attending === 1 && notWhole.length) add('a whole number for how many are coming', ...notWhole);
   else if (attending === 1 && adults + children === 0) add('how many are coming', ...counts);
   if (attending === 1 && adults + children > OPEN_REPLY_MAX) add(`a smaller count, since one reply can count up to ${OPEN_REPLY_MAX} people in all (send another reply for the rest of a bigger group)`, ...counts);
   if (missing.length) return { missing, invalid, at };

@@ -7,6 +7,7 @@ import './support/astro-hooks.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeD1 } from './support/d1.mjs';
+import { ADMIN, GUEST } from './support/passwords.mjs';
 
 const { experimental_AstroContainer } = await import('astro/container');
 const { ensureSchema } = await import('../src/lib/db.ts');
@@ -14,9 +15,6 @@ const { onRequest } = await import('../src/middleware.ts');
 const container = await experimental_AstroContainer.create();
 const page = async (name) => (await import(`../src/pages/${name}.astro`)).default;
 
-// Throwaway passwords made up for these tests.
-const GUEST = 'paper lantern garden';
-const ADMIN = 'throwaway-admin-password-one';
 
 async function site() {
   globalThis.testEnv = { DB: fakeD1(), DEMO_MODE: 'false', GUEST_PASSWORD: GUEST, ADMIN_PASSWORD: ADMIN };

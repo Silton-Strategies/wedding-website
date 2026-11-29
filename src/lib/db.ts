@@ -223,7 +223,7 @@ function wrongPurpose(mark: string | undefined): SiteSetupError | null {
   const wanted = wantedPurpose();
   if (mark === undefined || mark === wanted) return null;
   return wanted === 'demo'
-    ? new SiteSetupError('DEMO_MODE is "true", but this database belongs to a real event. Set DEMO_MODE to "false", or give the demo its own Worker and database.',
+    ? new SiteSetupError('DEMO_MODE is "true", but this database belongs to a real event. Set DEMO_MODE to "false", or give the demo its own Worker and database. If this is the local site on your own computer, delete the .wrangler/state folder in the site\'s folder instead. It holds only local test data, and the site makes a new, empty local database the next time it starts.',
       "This demo is connected to a real event's database, so it stopped before showing anything.")
     : new SiteSetupError('This database was made for demo mode, so its sample passwords and links would still open it. Make a new D1 database for your event and put its id in wrangler.jsonc. If this is the local database on your own computer, from trying the demo with DEMO_MODE set to "true", delete the .wrangler/state folder in the site\'s folder instead, and the site makes a new, empty local database the next time it starts.',
       "This site is connected to the demo's database, so it stopped before showing anything.");
@@ -263,7 +263,7 @@ async function checkPurpose(): Promise<void> {
       db().prepare("SELECT COUNT(*) AS n FROM settings WHERE key LIKE 'address:%'"),
     ]);
     if ([a, b, c, d].some((r) => ((r.results[0] as { n: number })?.n ?? 0) > 0)) {
-      throw new SiteSetupError('DEMO_MODE is "true", but this database already holds guests, replies or addresses. Give the demo its own Worker and database.',
+      throw new SiteSetupError('DEMO_MODE is "true", but this database already holds guests, replies or addresses. Give the demo its own Worker and database. If this is the local site on your own computer, delete the .wrangler/state folder in the site\'s folder instead. It holds only local test data, and the site makes a new, empty local database the next time it starts.',
         'This demo is connected to a database that already holds guests, so it stopped before showing anything.');
     }
   }

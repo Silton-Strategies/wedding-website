@@ -4,12 +4,13 @@
 // put in (scripts/site-name.mjs).
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { readSiteName } from '../../scripts/site-name.mjs';
 
 const stub = new URL('./cloudflare-workers.mjs', import.meta.url).href;
 const siteName = 'virtual:site-name';
 const root = fileURLToPath(new URL('../../', import.meta.url));
 
-export async function resolve(specifier, context, next) {
+export function resolve(specifier, context, next) {
   if (specifier === 'cloudflare:workers') return { url: stub, shortCircuit: true };
   if (specifier === siteName) return { url: `${siteName}`, shortCircuit: true };
   if (specifier === 'astro:middleware') return next('astro/middleware', context);
@@ -21,9 +22,8 @@ export async function resolve(specifier, context, next) {
   return next(specifier, context);
 }
 
-export async function load(url, context, next) {
+export function load(url, context, next) {
   if (url === siteName) {
-    const { readSiteName } = await import('../../scripts/site-name.mjs');
     return { format: 'module', source: `export default ${JSON.stringify(readSiteName(root))};`, shortCircuit: true };
   }
   if (url.endsWith('?raw')) {

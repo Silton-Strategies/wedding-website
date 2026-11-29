@@ -494,7 +494,7 @@ const reach = await readContact();
     )}
 
     {open && !household && session.r !== 'admin' && !saved && !openRsvpEvent && (
-      <p class="center">To RSVP, open the personal link we sent you. If you can’t find it, get in touch with <HostContact reach={reach} />.</p>
+      <p class="center">To RSVP, open the personal link we sent you. If you didn’t get one, please get in touch with <HostContact reach={reach} />.</p>
     )}
 
     {open && !household && openRsvpEvent && session.r !== 'admin' && !saved && (
@@ -525,15 +525,16 @@ const reach = await readContact();
             <legend class="reach__legend">How many are coming?</legend>
             {(errorFor('adults') ?? errorFor('children')) && <p class="counter__error" id="count-error" data-error>{errorFor('adults') ?? errorFor('children')}</p>}
             <div class="pair">
-              {[{ name: 'adults', label: site.rsvp.askChildren ? 'Adults' : 'People', one: site.rsvp.askChildren ? 'adult' : 'person', many: site.rsvp.askChildren ? 'adults' : 'people', start: 1 }, ...(site.rsvp.askChildren ? [{ name: 'children', label: 'Children', one: 'child', many: 'children', start: 0 }] : [])].map((c) => (
+              {[{ name: 'adults', label: site.rsvp.askChildren ? 'Adults' : 'People', one: site.rsvp.askChildren ? 'adult' : 'person', many: site.rsvp.askChildren ? 'adults' : 'people', start: 1, hint: '' }, ...(site.rsvp.askChildren ? [{ name: 'children', label: 'Children', one: 'child', many: 'children', start: 0, hint: site.rsvp.childrenHint?.trim() ?? '' }] : [])].map((c) => (
                 <div class="counter">
                   <label class="counter__label" for={`f-${c.name}`}>{c.label}</label>
                   <div class="counter__row">
                     <button type="button" class="counter__btn" data-step-by="-1" data-target={`f-${c.name}`} aria-label={`One fewer ${c.one}`} hidden data-js>−</button>
                     <input id={`f-${c.name}`} name={c.name} type="number" inputmode="numeric" min="0" max="20" value={field(c.name, c.start)} data-one={c.one} data-many={c.many}
-                      aria-invalid={bad(c.name) ? 'true' : undefined} aria-describedby={bad(c.name) ? 'count-error' : undefined} />
+                      aria-invalid={bad(c.name) ? 'true' : undefined} aria-describedby={[bad(c.name) && 'count-error', c.hint && `f-${c.name}-hint`].filter(Boolean).join(' ') || undefined} />
                     <button type="button" class="counter__btn" data-step-by="1" data-target={`f-${c.name}`} aria-label={`One more ${c.one}`} hidden data-js>+</button>
                   </div>
+                  {c.hint && <p class="note" id={`f-${c.name}-hint`}>{c.hint}</p>}
                 </div>
               ))}
             </div>

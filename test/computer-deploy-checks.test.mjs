@@ -198,3 +198,36 @@ test('a folder Git refuses to open as someone else\'s gets Git\'s own way past, 
     assert.doesNotMatch(r.out, /Download ZIP|no git remote named origin/);
   }
 });
+
+test('a deploy from the staging branch isn\'t told to merge it into main, and a stop with no way past holds back the command for all', async () => {
+  // GitHub's website doesn't answer, so the private check is one stop a host may pass on purpose.
+  github.answers.set(REPO, { git: 'down', api: 503 });
+  git('switch', '-q', '-c', 'staging');
+  writeFileSync(join(dir, 'content', 'pages', 'travel.md'), '---\ntitle: Travel\n---\nThe bus is easiest.\n');
+  git('commit', '-q', '-am', 'a change on staging');
+  try {
+    const r = await deploy();
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out, /This folder is on the staging branch\. That branch publishes only through Cloudflare's staging Worker, and it is never merged into main or live/);
+    assert.match(r.out, /as the staging branch always does\. It is never merged into main/);
+    assert.doesNotMatch(r.out, /into main first|Merge your change into main/);
+    // Being ahead of GitHub's main has no way past, so the command for both variables alone wouldn't pass.
+    assert.match(r.out, /Once the other thing above is fixed, which no variable gets past: to pass all 2 of the checks above that name a variable/);
+    assert.doesNotMatch(r.out, /^To pass all/m);
+  } finally {
+    git('switch', '-q', 'main');
+    git('branch', '-q', '-D', 'staging');
+    github.answers.delete(REPO);
+  }
+});
+
+test('a Git whose own settings file is broken is told to fix that file, not to install the Mac\'s developer tools', async () => {
+  const settings = join(home, 'broken-gitconfig');
+  writeFileSync(settings, '[core\n\tautocrlf = \n');
+  const r = await deploy({ env: { GIT_CONFIG_GLOBAL: settings, REPO_PRIVATE_CONFIRMED: '1' } });
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /Git is installed, but it can't read one of its own settings files/);
+  assert.ok(r.out.includes(settings.replace(/\\/g, '/')) || r.out.includes(settings), r.out);
+  assert.match(r.out, /fix or remove the line Git names/);
+  assert.doesNotMatch(r.out, /xcode-select|Download ZIP/);
+});

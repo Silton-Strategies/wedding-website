@@ -77,7 +77,9 @@ export function toCsv(rows: (string | number | null | undefined)[][], opts: { pl
     // because those tools would send the mark along. Digits, spaces and + ( ) . - can't make a formula do harm.
     const plain = opts.plainPhones?.includes(j) && /^[\d\s+().-]+$/.test(s);
     if (typeof v === 'string' && !plain && /^[\s ]*[=+\-@\t\r＝＋－＠]/.test(s)) s = `'${s}`;
-    return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    // Excel set to a language that writes 1,5 splits a CSV on semicolons, and some programs split on tabs, so a
+    // note like "ok;=HYPERLINK(...)" is quoted too. Quoted, it stays one cell and the text after the ; can't start one.
+    return /[",;\t\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
   return rows.map((r) => r.map(cell).join(',')).join('\r\n') + '\r\n';
 }
@@ -115,6 +117,14 @@ export function lettersLost(saved: string, typed: string): boolean {
   if (a.length !== b.length) return false;
   return a.every((c, i) => c === b[i] || /[^\x00-\x7f]/.test(c)) && a.some((c, i) => c !== b[i] && b[i] === '?');
 }
+/**
+ * Whether a name in the sheet looks like one Excel's "CSV (Comma delimited)" emptied of its letters, with no
+ * saved name to compare it to: two question marks in a row, or a word made only of question marks, like the
+ * "?" a one-letter Chinese family name becomes.
+ */
+export const questionMarkName = (v: string | null | undefined) => /\?\?|(^|\s)[\p{P}\p{S}]*\?[\p{P}\p{S}]*(?=\s|$)/u.test(v ?? '');
+/** An email address as the reply form takes one: something, an @, and a domain with a dot in it. */
+export const fullEmail = (v: string | null | undefined) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test((v ?? '').trim());
 
 /** A Y in an event column, as people type it. */
 export const yes = (v: string | undefined) => /^(y|yes|1|true|x)$/i.test((v ?? '').trim());
@@ -545,6 +555,10 @@ export function planImport(rows: SheetRow[], existing: ExistingPerson[], eventKe
 
   // Blank ids are filled only after every typed id is known, so a new number never takes one that a later row uses.
   const households: PlannedHousehold[] = [];
+  /** A household's name or contact typed differently on two of its rows, of which only the first is used. */
+  const differing: string[] = [];
+  /** One person listed twice in a household under two person_ids, who would be counted twice. */
+  const twice: string[] = [];
   /** Households the site makes person_ids for, from their household_id. */
   const madeFor = new Set([...drafts].filter(([, h]) => h.family).map(([hid]) => hid));
   for (const [hid, h] of drafts) {
@@ -573,7 +587,33 @@ export function planImport(rows: SheetRow[], existing: ExistingPerson[], eventKe
       people,
       dropped: [],
     });
+    // The household's name and contact come from the first row that has each, so another one typed on a later
+    // row, like a new email on a spouse's row, would otherwise be dropped without a word.
+    const sameAs: [string, (v: string) => string][] = [
+      ['household_name', normName], ['email', normEmail], ['phone', (v) => normPhone(v).replace(/^0+/, '') || v.trim()], ['group', normName],
+    ];
+    for (const [column, norm] of sameAs) {
+      const filled = h.rows.filter((r) => (r.cells[column] ?? '').trim());
+      const other = filled.find((r) => norm(r.cells[column]) !== norm(filled[0].cells[column]));
+      if (other) differing.push(`Household ${hid} has the ${column} “${filled[0].cells[column]}” on row ${filled[0].row} and “${other.cells[column]}” on row ${other.row}`);
+    }
+    if (!h.family) {
+      const byName = new Map<string, PlannedPerson[]>();
+      for (const p of people) {
+        const k = `${normName(p.first)}\u0000${normName(p.last)}`;
+        byName.set(k, [...(byName.get(k) ?? []), p]);
+      }
+      for (const same of byName.values()) {
+        if (same.length < 2) continue;
+        twice.push(`${rowList(same.map((p) => p.row))} ${same.length === 2 ? 'both' : 'all'} list ${full(same[0].first, same[0].last)} in household ${hid}, with the person_ids ${same.map((p) => p.id).join(' and ')}`);
+      }
+    }
   }
+  if (differing.length) {
+    const shown = differing.length > 8 ? [...differing.slice(0, 8), `There are ${differing.length - 8} more like that`] : differing;
+    problems.push(`${shown.join('. ')}. The site uses the one on the earlier row and drops the other. If the later one is right, put it on the earlier row instead, then import again.`);
+  }
+  if (twice.length) problems.push(`${twice.join('. ')}. Each row counts as a person, so ${twice.length === 1 ? 'that guest is' : 'each of them is'} counted twice. If it’s one person, delete the extra row. If they’re two people with the same name, nothing needs to change.`);
   for (const h of households) h.dropped = (listedIn.get(h.id) ?? []).filter((p) => !claimed.has(p.id));
   // An id like 1-1 reads as a date to a spreadsheet, which changes it the next time the sheet is saved. Only a
   // household new to the guest list is named, because changing the id of one that has a link could cost it its reply.
@@ -608,7 +648,7 @@ function rowListOf(ids: string[]): string {
 }
 
 /** "Row 4", "Rows 4 and 9", or "Rows 4, 5, 6 and 20 more" for a value repeated down a whole column. */
-function rowList(at: number[]): string {
+export function rowList(at: number[]): string {
   if (at.length === 1) return `Row ${at[0]}`;
   if (at.length <= 8) return `Rows ${at.slice(0, -1).join(', ')} and ${at[at.length - 1]}`;
   return `Rows ${at.slice(0, 6).join(', ')} and ${at.length - 6} more`;

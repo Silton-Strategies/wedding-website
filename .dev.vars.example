@@ -7,5 +7,6 @@ ADMIN_PASSWORD="pick-a-long-admin-password"
 # Optional: a livestream link (must start with https://) and a short note shown beside it.
 # LIVESTREAM_LINK="https://example.com/your-stream"
 # LIVESTREAM_NOTE="Meeting ID 000 000 0000"
-# Set to "true" to show the demo with made-up guests.
+# Set to "true" to try demo mode with made-up guests. It works on the untouched sample. When you switch
+# between demo mode and your own site, delete the .wrangler/state folder first (guides/09-privacy-and-after.md).
 DEMO_MODE="false"

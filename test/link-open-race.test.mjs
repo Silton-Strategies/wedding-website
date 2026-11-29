@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { holdClock } from './support/clock.mjs';
 import { fakeD1 } from './support/d1.mjs';
+import { ADMIN, GUEST } from './support/passwords.mjs';
 
 const { experimental_AstroContainer } = await import('astro/container');
 const { ensureSchema } = await import('../src/lib/db.ts');
@@ -29,8 +30,7 @@ async function open(code) {
 
 async function site(code) {
   const DB = fakeD1();
-  // Throwaway passwords made up for this test.
-  globalThis.testEnv = { DB, DEMO_MODE: 'false', GUEST_PASSWORD: 'paper lantern garden', ADMIN_PASSWORD: 'throwaway-admin-password-one' };
+  globalThis.testEnv = { DB, DEMO_MODE: 'false', GUEST_PASSWORD: GUEST, ADMIN_PASSWORD: ADMIN };
   await ensureSchema();
   DB.sqlite.prepare("INSERT INTO households (id, name, code_hash, status) VALUES ('H1', 'The Example family', ?, 'invited')").run(await sha256(`link:${code}`));
   return DB;

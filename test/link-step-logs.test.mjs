@@ -5,6 +5,7 @@
 import './support/astro-hooks.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { ADMIN, GUEST } from './support/passwords.mjs';
 
 const { experimental_AstroContainer } = await import('astro/container');
 const { onRequest } = await import('../src/middleware.ts');
@@ -12,7 +13,7 @@ const { GET: robots } = await import('../src/pages/robots.txt.ts');
 const container = await experimental_AstroContainer.create();
 
 const down = () => { throw new Error('D1_ERROR: simulated outage'); };
-const outage = () => { globalThis.testEnv = { DB: { prepare: down, batch: down }, DEMO_MODE: 'false', GUEST_PASSWORD: 'paper lantern garden', ADMIN_PASSWORD: 'throwaway-admin-password-one' }; };
+const outage = () => { globalThis.testEnv = { DB: { prepare: down, batch: down }, DEMO_MODE: 'false', GUEST_PASSWORD: GUEST, ADMIN_PASSWORD: ADMIN }; };
 
 function ctx(path, method = 'GET') {
   const url = new URL(`https://x.test${path}`);

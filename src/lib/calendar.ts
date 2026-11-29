@@ -6,16 +6,30 @@ import { nextDay } from './validate';
  */
 export function toUtc(date: string, time: string, timeZone: string): Date {
   const [h, m] = time.split(':').map(Number);
-  const guess = new Date(`${date}T${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:00Z`);
-  // Two passes settle the offset even on the day the clocks change.
-  let t = guess.getTime();
-  for (let i = 0; i < 2; i++) {
-    const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
-      .formatToParts(new Date(t)).map((p) => [p.type, p.value]));
-    const shown = Date.UTC(+parts.year, +parts.month - 1, +parts.day, +parts.hour, +parts.minute);
-    t += guess.getTime() - shown;
-  }
-  return new Date(t);
+  const wall = new Date(`${date}T${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:00Z`);
+  return new Date(wallToUtc(wall.getTime(), timeZone));
+}
+
+/** How far the zone's clock is ahead of UTC at a moment, in milliseconds. */
+function offsetAt(t: number, timeZone: string): number {
+  const at = Math.floor(t / 1000) * 1000;
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' })
+    .formatToParts(at).map((x) => [x.type, x.value]));
+  return Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second) - at;
+}
+
+/**
+ * The UTC moment for a time on a zone's clock, given as milliseconds as if that clock were UTC. Every zone
+ * gets the same answer on the nights the clocks change, the way calendar apps do it. A time in the hour
+ * skipped when the clocks go forward moves on by the jump, so 02:30 reads 03:30, never 01:30. A time that
+ * happens twice when the clocks go back is the first of the two.
+ */
+export function wallToUtc(wall: number, timeZone: string): number {
+  // Clock changes are months apart, so the offsets a day either side are the ones on each side of any change.
+  const before = offsetAt(wall - 86400_000, timeZone);
+  const after = offsetAt(wall + 86400_000, timeZone);
+  const fits = [wall - before, wall - after].filter((t) => t + offsetAt(t, timeZone) === wall);
+  return fits.length ? Math.min(...fits) : wall - before;
 }
 
 /**

@@ -1,4 +1,5 @@
-# Builds the site on every push to main, and on every pull request. It fails if the repository is
+# Builds the site on every push to main, on every pull request, and once a week in the kit's own two
+# repositories. It fails if the repository is
 # public, if a file would be public without a sign-in, if a spreadsheet or a guest's email or phone is
 # anywhere in the repository, if event.config.ts or a page's settings has a mistake, if a theme color is
 # too faint to read, or if the local test server (`npm run dev`) can't sign a guest in and show the
@@ -9,20 +10,28 @@ name: Check
 # On a private repository every run counts against GitHub's free minutes, so each change is checked once
 # where it matters. A pull request's own commits are checked as a pull request, and a push to its branch
 # doesn't run a second copy. A push to main is checked, except GitHub's own merge of a pull request in a
-# family's copy, whose result the pull request into live checks again before it can publish. The kit's own
-# two repositories check every push to main, merges too, because a new site is copied from main as it is,
-# and two pull requests that each passed alone can break it together. A push to live isn't checked here,
-# because live publishes only what one of main's commits holds, and Cloudflare runs the tests before it
-# publishes anything.
+# family's copy. GitHub shows that skipped run as a green check although nothing ran, so the guides have a
+# family wait for the check on their pull request into live, which runs on everything main holds, before
+# they merge it. A free private repository can't make GitHub enforce that wait, and Cloudflare's own run
+# of the tests is what stops a broken change from going live. The kit's own two repositories check every
+# push to main, merges too, because a new site is copied from main as it is, and two pull requests that
+# each passed alone can break it together. A push to live isn't checked here, because live publishes only
+# what one of main's commits holds, and Cloudflare runs the tests before it publishes anything.
+# The weekly run lets a new Node release, or a package that changed under the same version, show up in the
+# kit's own repositories even in a week with no push. Every job skips it in a family's copy, so it costs
+# them no minutes. GitHub turns a schedule off in a repository with no activity for 60 days.
 on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: '17 6 * * 1'
 
 # A newer push to the same pull request stops its run that's still going, since only the newest counts there.
-# A push to main is grouped by its own commit, so no later merge cancels it and every one is checked.
+# A push to main is grouped by its own commit, so no later merge cancels it and every one is checked. The
+# weekly run has a group of its own, so it never cancels the check of a push to the same commit.
 concurrency:
-  group: check-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  group: check-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
 permissions:
@@ -31,10 +40,10 @@ permissions:
 jobs:
   check:
     if: >-
-      ${{ github.event_name != 'push' ||
-      github.repository == 'Silton-Strategies/brit-mitzvah-website' ||
+      ${{ github.repository == 'Silton-Strategies/brit-mitzvah-website' ||
       github.repository == 'Silton-Strategies/wedding-website' ||
-      !startsWith(github.event.head_commit.message, 'Merge pull request #') }}
+      github.event_name == 'pull_request' ||
+      (github.event_name == 'push' && !startsWith(github.event.head_commit.message, 'Merge pull request #')) }}
     runs-on: ubuntu-latest
     # A family's copy runs the tests once, in a few minutes, so 25 leaves room for a slow runner. The kit's
     # own repositories also run them inside each sample site shape, and build the read-only preview. GitHub's
@@ -109,6 +118,7 @@ jobs:
       - run: npm run build
       - run: node scripts/check-config.mjs
       - run: npm test
+      - run: npm run check:dev
 
   # Hosts on a Mac build and deploy from their own computer too (START-HERE.md, step 8B), where temporary
   # folders sit under /private/var and Git may be Apple's own. This runs the kit's own two repositories on macOS
@@ -134,6 +144,7 @@ jobs:
       - run: npm run build
       - run: node scripts/check-config.mjs
       - run: npm test
+      - run: npm run check:dev
 
   # START-HERE.md sends hosts to nodejs.org for the version marked LTS, which can be newer than the one in
   # .node-version that the other jobs use. This runs the kit's own two repositories on that newest LTS, so a
@@ -157,3 +168,28 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm test
+      - run: npm run check:dev
+
+  # package.json lets hosts run the kit on Node 22 from 22.18 on, and Path B hosts may still have it. This runs
+  # the kit's own two repositories on that oldest version allowed, so a package update that needs a newer
+  # Node shows here, and the engines line in package.json is raised before a release, not after a host's
+  # deploy fails. A family's copy skips it, like the other extra jobs.
+  node-22:
+    if: >-
+      ${{ github.repository == 'Silton-Strategies/brit-mitzvah-website' ||
+      github.repository == 'Silton-Strategies/wedding-website' }}
+    runs-on: ubuntu-latest
+    # The same run as the Linux check job's tests, which take about 21 minutes there.
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22.18'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+      - run: npm run check:dev

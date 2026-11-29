@@ -20,3 +20,19 @@ test('a local database that ran the demo names the local fix when the site switc
   // Visitors see only the plain sentence, which names no folder or setting.
   assert.doesNotMatch(err.shown, /wrangler|DEMO_MODE/);
 });
+
+test('a local database that ran the event site names the local fix when demo mode is switched on', async () => {
+  // Turned on with an event's guests already saved, and with only the event's mark.
+  for (const fill of [true, false]) {
+    const real = fakeD1();
+    globalThis.testEnv = { DB: real, DEMO_MODE: 'false' };
+    await ensureSchema();
+    if (fill) real.sqlite.exec("DELETE FROM settings WHERE key = 'purpose'; INSERT INTO households (id, name) VALUES ('H1', 'Test household')");
+    globalThis.testEnv = { DB: fakeD1(real.sqlite), DEMO_MODE: 'true' };
+    const err = await ensureSchema().then(() => null, (e) => e);
+    assert.ok(err, 'demo mode refuses the event database');
+    assert.match(err.message, /give the demo its own Worker and database/i);
+    assert.match(err.message, /local site on your own computer, delete the \.wrangler\/state folder/);
+    assert.doesNotMatch(err.shown, /wrangler|DEMO_MODE/);
+  }
+});

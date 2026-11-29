@@ -11,14 +11,15 @@ import { cleanEnv, siteRoot } from './support/site-copy.mjs';
 const racing = ['--disable-warning=ExperimentalWarning', '--import', './test/support/register.mjs', '--import', './test/support/racing-clock.mjs'];
 const run = (args) => {
   const r = spawnSync(process.execPath, [...racing, ...args], { cwd: siteRoot, env: cleanEnv(), encoding: 'utf8', timeout: 300_000 });
-  return { code: r.status, out: `${r.stdout}${r.stderr}` };
+  return { code: r.status, stdout: r.stdout, out: `${r.stdout}${r.stderr}` };
 };
 
 test('the racing clock turns over a ten-minute block within a tenth of a second', () => {
   const block = 'new Date(Date.now()).toISOString().slice(0, 15)';
   const r = run(['--input-type=module', '-e', `const a = ${block}; await new Promise((done) => setTimeout(done, 100)); console.log(a === ${block} ? 'same block' : 'new block');`]);
   assert.equal(r.code, 0, r.out);
-  assert.equal(r.out.trim(), 'new block', 'the clock didn\'t move on, so the run below proves nothing');
+  // Only what the script printed is compared, since Node may add a warning of its own on stderr.
+  assert.equal(r.stdout.trim(), 'new block', `the clock didn't move on, so the run below proves nothing:\n${r.out}`);
 });
 
 test('the cap tests pass while ten-minute blocks and days keep turning over', () => {

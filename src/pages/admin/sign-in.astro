@@ -17,7 +17,7 @@ let message = '';
 // to change, so a host doesn't change GUEST_PASSWORD instead and leave an admin password guests know.
 // A secret that isn't set says nothing about any password, so the page names that one.
 const setupProblem = !secret
-  ? 'ADMIN_PASSWORD isn’t set in Cloudflare, or it’s one of the kit’s published sample passwords (the demo’s or the one in .dev.vars.example).'
+  ? 'ADMIN_PASSWORD isn’t set in Cloudflare, or it’s one of the kit’s published sample passwords (the demo’s, the one in .dev.vars.example, or an example from the guides).'
   : !isDemo() && secret.normalize('NFKC').length < ADMIN_MIN_LENGTH
     ? `ADMIN_PASSWORD must be at least ${ADMIN_MIN_LENGTH} characters. Change ADMIN_PASSWORD in Cloudflare to a longer one.`
     // The guest password forgives case and spaces, so "Mazel Tov" and "mazeltov" count as the same password.

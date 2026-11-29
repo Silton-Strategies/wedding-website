@@ -1,8 +1,9 @@
 // The privacy check asks GitHub as a stranger would, with none of the computer's sign-ins. On an office or
 // school network GitHub is reached only through a proxy, or with certificates the network adds, and without
 // those settings every deploy there stops at the privacy check. These fail if Git's own proxy setting is left
-// out again, if a sign-in in the same settings file comes back in, if a proxy's own request for a password is
-// taken for a private repository, or if GitHub's API stops going through HTTPS_PROXY.
+// out again, if a sign-in in the same settings file comes back in, if a setting with a backslash or quote in
+// it, like a Windows path, is copied in a way Git reads differently or can't read, if a proxy's own request
+// for a password is taken for a private repository, or if GitHub's API stops going through HTTPS_PROXY.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
@@ -60,7 +61,7 @@ function deploy(env) {
 async function proxy({ refuse } = {}) {
   const seen = [];
   const server = createServer((req, res) => {
-    seen.push({ url: req.url, authorization: req.headers.authorization });
+    seen.push({ url: req.url, authorization: req.headers.authorization, agent: req.headers['user-agent'] });
     if (refuse) return res.writeHead(refuse.status, refuse.headers).end();
     const out = request(req.url, { method: req.method, headers: req.headers }, (answer) => {
       res.writeHead(answer.statusCode, answer.headers);
@@ -77,10 +78,30 @@ async function proxy({ refuse } = {}) {
   return { seen, address: `http://127.0.0.1:${server.address().port}`, close: () => server.close() };
 }
 
-/** A Git settings file of the computer's own, with a proxy and a sign-in in it. */
+// A value quoted the way Git's own settings files need it. Unquoted, a Windows path like C:\Users\... has
+// backslashes Git can't read, and every Git command on that computer stops.
+const quoted = (v) => `"${v.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+// What Git sends as its User-Agent, with a backslash and quotes in it, so the proxy shows whether the
+// settings the check copies reach Git exactly as the computer has them.
+const AGENT = 'office\\git "v2"';
+
+/**
+ * A Git settings file of the computer's own, with a proxy and a sign-in in it, and a Windows path for the
+ * network's certificates whatever the system, which the check must copy so Git can still read it. The
+ * certificates are only used for https, and the stand-in GitHub answers on http.
+ */
 function settings(proxyAddress) {
   const file = join(files, `gitconfig-${Math.random().toString(36).slice(2)}`);
-  writeFileSync(file, `[http]\n\tproxy = ${proxyAddress}\n\textraHeader = Authorization: Basic bWFkZTp1cA==\n[http "${github.env.GITHUB_GIT_URL}/"]\n\tcookieFile = ${join(files, 'cookies.txt')}\n`);
+  writeFileSync(file, [
+    '[http]',
+    `\tproxy = ${proxyAddress}`,
+    '\textraHeader = Authorization: Basic bWFkZTp1cA==',
+    `\tsslCAInfo = ${quoted('C:\\Users\\Host\\Office Certificates\\ca.pem')}`,
+    `\tuserAgent = ${quoted(AGENT)}`,
+    `[http "${github.env.GITHUB_GIT_URL}/"]`,
+    `\tcookieFile = ${quoted(join(files, 'cookies.txt'))}`,
+    '',
+  ].join('\n'));
   return file;
 }
 
@@ -95,6 +116,7 @@ test('the privacy check goes through the proxy in the computer\'s Git settings, 
     const asked = through.seen.filter((s) => s.url?.includes(`/${REPO}.git/info/refs`));
     assert.ok(asked.length, `Git didn't go through the proxy: ${JSON.stringify(through.seen)}`);
     assert.ok(asked.every((s) => !s.authorization), 'the sign-in in the settings file reached GitHub');
+    assert.ok(asked.every((s) => s.agent === AGENT), `Git's settings didn't arrive as the computer has them: ${JSON.stringify(asked)}`);
   } finally {
     through.close();
     github.answers.delete(REPO);

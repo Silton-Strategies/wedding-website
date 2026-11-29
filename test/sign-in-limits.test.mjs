@@ -9,15 +9,13 @@ import assert from 'node:assert/strict';
 import { fakeD1 } from './support/d1.mjs';
 import config from '../event.config.ts';
 import { DEMO_SKIP } from './support/sample-shape.mjs';
+import { ADMIN, GUEST, NEW_ADMIN, NEW_GUEST } from './support/passwords.mjs';
 
 const { ensureSchema, db } = await import('../src/lib/db.ts');
 const { importGuests, signEveryoneOut } = await import('../src/lib/admin.ts');
 const auth = await import('../src/lib/auth.ts');
 const { guestPassword, adminPassword } = await import('../src/lib/env.ts');
 
-// Throwaway passwords made up for these tests.
-const GUEST = 'paper lantern garden';
-const ADMIN = 'throwaway-admin-password-one';
 const slugs = config.events.map((e) => e.slug);
 const header = ['household_id', 'person_id', 'household_name', 'first', 'last', 'adult_or_child', 'plus_ones_allowed', ...slugs.map((s) => s.replace(/-/g, '_'))].join(',');
 
@@ -46,7 +44,7 @@ async function guestDoor(ip, typed, cookie) {
   if (await auth.passwordMatches(typed, guestPassword(), 'guest')) {
     await attempt.giveBack();
     // As src/pages/sign-in.astro: the right password still waits for a place among the day's sign-ins.
-    return (await auth.guestSignedIn(req)) ? 'in' : 'limited';
+    return (await auth.guestSignedIn(req, attempt)) ? 'in' : 'limited';
   }
   await attempt.wrongPassword?.();
   return 'wrong';
@@ -160,11 +158,11 @@ test('only a sign-in that would still work skips the cap across everyone', async
   const oldPassword = await cookieFor('guest');
   // The hosts replace H2's link and change the guest password because the old one leaked.
   await db().prepare('UPDATE households SET code_hash = ? WHERE id = ?').bind(await hash('h2-newer'), 'H2').run();
-  globalThis.testEnv.GUEST_PASSWORD = 'copper kettle meadow';
+  globalThis.testEnv.GUEST_PASSWORD = NEW_GUEST;
   const current = await cookieFor('guest');
 
   await fillGuestCap();
-  const newPassword = 'copper kettle meadow';
+  const newPassword = NEW_GUEST;
   assert.equal(await guestDoor('203.0.113.40', newPassword), 'limited');
   assert.equal(await guestDoor('203.0.113.41', newPassword, live), 'limited', 'a personal link gives no room past the guest password cap');
   assert.equal(await guestDoor('203.0.113.42', newPassword, current), 'in');
@@ -174,13 +172,13 @@ test('only a sign-in that would still work skips the cap across everyone', async
 
   // An admin sign-in that has run out still counts, while one from an old admin password doesn't.
   const host = await cookieFor('admin');
-  globalThis.testEnv.ADMIN_PASSWORD = 'throwaway-admin-password-two';
+  globalThis.testEnv.ADMIN_PASSWORD = NEW_ADMIN;
   const hostNow = await cookieFor('admin');
   wait(13 * 60);
   const burst = Array.from({ length: 10 }, (_, n) => Array.from({ length: auth.ADMIN_PER_VISITOR }, () => adminDoor(`198.51.100.${n}`, 'nope'))).flat();
   assert.equal(tally(await Promise.all(burst)).wrong, auth.ADMIN_ALL_PER_WINDOW);
-  assert.equal(await adminDoor('203.0.113.46', 'throwaway-admin-password-two', hostNow), 'in');
-  assert.equal(await adminDoor('203.0.113.47', 'throwaway-admin-password-two', host), 'limited');
+  assert.equal(await adminDoor('203.0.113.46', NEW_ADMIN, hostNow), 'in');
+  assert.equal(await adminDoor('203.0.113.47', NEW_ADMIN, host), 'limited');
 });
 
 test('the demo writes nothing for right or wrong passwords', { skip: DEMO_SKIP }, async () => {

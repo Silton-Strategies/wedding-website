@@ -68,11 +68,30 @@ export function buildSource(root) {
   }
 }
 
-/** The Wrangler config that `astro build` wrote, with the deploy checks added as its build step. */
-export function withDeployGate(json, source) {
+/**
+ * Where a build on Cloudflare points Wrangler until `npm test` has passed on it. Cloudflare may skip the step
+ * Wrangler runs before it publishes, so on Cloudflare the build itself names a file that doesn't exist, and
+ * Wrangler then stops before uploading anything, with this path in its message. scripts/record-tests.mjs puts
+ * the real file back once the tests have passed.
+ */
+export const TESTS_LOCK = 'the-kit-tests-did-not-run/set-the-build-command-to-npm-run-build-and-npm-test/';
+
+/**
+ * The Wrangler config that `astro build` wrote, with the deploy checks added as its build step, and on
+ * Cloudflare (`locked`) with the site's own file held back until the tests pass.
+ */
+export function withDeployGate(json, source, locked = false) {
   const config = JSON.parse(json);
   const command = /^[0-9a-f]{7,64}(-dirty)?$/.test(source ?? '') ? `${DEPLOY_GATE} --built-from ${source}` : DEPLOY_GATE;
-  return JSON.stringify({ ...config, build: { ...config.build, command } });
+  const main = locked && typeof config.main === 'string' && !config.main.startsWith(TESTS_LOCK) ? `${TESTS_LOCK}${config.main}` : config.main;
+  return JSON.stringify({ ...config, main, build: { ...config.build, command } });
+}
+
+/** The same config with the site's own file named again, once the tests have passed on the build. */
+export function withoutTestsLock(json) {
+  const config = JSON.parse(json);
+  if (typeof config.main !== 'string' || !config.main.startsWith(TESTS_LOCK)) return json;
+  return JSON.stringify({ ...config, main: config.main.slice(TESTS_LOCK.length) });
 }
 
 /**
@@ -99,7 +118,7 @@ export function siteNamePlugin(root) {
         order: 'post',
         handler(_, bundle) {
           const out = bundle['wrangler.json'];
-          if (out?.type === 'asset' && typeof out.source === 'string') out.source = withDeployGate(out.source, buildSource(root));
+          if (out?.type === 'asset' && typeof out.source === 'string') out.source = withDeployGate(out.source, buildSource(root), process.env.WORKERS_CI === '1');
         },
       },
     },

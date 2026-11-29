@@ -8,6 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeD1 } from './support/d1.mjs';
 import config from '../event.config.ts';
+import { ADMIN, GUEST } from './support/passwords.mjs';
 
 const { experimental_AstroContainer } = await import('astro/container');
 const { ensureSchema } = await import('../src/lib/db.ts');
@@ -18,9 +19,6 @@ const { GET: exportCsv } = await import('../src/pages/admin/export/[kind].csv.ts
 const container = await experimental_AstroContainer.create();
 const page = async (name) => (await import(`../src/pages/${name}.astro`)).default;
 
-// Throwaway passwords made up for these tests.
-const GUEST = 'paper lantern garden';
-const ADMIN = 'throwaway-admin-password-one';
 const slugs = config.events.map((e) => e.slug);
 const header = ['household_id', 'person_id', 'household_name', 'first', 'last', 'adult_or_child', 'plus_ones_allowed', ...slugs.map((s) => s.replace(/-/g, '_'))].join(',');
 

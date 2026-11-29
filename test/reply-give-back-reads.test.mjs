@@ -8,6 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { holdClock } from './support/clock.mjs';
 import { fakeD1 } from './support/d1.mjs';
+import { ADMIN, GUEST } from './support/passwords.mjs';
 
 const { ensureSchema } = await import('../src/lib/db.ts');
 const auth = await import('../src/lib/auth.ts');
@@ -17,8 +18,7 @@ const held = holdClock();
 
 test('removing a shared-password reply looks up the password counts by name, not through the whole day', async () => {
   const DB = fakeD1();
-  // Throwaway passwords made up for this test.
-  globalThis.testEnv = { DB, DEMO_MODE: 'false', GUEST_PASSWORD: 'paper lantern garden', ADMIN_PASSWORD: 'throwaway-admin-password-one' };
+  globalThis.testEnv = { DB, DEMO_MODE: 'false', GUEST_PASSWORD: GUEST, ADMIN_PASSWORD: ADMIN };
   await ensureSchema();
   const day = new Date(held).toISOString().slice(0, 10);
   // A flooded day: many other counts on the same day, as strangers' tries leave them.

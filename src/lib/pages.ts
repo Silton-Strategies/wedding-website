@@ -18,6 +18,10 @@ export interface ContentPage { slug: string; meta: PageMeta; Content: PageFile['
 
 const files = import.meta.glob<PageFile>('../../content/pages/*.md', { eager: true });
 
+// The build stops on an order: that isn't a number (scripts/check-config.mjs). One that slipped past sorts
+// as if it were left out, since words would leave the menu in no set order.
+const place = (p: { meta: PageMeta }) => (typeof p.meta.order === 'number' && Number.isFinite(p.meta.order) ? p.meta.order : 50);
+
 export const pages: ContentPage[] = Object.entries(files)
   .map(([path, mod]) => {
     const meta = { ...mod.frontmatter };
@@ -37,7 +41,7 @@ export const pages: ContentPage[] = Object.entries(files)
     if (live != null && typeof live !== 'boolean') throw new Error(switchMessage(`content/pages/${p.slug}.md:`, 'livestream:', typeof live === 'string' ? `'${live}'` : String(live)));
     return true;
   })
-  .sort((a, b) => (a.meta.order ?? 50) - (b.meta.order ?? 50) || a.slug.localeCompare(b.slug));
+  .sort((a, b) => place(a) - place(b) || a.slug.localeCompare(b.slug));
 
 /** Can a visitor who sees these events see this page? */
 export const pageVisible = (p: ContentPage, eventSlugs: string[], admin = false) =>

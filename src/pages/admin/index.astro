@@ -2,7 +2,7 @@
 /** Replies at a glance: counts per event, who hasn't answered, and the replies from the shared password. */
 import Site from '../../layouts/Site.astro';
 import SectionHeading from '../../components/SectionHeading.astro';
-import { summary, householdStatuses, answererName, utcFromLocal, openRepliesSince, removeOpenReplies } from '../../lib/admin';
+import { summary, householdStatuses, answererName, utcFromLocal, openRepliesSince, removeOpenReplies, revivedBy } from '../../lib/admin';
 import type { Person } from '../../lib/db';
 import { site, eventBySlug, openRsvpEvent } from '../../lib/config';
 import { isDemo } from '../../lib/env';
@@ -65,6 +65,11 @@ const showOpen = Boolean(openRsvpEvent) || s.open.length > 0;
 const removeNames = s.open.map((o) => `${o.name}’s ${o.replacedBy ? 'replaced ' : ''}reply from ${fmt(o.created_at)}`);
 const removeLabels = removeNames.map((x, i) => (removeNames.indexOf(x) === removeNames.lastIndexOf(x) ? x : `${x}, row ${i + 1}`));
 const listOf = (names: string[]) => (names.length > 20 ? `${names.slice(0, 20).join(', ')} and ${names.length - 20} more` : names.join(', '));
+// Removing a guest's newest reply brings back the older one it replaced, so the check says which answer counts then.
+const answerOf = (o: { attending: number; adults: number; children: number }) => (o.attending ? `yes for ${o.adults + o.children}` : 'not coming');
+const comesBack = (ids: string[]) => revivedBy(s.open, new Set(ids)).map((o) => `${o.name}’s reply from ${fmt(o.created_at)} (${answerOf(o)})`);
+const removeBrings = removeCheck ? comesBack([removeCheck.id]) : [];
+const sinceBrings = sinceCheck ? comesBack(sinceCheck.replies.map((o) => o.id)) : [];
 ---
 <Site title="Replies · Admin" admin current="/admin/">
   <section class="container block">
@@ -74,6 +79,7 @@ const listOf = (names: string[]) => (names.length > 20 ? `${names.slice(0, 20).j
       <div class="panel" id="since-check" tabindex="-1">
         <h2 class="heading">Remove {sinceCheck.replies.length} shared-password {sinceCheck.replies.length === 1 ? 'reply' : 'replies'} sent since {fmt(sinceCheck.since)}?</h2>
         <p>{listOf(sinceCheck.replies.map((o) => o.name))}. This can’t be undone. A reply sent after you opened this check stays.</p>
+        {sinceBrings.length > 0 && <p>Some of these replaced an older reply from the same guest, which counts again once they’re gone: {listOf(sinceBrings)}.</p>}
         <form method="post">
           <input type="hidden" name="action" value="open-since" /><input type="hidden" name="since" value={sinceCheck.local} /><input type="hidden" name="ids" value={sinceCheck.replies.map((o) => o.id).join(',')} />
           <div class="actions"><button class="mini" type="submit">Remove {sinceCheck.replies.length === 1 ? 'it' : 'them'}</button><a class="mini" href="/admin/">Cancel</a></div>
@@ -83,7 +89,7 @@ const listOf = (names: string[]) => (names.length > 20 ? `${names.slice(0, 20).j
     {removeCheck && (
       <div class="panel" id="remove-check" tabindex="-1">
         <h2 class="heading">Remove {removeCheck.name}’s reply?</h2>
-        <p>{removeCheck.replacedBy ? `It was sent ${fmt(removeCheck.created_at)} and replaced by the newer reply from ${removeCheck.replacedBy.name}, so it doesn’t count now. This can’t be undone.` : 'It stops counting, and this can’t be undone.'}</p>
+        <p>{removeCheck.replacedBy ? `It was sent ${fmt(removeCheck.created_at)} and replaced by the newer reply from ${removeCheck.replacedBy.name}, so it doesn’t count now. This can’t be undone.` : 'It stops counting, and this can’t be undone.'}{removeBrings.length > 0 && ` It replaced an older reply, which counts again in its place: ${removeBrings.join(', ')}.`}</p>
         <form method="post">
           <input type="hidden" name="action" value="open-remove" /><input type="hidden" name="open_id" value={removeCheck.id} />
           <div class="actions"><button class="mini" type="submit">Remove it</button><a class="mini" href="/admin/">Cancel</a></div>

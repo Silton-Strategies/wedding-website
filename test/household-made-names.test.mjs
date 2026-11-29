@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeD1 } from './support/d1.mjs';
 import config from '../event.config.ts';
+import { GUEST } from './support/passwords.mjs';
 
 const { experimental_AstroContainer } = await import('astro/container');
 const { ensureSchema, db } = await import('../src/lib/db.ts');
@@ -22,7 +23,7 @@ const row = (hid, pid, first, last, { name = '', status = 'invited' } = {}) => [
 const sheet = (...rows) => [head, ...rows].join('\n');
 
 async function site() {
-  globalThis.testEnv = { DB: fakeD1(), DEMO_MODE: 'false', GUEST_PASSWORD: 'paper lantern garden' };
+  globalThis.testEnv = { DB: fakeD1(), DEMO_MODE: 'false', GUEST_PASSWORD: GUEST };
   await ensureSchema();
 }
 async function apply(csv) {
@@ -54,9 +55,9 @@ test('a name the host typed stays through the download and an import of it, even
 
 test('someone marked uninvited drops out of the made name, and the home page greets only who is still invited', async () => {
   await site();
-  await apply(sheet(row('H1', 'H1-1', 'Jordan', 'Vale'), row('H1', 'H1-2', 'Casey', 'Vale')));
-  assert.equal(await nameOf('H1'), 'Jordan and Casey Vale');
-  const preview = await apply(sheet(row('H1', 'H1-1', 'Jordan', 'Vale', { status: 'uninvited' }), row('H1', 'H1-2', 'Casey', 'Vale')));
+  await apply(sheet(row('H1', 'H1-1', 'Rowan', 'Vale'), row('H1', 'H1-2', 'Casey', 'Vale')));
+  assert.equal(await nameOf('H1'), 'Rowan and Casey Vale');
+  const preview = await apply(sheet(row('H1', 'H1-1', 'Rowan', 'Vale', { status: 'uninvited' }), row('H1', 'H1-2', 'Casey', 'Vale')));
   assert.ok(preview.detailChanges.some((c) => c.id === 'H1' && c.changes.some((x) => x.includes('“Casey Vale”'))), 'the preview shows the greeting change');
   assert.equal(await nameOf('H1'), 'Casey Vale');
   const page = (await import('../src/pages/index.astro')).default;
@@ -66,12 +67,12 @@ test('someone marked uninvited drops out of the made name, and the home page gre
   });
   const html = (await res.text()).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
   assert.match(html, /Welcome, Casey\b/);
-  assert.doesNotMatch(html, /Jordan/);
+  assert.doesNotMatch(html, /Rowan/);
 });
 
 test('the download leaves a made name blank, so it keeps following the people added from that download', async () => {
   await site();
-  await apply(sheet(row('H1', 'H1-1', 'Jordan', 'Vale'), row('H1', 'H1-2', 'Casey', 'Vale')));
+  await apply(sheet(row('H1', 'H1-1', 'Rowan', 'Vale'), row('H1', 'H1-2', 'Casey', 'Vale')));
   await apply(sheet(row('H1', 'H1-2', 'Casey', 'Vale')));
   assert.equal(await nameOf('H1'), 'Casey Vale');
   const rows = await downloaded('H1');
@@ -87,12 +88,12 @@ test('the download leaves a made name blank, so it keeps following the people ad
 test('a household the sheet leaves out takes a new made name when someone moves out, and keeps a typed one', async () => {
   await site();
   await apply(sheet(
-    row('H1', 'H1-1', 'Jordan', 'Vale'), row('H1', 'H1-2', 'Casey', 'Vale'),
+    row('H1', 'H1-1', 'Rowan', 'Vale'), row('H1', 'H1-2', 'Casey', 'Vale'),
     row('H2', 'H2-1', 'Pat', 'Moss', { name: 'Grandma Pat and family' }), row('H2', 'H2-2', 'Kim', 'Moss'),
   ));
-  // Jordan and Kim each move to a household of their own. Only the new households are in this sheet.
-  const preview = await apply(sheet(row('H9', 'H1-1', 'Jordan', 'Vale'), row('H8', 'H2-2', 'Kim', 'Moss')));
-  assert.ok(preview.detailChanges.some((c) => c.id === 'H1' && c.changes.includes('name from “Jordan and Casey Vale” to “Casey Vale”')));
+  // Rowan and Kim each move to a household of their own. Only the new households are in this sheet.
+  const preview = await apply(sheet(row('H9', 'H1-1', 'Rowan', 'Vale'), row('H8', 'H2-2', 'Kim', 'Moss')));
+  assert.ok(preview.detailChanges.some((c) => c.id === 'H1' && c.changes.includes('name from “Rowan and Casey Vale” to “Casey Vale”')));
   assert.ok(!preview.detailChanges.some((c) => c.id === 'H2'), 'a typed name isn’t changed');
   assert.ok(preview.lostPeople.some((h) => h.id === 'H1' && h.name === 'Casey Vale'));
   assert.equal(await nameOf('H1'), 'Casey Vale');
@@ -105,8 +106,8 @@ test('a household the sheet leaves out takes a new made name when someone moves 
 
 test('an Apply that stops partway keeps the new name of a household the sheet leaves out', async () => {
   await site();
-  await apply(sheet(row('H1', 'H1-1', 'Jordan', 'Vale'), row('H1', 'H1-2', 'Casey', 'Vale')));
-  const csv = sheet(row('H9', 'H1-1', 'Jordan', 'Vale'));
+  await apply(sheet(row('H1', 'H1-1', 'Rowan', 'Vale'), row('H1', 'H1-2', 'Casey', 'Vale')));
+  const csv = sheet(row('H9', 'H1-1', 'Rowan', 'Vale'));
   const preview = await importGuests(csv, origin, { preview: true });
   // The Apply fails while it saves, and the same sheet imported again finishes it.
   globalThis.testEnv.DB.failBatchWith = /INSERT INTO people/;
@@ -132,16 +133,16 @@ test('the download puts the household’s email and phone on its first invited r
   await site();
   const h = 'household_id,person_id,first,last,email,phone,status,' + slugs.map((s) => s.replace(/-/g, '_')).join(',');
   const r = (...cells) => [...cells, ...yes].join(',');
-  await apply([h, r('H1', 'H1-1', 'Jordan', 'Vale', 'jv@example.com', '555-0142', 'invited'), r('H1', 'H1-2', 'Casey', 'Vale', '', '', 'invited')].join('\n'));
-  await apply([h, r('H1', 'H1-1', 'Jordan', 'Vale', 'jv@example.com', '555-0142', 'uninvited'), r('H1', 'H1-2', 'Casey', 'Vale', '', '', 'invited')].join('\n'));
+  await apply([h, r('H1', 'H1-1', 'Rowan', 'Vale', 'rv@example.com', '555-0142', 'invited'), r('H1', 'H1-2', 'Casey', 'Vale', '', '', 'invited')].join('\n'));
+  await apply([h, r('H1', 'H1-1', 'Rowan', 'Vale', 'rv@example.com', '555-0142', 'uninvited'), r('H1', 'H1-2', 'Casey', 'Vale', '', '', 'invited')].join('\n'));
   const rows = await downloaded('H1');
   const casey = rows.find((x) => x.cells.first === 'Casey');
-  assert.equal(casey.cells.email, 'jv@example.com');
+  assert.equal(casey.cells.email, 'rv@example.com');
   assert.equal(casey.cells.phone, '555-0142');
   // The host tidies the download by deleting the uninvited rows, and imports it.
   const tidy = (await guestListSheet()).split('\r\n').filter((l) => !/,uninvited$/.test(l)).join('\r\n');
   const preview = await apply(tidy);
   assert.deepEqual(preview.detailChanges, []);
   const saved = await db().prepare("SELECT email, phone FROM households WHERE id = 'H1'").first();
-  assert.deepEqual({ ...saved }, { email: 'jv@example.com', phone: '555-0142' });
+  assert.deepEqual({ ...saved }, { email: 'rv@example.com', phone: '555-0142' });
 });

@@ -2,15 +2,16 @@
 // them, so these run on this site's own config with one public event open to replies
 // (support/config-shapes.mjs), keeping the site's own events and RSVP choices, like a missing note box or
 // no question about children. Each one fails if the problem it guards against comes back.
-import { register } from 'node:module';
+import { useConfigShape } from './support/config-fixture.mjs';
 import './support/astro-hooks.mjs';
 import { test } from 'node:test';
 import { holdClock } from './support/clock.mjs';
 import assert from 'node:assert/strict';
 import { fakeD1 } from './support/d1.mjs';
 import { literal } from './support/event-words.mjs';
+import { GUEST } from './support/passwords.mjs';
 
-register('./support/config-fixture.mjs', import.meta.url, { data: { shape: 'open-rsvp' } });
+useConfigShape('open-rsvp');
 const { experimental_AstroContainer } = await import('astro/container');
 const { default: config } = await import('../event.config.ts');
 const { ensureSchema, setSetting, loadHousehold } = await import('../src/lib/db.ts');
@@ -25,8 +26,6 @@ const { GET: exportCsv } = await import('../src/pages/admin/export/[kind].csv.ts
 holdClock();
 const container = await experimental_AstroContainer.create();
 
-// A throwaway password made up for these tests.
-const GUEST = 'paper lantern garden';
 const slugs = config.events.map((e) => e.slug);
 const openEvent = config.events.find((e) => e.public && e.openRsvp);
 const col = (s) => s.replace(/-/g, '_');

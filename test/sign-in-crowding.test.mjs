@@ -5,16 +5,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeD1 } from './support/d1.mjs';
+import { ADMIN, GUEST } from './support/passwords.mjs';
 
 const { ensureSchema } = await import('../src/lib/db.ts');
 const auth = await import('../src/lib/auth.ts');
 const { guestPassword } = await import('../src/lib/env.ts');
 
-// Throwaway password made up for these tests.
-const GUEST = 'paper lantern garden';
 
 async function site() {
-  globalThis.testEnv = { DB: fakeD1(), DEMO_MODE: 'false', GUEST_PASSWORD: GUEST, ADMIN_PASSWORD: 'throwaway-admin-password-one' };
+  globalThis.testEnv = { DB: fakeD1(), DEMO_MODE: 'false', GUEST_PASSWORD: GUEST, ADMIN_PASSWORD: ADMIN };
   await ensureSchema();
 }
 
@@ -34,7 +33,7 @@ async function guestDoor(ip, typed) {
   if (!attempt.allowed) return auth.tooManyTries('guest', attempt);
   if (await auth.passwordMatches(typed, guestPassword(), 'guest')) {
     await attempt.giveBack();
-    return (await auth.guestSignedIn(req)) ? 'in' : auth.tooManyTries('guest', auth.signInsUsedUp());
+    return (await auth.guestSignedIn(req, attempt)) ? 'in' : auth.tooManyTries('guest', auth.signInsUsedUp());
   }
   await attempt.wrongPassword?.();
   return 'wrong';

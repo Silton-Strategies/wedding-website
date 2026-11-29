@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import { fakeD1 } from './support/d1.mjs';
 import config from '../event.config.ts';
 import { DEMO_SKIP } from './support/sample-shape.mjs';
+import { ADMIN, GUEST } from './support/passwords.mjs';
 
 const { experimental_AstroContainer } = await import('astro/container');
 const { ensureSchema, db } = await import('../src/lib/db.ts');
@@ -18,9 +19,6 @@ const { guestPassword, adminPassword } = await import('../src/lib/env.ts');
 const container = await experimental_AstroContainer.create();
 const linkPage = (await import('../src/pages/invitation/[code].astro')).default;
 
-// Throwaway passwords made up for these tests.
-const GUEST = 'paper lantern garden';
-const ADMIN = 'throwaway-admin-password-one';
 const slugs = config.events.map((e) => e.slug);
 const header = ['household_id', 'person_id', 'household_name', 'first', 'last', 'adult_or_child', 'plus_ones_allowed', ...slugs.map((s) => s.replace(/-/g, '_'))].join(',');
 
@@ -49,7 +47,7 @@ async function guestDoor(ip, typed) {
   if (await auth.passwordMatches(typed, guestPassword(), 'guest')) {
     await attempt.giveBack();
     // As src/pages/sign-in.astro: the right password still waits for a place among the day's sign-ins.
-    return (await auth.guestSignedIn(req)) ? 'in' : 'limited';
+    return (await auth.guestSignedIn(req, attempt)) ? 'in' : 'limited';
   }
   await attempt.wrongPassword?.();
   return 'wrong';

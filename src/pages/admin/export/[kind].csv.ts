@@ -37,15 +37,19 @@ export const GET: APIRoute = async ({ params }) => {
     // Repeated on every row, one child's allergy would read as an allergy for each of them.
     rows = [['last', 'first', 'household', 'adult_or_child', 'answer', 'household_accommodations (once per household)', 'person_id']];
     const byId = new Map(s.people.map((p) => [p.id, p]));
-    // A guest whose name wasn't given yet sits beside the person who brings them, so the list still reads by family.
+    // A guest someone brings sorts right after that person, named or not, so the list still reads by family. A
+    // named guest's own last name is often empty, with the whole name in first, which would sort to the top.
     const named = s.people.filter((x) => s.isInvited(x, kind)).map((p) => {
       const host = p.plus_one_of ? byId.get(p.plus_one_of) : undefined;
+      const by = host ?? p;
+      const sort = [by.last, by.first, by.id, p.plus_one_of ? `1${p.first} ${p.last}` : '0'];
       return p.plus_one_of && !p.first && !p.last
-        ? { p, last: host?.last ?? '', first: `${host?.first ?? 'Someone'}’s guest (name not given yet)` }
-        : { p, last: p.last, first: p.first };
+        ? { p, sort, last: host?.last ?? '', first: `${host?.first ?? 'Someone'}’s guest (name not given yet)` }
+        : { p, sort, last: p.last, first: p.first };
     });
     const noted = new Set<string>();
-    for (const { p, last, first } of named.sort((a, b) => a.last.localeCompare(b.last) || a.first.localeCompare(b.first))) {
+    const order = (a: string[], b: string[]) => a.reduce((n, x, i) => n || x.localeCompare(b[i]), 0);
+    for (const { p, last, first } of named.sort((a, b) => order(a.sort, b.sort))) {
       const a = s.replies.get(`${p.id}:${kind}`);
       const h = household.get(p.household_id);
       const note = a === 1 && h?.access_note && !noted.has(p.household_id) ? h.access_note : '';

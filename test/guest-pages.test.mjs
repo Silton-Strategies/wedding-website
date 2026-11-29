@@ -12,6 +12,7 @@ import astroConfig from '../astro.config.mjs';
 import { kitVariants, kitWorkspace, variantsDir } from './support/sample-shape.mjs';
 import { theEvent } from './support/event-words.mjs';
 import { atTime, noonOn } from './support/clock.mjs';
+import { GUEST } from './support/passwords.mjs';
 
 // Host notes like <!-- Hosts: ... --> must never reach a guest, even in the page's code, so every page of
 // the engine and of both kits' samples is built with the site's own Markdown setup and checked.
@@ -51,8 +52,6 @@ const { saveHouseholdReply, clean } = await import('../src/lib/rsvp.ts');
 const { themes } = await import('../src/themes/index.ts');
 const container = await experimental_AstroContainer.create();
 
-// A throwaway password made up for these tests.
-const GUEST = 'paper lantern garden';
 const slugs = config.events.map((e) => e.slug);
 const col = (s) => s.replace(/-/g, '_');
 const header = ['household_id', 'person_id', 'first', 'last', 'adult_or_child', 'plus_ones_allowed', 'family_size', 'children', ...slugs.map(col)].join(',');

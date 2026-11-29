@@ -9,6 +9,7 @@ import { fakeD1 } from './support/d1.mjs';
 import config from '../event.config.ts';
 import { DEMO_SKIP } from './support/sample-shape.mjs';
 import { asHtml } from './support/event-words.mjs';
+import { ADMIN, GUEST } from './support/passwords.mjs';
 
 const { experimental_AstroContainer } = await import('astro/container');
 const { ensureSchema, db, loadHousehold } = await import('../src/lib/db.ts');
@@ -18,8 +19,6 @@ const { mapLinks } = await import('../src/lib/events.ts');
 const page = async (name) => (await import(`../src/pages/${name}.astro`)).default;
 const container = await experimental_AstroContainer.create();
 
-// A throwaway password made up for these tests.
-const GUEST = 'paper lantern garden';
 const slugs = config.events.map((e) => e.slug);
 const header = ['household_id', 'person_id', 'household_name', 'first', 'last', 'adult_or_child', 'plus_ones_allowed', ...slugs.map((s) => s.replace(/-/g, '_'))].join(',');
 
@@ -61,7 +60,7 @@ test('the lost-link page names no person and no event to someone who isn’t sig
 });
 
 test('the admin sign-in page’s heading names it', async () => {
-  await site({ ADMIN_PASSWORD: 'throwaway-admin-password-one' });
+  await site({ ADMIN_PASSWORD: ADMIN });
   const { html } = await render('admin/sign-in', { path: '/admin/' });
   assert.match(html, /<h1[^>]*>Admin sign-in<\/h1>/);
 });

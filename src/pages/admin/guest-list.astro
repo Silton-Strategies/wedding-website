@@ -179,6 +179,7 @@ const ageLines = (['child', 'adult'] as const).map((to) => {
         <ul>
           <li>{n(result.households, 'household')} and {n(result.people, 'person', 'people')} in this sheet</li>
           <li>{n(result.added, 'new household')}{result.addedNames.length > 0 && `: ${listOf(result.addedNames)}`}</li>
+          {result.addedUninvited.length > 0 && <li>{n(result.addedUninvited.length, 'new household')} marked uninvited, saved without a personal link and not counted: {listOf(result.addedUninvited)}</li>}
           {freshPeople.length > 0 && <li>{n(freshPeople.length, 'person', 'people')} added to a household already on the list: {listOf(freshPeople.map((p) => `${p.name} (${p.household})`))}. If that household already replied, it’s asked to answer for them.</li>}
           {returning.map((p) => <li>{p.name} ({p.household}) comes back to the guest list with their earlier answers, which count again: {p.earlier.join(', ')}. To have them asked again instead, give them a new person_id in the sheet.</li>)}
 

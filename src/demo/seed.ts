@@ -5,7 +5,7 @@
  */
 import guests from './guests.csv?raw';
 import { db, getSetting, setSetting } from '../lib/db';
-import { site } from '../lib/config';
+import { openRsvpEvent, site } from '../lib/config';
 import { importGuests, parseCsv } from '../lib/admin';
 import { CONTACT_KEY } from '../lib/contact';
 
@@ -34,7 +34,9 @@ export async function seedDemo() {
     // A household replies from its personal link, so the Replies page shows that link opened before the reply.
     stmts.push(d.prepare("UPDATE households SET coming = ?, changed_by = ?, changed_at = datetime('now', '-3 days'), opened_at = datetime('now', '-4 days') WHERE id = ?").bind(answer === 'yes' ? 1 : 0, r.first, r.household_id));
   }
-  stmts.push(d.prepare(
+  // Shared-password replies only where an event takes them, so the demo's Replies page doesn't show a table
+  // of replies that site could never get.
+  if (openRsvpEvent) stmts.push(d.prepare(
     `INSERT OR IGNORE INTO open_replies (id, name, email, attending, adults, children, note) VALUES
       ('o-demo-1', 'Rory Example', 'rory@example.com', 1, 2, 0, 'So happy for you all.'),
       ('o-demo-2', 'Casey Sample', 'casey@example.com', 0, 0, 0, 'Sorry to miss it.')`,

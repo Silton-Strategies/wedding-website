@@ -93,6 +93,8 @@ export interface EventConfig {
     noteLabel?: string;
     /** Ask how many children are coming on the shared-password form. */
     askChildren?: boolean;
+    /** Who counts as a child, like "Under 13", shown under the Children count on the shared-password form. */
+    childrenHint?: string;
     /** The intro on the shared-password reply form. */
     openIntro?: string;
   };

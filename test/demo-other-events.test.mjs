@@ -22,8 +22,11 @@ test('a demo whose made-up guests can’t be added says so and isn’t marked as
   ]);
   const said = t.mock.method(console, 'error', () => {});
   await seedDemo();
-  assert.equal(said.mock.callCount(), 1);
-  assert.match(said.mock.calls[0].arguments[0], /^Demo mode couldn’t add its made-up guests, because they’re written for the sample’s events/);
+  // Node prints its own warnings through console.error too, like a deprecation on a newer Node, and those
+  // say nothing about the demo.
+  const told = said.mock.calls.map((c) => c.arguments[0]).filter((m) => !String(m).startsWith('(node:'));
+  assert.equal(told.length, 1, told.join('\n'));
+  assert.match(told[0], /^Demo mode couldn’t add its made-up guests, because they’re written for the sample’s events/);
   assert.equal(await getSetting('demo_seeded'), null);
   assert.equal((await db().prepare('SELECT COUNT(*) AS n FROM open_replies').first()).n, 0);
 });
