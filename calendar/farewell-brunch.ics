@@ -1,0 +1,15 @@
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//preview.invalid//EN
+CALSCALE:GREGORIAN
+BEGIN:VEVENT
+UID:farewell-brunch-2027-09-19@preview.invalid
+DTSTAMP:20261130T134314Z
+DTSTART:20270919T150000Z
+DTEND:20270919T170000Z
+SUMMARY:Jamie & Morgan: Farewell Brunch
+LOCATION:12 Example Court\, Quillmere
+DESCRIPTION:Bagels\, coffee and one last goodbye before everyone heads home
+ .
+END:VEVENT
+END:VCALENDAR

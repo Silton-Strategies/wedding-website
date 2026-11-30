@@ -1,0 +1,15 @@
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//preview.invalid//EN
+CALSCALE:GREGORIAN
+BEGIN:VEVENT
+UID:ceremony-2027-09-18@preview.invalid
+DTSTAMP:20261130T134314Z
+DTSTART:20270918T210000Z
+DTEND:20270918T214500Z
+SUMMARY:Jamie & Morgan: Ceremony
+LOCATION:Quillmere Mill\, 1 Quillmere Mill Road\, Quillmere
+DESCRIPTION:Outdoors in the garden\, with chairs for everyone. Please arriv
+ e 15 minutes early to find a seat.
+END:VEVENT
+END:VCALENDAR

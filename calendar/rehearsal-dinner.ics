@@ -1,0 +1,15 @@
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//preview.invalid//EN
+CALSCALE:GREGORIAN
+BEGIN:VEVENT
+UID:rehearsal-dinner-2027-09-17@preview.invalid
+DTSTAMP:20261130T134314Z
+DTSTART:20270917T233000Z
+DTEND:20270918T023000Z
+SUMMARY:Jamie & Morgan: Rehearsal Dinner
+LOCATION:Quillmere Orchard Hall\, 48 Quillmere Orchard Road\, Quillmere
+DESCRIPTION:A dinner the night before the wedding\, after a run-through of 
+ the ceremony\, for family and the wedding party. Casual dress.
+END:VEVENT
+END:VCALENDAR
