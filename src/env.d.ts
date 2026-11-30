@@ -5,6 +5,11 @@ declare namespace App {
     /** The page a signed-out visitor was headed to, already checked to be on this site. */
     returnTo?: string;
     visible?: ReturnType<typeof import('./lib/events').visibleEvents>;
+    /**
+     * Set while the database isn't answering, on a page that shows only what the shared password opens
+     * (middleware.ts). The page then reads nothing from the database and offers nothing that needs it.
+     */
+    withoutDatabase?: boolean;
   }
 }
 

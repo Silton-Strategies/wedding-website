@@ -34,8 +34,26 @@ test('a family count of 1.5 asks for a whole number, and 9 still asks for a smal
   assert.deepEqual((await saveHouseholdReply(h.household, h.people, h.invitations, f)).missing, [`a whole number from 0 to 4 for ${theEvent(first.title)}`]);
   f.set(`n:${first.slug}`, '9');
   assert.deepEqual((await saveHouseholdReply(h.household, h.people, h.invitations, f)).missing, [`a number up to 4 for ${theEvent(first.title)}`]);
+  // -1 is a whole number already, so it is only told where the numbers start, as the page's own check says.
+  f.set(`n:${first.slug}`, '-1');
+  assert.deepEqual((await saveHouseholdReply(h.household, h.people, h.invitations, f)).missing, [`a number from 0 to 4 for ${theEvent(first.title)}`]);
   f.set(`n:${first.slug}`, '2.0');
   assert.deepEqual((await saveHouseholdReply(h.household, h.people, h.invitations, f)).missing, []);
+});
+
+test('a family count of -1 is told to choose a number from 0, not a whole number', async () => {
+  await site();
+  const form = new URLSearchParams(slugs.map((s) => [`n:${s}`, s === first.slug ? '-1' : '2']));
+  const h = await loadHousehold('F1');
+  form.set('rev', h.household.rev ?? '');
+  const res = await container.renderToResponse((await import('../src/pages/rsvp.astro')).default, {
+    request: new Request('https://x.test/rsvp/', { method: 'POST', body: form, headers: { 'content-type': 'application/x-www-form-urlencoded' } }),
+    locals: { session: { r: 'household', h: 'F1', v: 'x', exp: Date.now() + 3600_000 }, returnTo: '/rsvp/' },
+  });
+  const html = await res.text();
+  assert.equal(res.status, 400);
+  assert.match(html, /Choose a number from 0 to 4\./);
+  assert.doesNotMatch(html, /Choose a whole number/);
 });
 
 test('the shared-password form asks for a whole number instead of saving 1.5 as 1', async () => {

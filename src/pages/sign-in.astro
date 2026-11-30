@@ -56,8 +56,8 @@ if (posted?.has('password') && (inPlace || !sentToDoor(Astro.request, '/sign-in/
     message = 'The site isn’t open to guests yet. Please try again soon.';
   } else if (!isDemo() && guestLength(secret) < GUEST_MIN_LENGTH) {
     // Anyone can read this, so it names the rule the password breaks and never the password itself.
-    console.error(`Guest sign-in is switched off: GUEST_PASSWORD is shorter than ${GUEST_MIN_LENGTH} characters once spaces are left out. See guides/01-setup.md.`);
-    message = `The site isn’t open to guests yet. Hosts: GUEST_PASSWORD needs at least ${GUEST_MIN_LENGTH} characters, not counting spaces. See guides/01-setup.md.`;
+    console.error(`Guest sign-in is switched off: GUEST_PASSWORD is shorter than ${GUEST_MIN_LENGTH} characters once spaces and dashes are left out. See guides/01-setup.md.`);
+    message = `The site isn’t open to guests yet. Hosts: GUEST_PASSWORD needs at least ${GUEST_MIN_LENGTH} characters, not counting spaces or dashes. See guides/01-setup.md.`;
   } else {
     const attempt = await guestTry(Astro.request);
     if (!attempt.allowed) {

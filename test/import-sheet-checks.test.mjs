@@ -151,3 +151,13 @@ test('on the shared form, only the count that isn’t a whole number is marked',
   const r = await saveOpenReply(f);
   assert.deepEqual([r.missing, r.invalid], [['a whole number for how many are coming'], ['adults']]);
 });
+
+test('an event column with nothing the site reads as Y or N stops the import', async () => {
+  await fresh();
+  const ticks = sheet(row('H1', 'H1-1', 'Ann', 'Lee', { [slugs[0].replace(/-/g, '_')]: '✓' }), row('H2', 'H2-1', 'Bo', 'Kim', { [slugs[0].replace(/-/g, '_')]: '' }));
+  const p = await preview(ticks);
+  assert.ok(p.blockers.some((b) => b.includes(`The ${slugs[0].replace(/-/g, '_')} column has nothing the site reads as Y or N, like “✓”`)), p.blockers.join('\n'));
+  // A column that says N for everyone is a choice, not a mistake.
+  const none = sheet(row('H1', 'H1-1', 'Ann', 'Lee', { [slugs[0].replace(/-/g, '_')]: 'N' }));
+  assert.ok(!(await preview(none)).blockers.some((b) => /reads as Y or N/.test(b)));
+});

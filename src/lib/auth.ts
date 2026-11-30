@@ -117,25 +117,39 @@ async function sign(payload: Session): Promise<string> {
   return `${body}.${b64url(sig)}`;
 }
 
-/** A cookie this site made with its current key, whether or not it has run out. */
-async function readToken(token: string | undefined): Promise<Session | null> {
-  if (!token || !token.includes('.')) return null;
-  const [body, sig] = token.split('.');
+/** Whether a cookie's signature was made with `key`. A signature that isn't even readable wasn't. */
+async function macMatches(key: CryptoKey, body: string, sig: string): Promise<boolean> {
   try {
-    const mac = fromB64url(sig);
-    const data = enc.encode(body);
-    const payload = () => JSON.parse(new TextDecoder().decode(fromB64url(body))) as Session;
-    if (await crypto.subtle.verify('HMAC', await signingKey(), mac, data)) return payload();
-    // Another running copy may have just replaced the key, so a cookie it made is checked once more
-    // against the key as the database has it now, instead of being turned away for up to a minute.
-    // Only a cookie that reads as a sign-in still running is worth that, and not twice in a few seconds.
-    const s = payload();
-    const live = s && typeof s === 'object' && ['guest', 'household', 'admin'].includes(s.r) && typeof s.exp === 'number' && s.exp > Date.now();
-    if (!live || (cached && Date.now() - cached.at < KEY_MISS_RECHECK_MS)) return null;
-    return (await crypto.subtle.verify('HMAC', await signingKey(true), mac, data)) ? s : null;
+    return await crypto.subtle.verify('HMAC', key, fromB64url(sig), enc.encode(body));
+  } catch {
+    return false;
+  }
+}
+
+function parsed(body: string): Session | null {
+  try {
+    return JSON.parse(new TextDecoder().decode(fromB64url(body))) as Session;
   } catch {
     return null;
   }
+}
+
+/**
+ * A cookie this site made with its current key, whether or not it has run out. A database that doesn't
+ * answer while the key is read fails the page rather than counting as a wrong cookie, which would show a
+ * signed-in guest the sign-in form, and the shared details could never be shown (middleware.ts).
+ */
+async function readToken(token: string | undefined): Promise<Session | null> {
+  if (!token || !token.includes('.')) return null;
+  const [body, sig] = token.split('.');
+  if (await macMatches(await signingKey(), body, sig)) return parsed(body);
+  // Another running copy may have just replaced the key, so a cookie it made is checked once more
+  // against the key as the database has it now, instead of being turned away for up to a minute.
+  // Only a cookie that reads as a sign-in still running is worth that, and not twice in a few seconds.
+  const s = parsed(body);
+  const live = s && typeof s === 'object' && ['guest', 'household', 'admin'].includes(s.r) && typeof s.exp === 'number' && s.exp > Date.now();
+  if (!live || (cached && Date.now() - cached.at < KEY_MISS_RECHECK_MS)) return null;
+  return (await macMatches(await signingKey(true), body, sig)) ? s : null;
 }
 
 async function verify(token: string | undefined): Promise<Session | null> {
@@ -178,8 +192,41 @@ async function signedInWithPassword(request: Request): Promise<Session | null> {
  */
 async function passwordVersion(secret: string | undefined): Promise<string> {
   if (!secret) return '';
-  const mac = new Uint8Array(await crypto.subtle.sign('HMAC', await signingKey(), enc.encode(`pw:${secret}`)));
+  return versionWith(await signingKey(), secret);
+}
+
+async function versionWith(key: CryptoKey, secret: string): Promise<string> {
+  const mac = new Uint8Array(await crypto.subtle.sign('HMAC', key, enc.encode(`pw:${secret}`)));
   return [...mac.slice(0, 6)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * The sign-in a request carries, checked without the database, for the few pages that still show,
+ * with only what the shared password opens, while the database isn't answering. Only the signing key
+ * this running copy of the site last read can check a cookie, so a copy that hasn't read it yet lets
+ * no one in this way. A household's link and the events it was invited to live in the database, so a
+ * household that was removed or given a new link can't be told apart from one still invited. That is
+ * why every cookie, whatever door it came in by, opens no more than the shared password does, and why a
+ * site with no shared password opens nothing this way. A shared-password or host sign-in must still
+ * have been made with today's password, which the Worker's own settings hold. Every page checks the
+ * sign-in in full again once the database answers, so a lock-out made meanwhile still holds.
+ */
+export async function sessionWithoutDatabase(cookies: AstroCookies, url: URL): Promise<Session | null> {
+  const key = cached?.key;
+  const shared = guestPassword();
+  const token = cookies.get(cookieName(url))?.value;
+  if (!key || !shared || !token || !token.includes('.')) return null;
+  const [body, sig] = token.split('.');
+  const s = (await macMatches(key, body, sig)) ? parsed(body) : null;
+  if (!s || typeof s !== 'object' || typeof s.exp !== 'number' || s.exp <= Date.now()) return null;
+  const admin = adminPassword();
+  const allowed =
+    s.r === 'guest' ? !!s.v && s.v === (await versionWith(key, shared))
+    : s.r === 'admin' ? !!admin && !!s.v && s.v === (await versionWith(key, admin))
+    : s.r === 'household' && typeof s.h === 'string' && !!s.h;
+  if (!allowed) return null;
+  // A shared-password sign-in keeps its id, so the reply note its browser holds still reads as its own.
+  return { r: 'guest', v: '', exp: s.exp, ...(s.r === 'guest' && typeof s.i === 'string' ? { i: s.i } : {}) };
 }
 
 /**

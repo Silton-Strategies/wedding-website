@@ -1,0 +1,25 @@
+---
+/**
+ * Names on an admin check, one to a line. Household names the site makes up hold commas and "and" themselves,
+ * like "Dana, Chris and Pip Quill", so names joined into one sentence run together and the host can't tell
+ * where one household ends and the next begins.
+ */
+interface Props {
+  names: string[];
+  /** A first import makes every household new, so a long list is cut short rather than filling the page. */
+  max?: number;
+  /** Lets a checkbox point at the list it is about with aria-describedby. */
+  id?: string;
+}
+const { names, max = 12, id } = Astro.props;
+const shown = names.length > max ? names.slice(0, max) : names;
+const more = names.length - shown.length;
+---
+<ul class="name-list" id={id}>
+  {shown.map((name) => <li>{name}</li>)}
+  {more > 0 && <li>and {more} more</li>}
+</ul>
+<style>
+  .name-list { margin: var(--space-1) 0 0; padding-left: 1.25rem; overflow-wrap: anywhere; }
+  .name-list li + li { margin-top: .15rem; }
+</style>

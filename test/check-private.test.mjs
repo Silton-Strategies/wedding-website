@@ -87,3 +87,66 @@ test('every kind of spreadsheet the privacy check stops is ignored by Git too, s
   const ignored = readFileSync(fileURLToPath(new URL('../.gitignore', import.meta.url)), 'utf8').split(/\r?\n/);
   for (const ending of ['csv', 'tsv', 'xlsx', 'xlsm', 'xls', 'ods', 'numbers']) assert.ok(ignored.includes(`*.${ending}`), ending);
 });
+
+test('a phone number written with slashes, or in wide or Arabic digits, is caught, and a date written with slashes passes', () => {
+  // Built from parts, so this file holds no real-looking number for the check to find.
+  const wide = (s) => s.replace(/\d/g, (d) => String.fromCodePoint(0xff10 + Number(d)));
+  const arabic = (s) => s.replace(/\d/g, (d) => String.fromCodePoint(0x0660 + Number(d)));
+  const us = `(612) ${'734'}-2291`;
+  for (const real of [`030/${'1234'}567`, `299/734/${'22'}91`, `+49 30/${'1234'}567`, wide(us), arabic(`054-${'734'}-2291`), `ｔｅｌ ${wide(`020 ${'71'}23 ${'45'}67`)}`]) {
+    const r = run({ ...site, 'notes.md': `Call ${real}\n` });
+    assert.equal(r.code, 1, real);
+    assert.match(r.out, /notes\.md, line 1, has what looks like a phone number/);
+  }
+  for (const fine of ['The party is on 01/05/2027 10.00.', 'Doors open 05/01/27 10.00, until 2027/05/01.', 'Open 24/7, rooms 1/2 off', wide('+1 555-0123')]) assert.equal(run({ ...site, 'notes.md': `${fine}\n` }).code, 0, fine);
+});
+
+test('a drawing in public/ with words written in it stops the check, and a drawing of shapes alone passes', () => {
+  const words = '<svg xmlns="http://www.w3.org/2000/svg"><text x="1" y="9">Avery and Sam</text></svg>\n';
+  const shapes = '<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0h9v9z"/></svg>\n';
+  const r = run({ ...site, 'public/monogram.svg': words });
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /public\/monogram\.svg has words written in it as text, and anyone can open the files in public\/ without signing in/);
+  assert.equal(run({ ...site, 'public/ornament.svg': shapes }).code, 0);
+  // A drawing the build added to its public files from elsewhere, like an SVG a page imports, is read there.
+  const built = run({ ...site, 'dist/client/_astro/crest.svg': words.replace('<text', '<svg:tspan').replace('</text>', '</svg:tspan>'), '.gitignore': 'dist/\n' });
+  assert.equal(built.code, 1, built.out);
+  assert.match(built.out, /dist\/client\/_astro\/crest\.svg has words written in it/);
+  // A drawing from public/ that the build copied is named once, by its own file.
+  const both = run({ ...site, 'public/monogram.svg': words, 'dist/client/monogram.svg': words, '.gitignore': 'dist/\n' });
+  assert.equal(both.out.match(/has words written in it/g)?.length, 1, both.out);
+});
+
+test('a host note on a page that is never closed stops the check without printing the note, and closed ones pass', () => {
+  const page = (body) => ({ ...site, 'content/pages/travel.md': `---\ntitle: Travel\n---\n\n${body}\n` });
+  for (const body of ['Take the train.\n\n<!-- Hosts: the spare key is under the mat', 'Take the train. <!-- Hosts: ask Pat --> And then <!-- the bus ->']) {
+    const r = run(page(body));
+    assert.equal(r.code, 1, body);
+    assert.match(r.out, /content\/pages\/travel\.md, line \d+, starts a note for the hosts with <!-- but never ends it with -->/);
+    assert.doesNotMatch(r.out, /spare key|the bus/);
+  }
+  assert.match(run(page('One.\n\n<!-- Hosts: never closed')).out, /travel\.md, line 7,/);
+  for (const body of ['<!-- Hosts:\nchange `this` first\n-->\nText.', 'Write `<!--` to start a note.', '```\n<!-- shown as code\n```', '<!---> and <!--> are empty notes.']) assert.equal(run(page(body)).code, 0, body);
+});
+
+test('a spreadsheet already committed is named with the history it leaves behind', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'check-private-'));
+  try {
+    writeFileSync(join(dir, 'event.config.ts'), 'export default {};\n');
+    writeFileSync(join(dir, 'guests.csv'), 'name\nA\n');
+    writeFileSync(join(dir, 'draft.csv'), 'name\nA\n');
+    execFileSync('git', ['init', '-q', dir]);
+    execFileSync('git', ['-C', dir, 'add', '-f', 'event.config.ts', 'guests.csv']);
+    execFileSync('git', ['-C', dir, '-c', 'user.name=Host', '-c', 'user.email=host@example.com', 'commit', '-q', '-m', 'Add files']);
+    execFileSync('git', ['-C', dir, 'add', '-f', 'draft.csv']);
+    const r = spawnSync(process.execPath, [script], { cwd: dir, encoding: 'utf8' });
+    const out = r.stdout + r.stderr;
+    assert.equal(r.status, 1, out);
+    assert.match(out, /guests\.csv looks like a spreadsheet[^\n]*Deleting it doesn't take it out of the repository's history[^\n]*guides\/02-guest-list\.md/);
+    // A file added to Git but not yet committed leaves no history behind.
+    assert.match(out, /draft\.csv looks like a spreadsheet/);
+    assert.doesNotMatch(out.split('\n').find((l) => l.includes('draft.csv')), /history/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

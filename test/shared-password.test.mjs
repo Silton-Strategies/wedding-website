@@ -256,6 +256,56 @@ test('a shared-password guest who comes back sees that they replied, and only fr
   assert.match(back, /Got a personal link from us\? Reply there instead/);
 });
 
+// A guest who comes back to change a headcount sees what they sent, and can start from it instead of
+// typing everything again. The form starts blank unless they ask, so a reply for someone else never
+// carries the earlier email, which would replace the earlier reply.
+test('a shared-password guest who comes back sees what they sent, and can change it without typing it again', async () => {
+  await site();
+  const party = askChildren ? { adults: '2', children: '1' } : { adults: '2' };
+  const form = { attending: 'yes', name: 'Morgan Example', email: 'morgan@example.com', phone: '', ...party, access: 'yes', access_detail: 'A seat near the door', ...(notes ? { note: 'See you soon' } : {}) };
+  const sent = await render('rsvp', { path: '/rsvp/', method: 'POST', session: guest('sign-in-one'), form });
+  assert.equal(sent.res.status, 303);
+  const note = cookiesFrom(sent.set, '__Host-replied');
+  const thanks = await render('rsvp', { path: '/rsvp/?thanks=yes', session: guest('sign-in-one'), cookie: cookiesFrom(sent.set, '__Host-saved', '__Host-sent', '__Host-replied') });
+  assert.match(thanks.html, /href="\/rsvp\/\?change=1"[^>]*>\s*Change my reply/);
+
+  const back = await render('rsvp', { path: '/rsvp/', session: guest('sign-in-one'), cookie: note });
+  const shown = text(back.html);
+  const people = askChildren ? '2 adults and 1 child' : '2 people';
+  assert.match(shown, new RegExp(`What you sent ${literal(openEvent.title)}: Yes, ${people} coming Name: Morgan Example Email: morgan@example\\.com Dietary or accessibility need: A seat near the door`));
+  // The plain form stays blank.
+  assert.doesNotMatch(back.html, /value="Morgan Example"/);
+
+  const change = await render('rsvp', { path: '/rsvp/?change=1', session: guest('sign-in-one'), cookie: note });
+  assert.match(change.html, /name="name"[^>]*value="Morgan Example"|value="Morgan Example"[^>]*name="name"/);
+  assert.match(change.html, /value="morgan@example\.com"/);
+  assert.match(change.html, /name="adults"[^>]*value="2"|value="2"[^>]*name="adults"/);
+  assert.match(change.html, /name="attending" value="yes" checked|value="yes"[^>]*name="attending"[^>]*checked/);
+  assert.match(change.html, />A seat near the door</);
+  assert.match(text(change.html), /To reply for someone else instead, start with a blank form/);
+
+  // Another sign-in on the same device sees nothing of it.
+  const other = await render('rsvp', { path: '/rsvp/?change=1', session: guest('sign-in-two'), cookie: note });
+  assert.doesNotMatch(other.html, /Morgan Example|morgan@example\.com/);
+});
+
+// After the host moves openRsvp to another event, a reply sent for the old one belongs to that event, so the
+// form for the new one never shows it as what this guest sent. A reply saved before the event was kept counts
+// for whichever event takes replies now.
+test('a shared-password guest sees only what they sent for the event that takes replies now', async () => {
+  await site();
+  const sent = await render('rsvp', { path: '/rsvp/', method: 'POST', session: guest('sign-in-one'), form: { attending: 'yes', name: 'Morgan Example', email: 'morgan@example.com', adults: '2' } });
+  assert.equal(sent.res.status, 303);
+  const note = cookiesFrom(sent.set, '__Host-replied');
+  assert.equal(count('SELECT COUNT(*) AS n FROM open_replies WHERE event = ?', openEvent.slug), 1);
+  sqlite().prepare("UPDATE open_replies SET event = 'an-older-event'").run();
+  const moved = await render('rsvp', { path: '/rsvp/?change=1', session: guest('sign-in-one'), cookie: note });
+  assert.doesNotMatch(moved.html, /What you sent|Your reply, ready to change|Morgan Example/);
+  sqlite().prepare('UPDATE open_replies SET event = NULL').run();
+  const older = await render('rsvp', { path: '/rsvp/?change=1', session: guest('sign-in-one'), cookie: note });
+  assert.match(older.html, /value="Morgan Example"/);
+});
+
 test('the shared-password thank-you fits a gathering that isn’t a celebration', async () => {
   await site();
   const kind = siteConfig.kind;

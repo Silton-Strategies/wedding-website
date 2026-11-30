@@ -22,7 +22,7 @@ const setupProblem = !secret
     ? `ADMIN_PASSWORD must be at least ${ADMIN_MIN_LENGTH} characters. Change ADMIN_PASSWORD in Cloudflare to a longer one.`
     // The guest password forgives case and spaces, so "Mazel Tov" and "mazeltov" count as the same password.
     : !isDemo() && normalizePassword(secret) === normalizePassword(guestPassword() ?? '')
-      ? 'ADMIN_PASSWORD is the same as GUEST_PASSWORD (case and spaces don’t count as a difference). Change ADMIN_PASSWORD in Cloudflare, not GUEST_PASSWORD, because guests already know the guest password.'
+      ? 'ADMIN_PASSWORD is the same as GUEST_PASSWORD (case, spaces and dashes don’t count as a difference). Change ADMIN_PASSWORD in Cloudflare, not GUEST_PASSWORD, because guests already know the guest password.'
       : '';
 const shownProblem = !secret
   ? setupProblem

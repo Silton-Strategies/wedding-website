@@ -71,13 +71,15 @@ matters in it, without "photo of." Show me the old and new lines.
 ## Things to know
 
 - **Only photos in `content/photos` show.** Your site's security rules block pictures from other websites, so a link to a photo elsewhere shows nothing.
-- **Don't put photos in the `public` folder.** Files there are open to anyone on the internet without signing in. The site's check stops the deploy if it finds one.
+- **Don't put photos in the `public` folder.** Files there are open to anyone on the internet without signing in. The site's check stops the deploy if it finds one. The same goes for a drawing with words in it, like a monogram or a drawn invitation, since its words could show names, a date or a place to strangers.
 - **Think about who's in the photo.** Every signed-in guest can see it, whatever page it's on. Ask before you post a photo of someone else's child.
 
 ## If something goes wrong
 
 - **The deploy stopped with "The photos in content/photos add up to 2.3 MB."** Shrink them more, or take some out, until the total is under 1.5 MB.
 - **The deploy stopped with "... would be public without a sign-in. Move it to content/photos/."** A photo or file is in the `public` folder. Move it to `content/photos`.
+- **The deploy stopped with "... has words written in it as text, and anyone can open the files in public/ without signing in".** A drawing in the `public` folder has words in it. If guests should see it, move it to `content/photos`. If it's an ornament whose words aren't private, turn the words into shapes in your drawing app, often with **Convert to outlines** or **Object to path**.
+- **The deploy stopped with "... is named like a picture or a font, but it isn't one inside".** The file's ending says picture, but it holds something else, like a renamed list. Delete it, or open it and save it again as a picture.
 - **The build stopped with "the photo line points to /photos/..., but content/photos has no photo with that name."** The message lists the photos that are there. Fix the spelling in the photo line, including the ending, or add the photo.
 - **The build stopped with "the photo ... can't be shown, because the site shows only photos ending in .jpg, .jpeg, .png, .webp, .avif or .gif."** The ending has to be one of those, all lowercase or all capitals. An iPhone's HEIC photo is the usual cause. Save it again as a JPG, and change the photo line to the new name.
 - **The photo doesn't show.** Check that the name in the photo line matches the file, including `.jpg` or `.png`, and that it starts with `/photos/`.

@@ -6,8 +6,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { parse } from 'yaml';
+import { KIT_ONLY } from './support/sample-shape.mjs';
 
-test('the check runs on pull requests and on pushes to main, but not again for a family\'s merged pull request or for live', () => {
+test('the check runs on pull requests and on pushes to main, but not again for a family\'s merged pull request or for live', { skip: KIT_ONLY }, () => {
   const yml = parse(readFileSync(new URL('../.github/workflows/check.yml', import.meta.url), 'utf8'));
   assert.ok('pull_request' in yml.on);
   assert.deepEqual(yml.on.push.branches, ['main']);

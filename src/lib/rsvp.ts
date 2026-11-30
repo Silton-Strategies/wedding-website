@@ -2,7 +2,7 @@ import { db, getSetting, type Household, type Invitation, type Person, type Repl
 import { invitedTo } from './events';
 // The same wording as the RSVP page, so the message after Send matches the question on the form.
 import { theEvent } from '../components/event-title';
-import { site } from './config';
+import { site, openRsvpEvent } from './config';
 import { randomToken, sha256 } from './auth';
 import { isDemo } from './env';
 import { fullEmail, isUnnamedHousehold, phoneDigits } from './sheet';
@@ -218,10 +218,12 @@ export async function saveHouseholdReply(
         const raw = String(form.get(g.field) ?? '').trim();
         const n = wholeNumber(raw) ? Number(raw) : NaN;
         if (!(n >= 0 && n <= g.list.length)) {
-          // 1.5 is below the limit, so it is told it needs a whole number rather than a smaller one.
+          // 1.5 is below the limit, so it is told it needs a whole number rather than a smaller one. -1 is
+          // whole already, so it is only told where the numbers start, as the page's own check says.
           const at = `for ${g.word ? `the ${g.word} at ` : ''}${titleOf(slug)}`;
           add(raw === '' ? `how many ${g.word ? `${g.word} are` : 'are'} coming to ${titleOf(slug)}`
-            : wholeNumber(raw) ? `a number up to ${g.list.length} ${at}` : `a whole number from 0 to ${g.list.length} ${at}`, g.field);
+            : wholeNumber(raw) ? `a number up to ${g.list.length} ${at}`
+            : wholeNumber(raw.replace(/^-/, '')) ? `a number from 0 to ${g.list.length} ${at}` : `a whole number from 0 to ${g.list.length} ${at}`, g.field);
           continue;
         }
         g.list.forEach((p, i) => answers.push({ person: p.id, event: slug, attending: i < n ? 1 : 0 }));
@@ -239,7 +241,8 @@ export async function saveHouseholdReply(
   // A second or third guest is asked about only after a yes to the one before. A name typed without an
   // answer counts as a yes, because without JavaScript the name box shows beside the question. Without
   // JavaScript every guest question shows too, so a yes to a later guest means the ones before it are
-  // coming as well, and a guest named there is never dropped without a word.
+  // coming as well, and a guest named there is never dropped without a word. A no to an earlier guest
+  // beside that yes can't both be right, so the earlier question is asked again instead of guessed.
   const bringing = new Map<string, boolean>();
   for (const p of listed) {
     if (!answers.some((a) => a.person === p.id && a.attending)) continue;
@@ -252,9 +255,11 @@ export async function saveHouseholdReply(
     for (let n = 1; n <= p.plus_ones; n++) {
       if (n > last && n > 1 && !bringing.get(`${p.id}:${n - 1}`)) break;
       const v = form.get(`bring:${p.id}:${n}`);
-      if (n <= last) bringing.set(`${p.id}:${n}`, true);
+      const whether = `whether ${listed.length === 1 ? 'you’re' : `${who(p)} is`} bringing ${n === 1 ? 'a guest' : 'another guest'}`;
+      if (n < last && v === 'no') add(`${whether}, since ${listed.length === 1 ? 'you' : who(p)} said no here but yes to a later guest`, `bring:${p.id}:${n}`);
+      else if (n <= last) bringing.set(`${p.id}:${n}`, true);
       else if (v === 'no') bringing.set(`${p.id}:${n}`, false);
-      else add(`whether ${listed.length === 1 ? 'you’re' : `${who(p)} is`} bringing ${n === 1 ? 'a guest' : 'another guest'}`, `bring:${p.id}:${n}`);
+      else add(whether, `bring:${p.id}:${n}`);
     }
   }
   if (missing.length) return { missing, invalid };
@@ -408,9 +413,25 @@ export async function saveOpenReply(form: FormData, mayCreate = true, signIn?: s
 
   // Replies may have closed since the page checked, so the insert checks again as it saves.
   const res = await db().prepare(
-    `INSERT INTO open_replies (id, name, email, phone, attending, adults, children, access_note, note, sign_in) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+    `INSERT INTO open_replies (id, name, email, phone, attending, adults, children, access_note, note, sign_in, event) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
      WHERE NOT EXISTS (SELECT 1 FROM settings WHERE key = 'rsvp_closed' AND value = '1')`,
   ).bind(`o-${randomToken(9)}`, name, email || null, phone || null, attending, attending ? adults : 0, attending ? children : 0,
-    attending ? accessNote(form) : null, clean(form.get('note'), MAX.text) || null, signIn ? (await sha256(`reply-sign-in:${signIn}`)).slice(0, 32) : null).run();
+    attending ? accessNote(form) : null, clean(form.get('note'), MAX.text) || null, signIn ? await signInMark(signIn) : null,
+    openRsvpEvent?.slug ?? null).run();
   return res.meta.changes ? { missing: [], created: true } : { missing: [], created: false, stale: 'closed' };
+}
+
+/** The fingerprint a shared-password reply keeps of the sign-in it came from, never the sign-in's own id. */
+const signInMark = async (signIn: string) => (await sha256(`reply-sign-in:${signIn}`)).slice(0, 32);
+
+export interface SentOpenReply { name: string; email: string | null; phone: string | null; attending: number; adults: number; children: number; access_note: string | null; note: string | null }
+/**
+ * The newest shared-password reply sent from this sign-in for the event that takes them now, so the guest
+ * can see what they sent and change it without typing it all again. Only the browser that sent it holds that
+ * sign-in. A reply for an event that took them before belongs to that event, so it is never shown as this one's.
+ */
+export async function lastOpenReplyFrom(signIn: string): Promise<SentOpenReply | null> {
+  if (!openRsvpEvent) return null;
+  return db().prepare('SELECT name, email, phone, attending, adults, children, access_note, note FROM open_replies WHERE sign_in = ? AND (event IS NULL OR event = ?) ORDER BY created_at DESC, rowid DESC LIMIT 1')
+    .bind(await signInMark(signIn), openRsvpEvent.slug).first<SentOpenReply>();
 }

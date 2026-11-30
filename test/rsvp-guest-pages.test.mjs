@@ -128,11 +128,27 @@ test('a family listed by size reads back how many adults and how many children a
 test('without JavaScript, a yes to a second guest keeps both guests instead of dropping one', async () => {
   await site();
   await importGuests([header, row('H1', 'H1-1', '', 'Riley', 'Tester', 'adult', 2, '', '', ...all)].join('\n'), 'https://x.test');
-  const form = await replyAll('H1', 'yes', { 'bring:H1-1:1': 'no', 'bring:H1-1:2': 'yes', 'plus:H1-1:2': 'Taylor Quinn' });
+  const form = await replyAll('H1', 'yes', { 'bring:H1-1:2': 'yes', 'plus:H1-1:2': 'Taylor Quinn' });
   assert.equal((await render('rsvp', { path: '/rsvp/', method: 'POST', session: household('H1'), form })).res.status, 303);
   const guests = (await loadHousehold('H1')).people.filter((p) => p.plus_one_of);
   assert.equal(guests.length, 2);
   assert.ok(guests.some((g) => g.first === 'Taylor' && g.last === 'Quinn'));
+});
+
+// Without JavaScript every guest question shows at once, so a guest can say no to the first and yes to the
+// second. Counting the first anyway would put one person too many on the caterer's list.
+test('without JavaScript, a no to a first guest beside a yes to a second is asked about, not guessed', async () => {
+  await site();
+  await importGuests([header, row('H1', 'H1-1', '', 'Riley', 'Tester', 'adult', 2, '', '', ...all)].join('\n'), 'https://x.test');
+  const form = await replyAll('H1', 'yes', { 'bring:H1-1:1': 'no', 'bring:H1-1:2': 'yes', 'plus:H1-1:2': 'Taylor Quinn' });
+  const sent = await render('rsvp', { path: '/rsvp/', method: 'POST', session: household('H1'), form });
+  assert.equal(sent.res.status, 400);
+  const page = text(sent.html);
+  assert.match(page, /whether you’re bringing a guest, since you said no here but yes to a later guest/);
+  assert.match(page, /This says no, but a later guest says yes\. Change one of them\./);
+  // The second guest's name stays in the form, and nothing is saved.
+  assert.match(sent.html, /name="plus:H1-1:2"[^>]*value="Taylor Quinn"|value="Taylor Quinn"[^>]*name="plus:H1-1:2"/);
+  assert.equal((await loadHousehold('H1')).people.filter((p) => p.plus_one_of).length, 0);
 });
 
 test('“Who is answering?” is left for the guest to choose on a first reply', async () => {

@@ -5,6 +5,7 @@
  */
 import Site from '../../layouts/Site.astro';
 import SectionHeading from '../../components/SectionHeading.astro';
+import NameList from '../../components/NameList.astro';
 import Button from '../../components/Button.astro';
 import { importGuests, linksShown, newLink, newLinksForUnopened, deleteHousehold, removeHousehold, openRepliesOf, orphanedEvents, sheetColumns, sheetTemplate, toCsv, type ImportResult } from '../../lib/admin';
 import { randomToken } from '../../lib/auth';
@@ -13,10 +14,25 @@ import { site } from '../../lib/config';
 import { isDemo } from '../../lib/env';
 import { theEvent } from '../../components/event-title';
 
+// Excel's Unicode Text, and a file saved from it as .csv, is UTF-16, two bytes for each letter. Read any other
+// way it looks like a sheet with no columns at all. Its first line is the header row, so for its plain letters
+// one byte of each pair is 0, which no other text file has.
+const utf16Of = (b: Uint8Array): 'utf-16le' | 'utf-16be' | null => {
+  if (b[0] === 0xff && b[1] === 0xfe) return 'utf-16le';
+  if (b[0] === 0xfe && b[1] === 0xff) return 'utf-16be';
+  const head = b.subarray(0, Math.min(b.length, 64) & ~1);
+  const zeros = (odd: number) => head.filter((x, i) => i % 2 === odd && x === 0).length;
+  if (head.length < 8) return null;
+  if (zeros(1) >= head.length / 4 && zeros(0) === 0) return 'utf-16le';
+  if (zeros(0) >= head.length / 4 && zeros(1) === 0) return 'utf-16be';
+  return null;
+};
 // Excel on Windows saves CSV files in Windows-1252, not UTF-8. Reading those as UTF-8 turns "José" into "Jos�".
 // Excel set to another language saves in that language's code page instead, which no file says, so Hebrew,
 // Greek or Polish names read this way come out garbled. The host is told, with a row of the sheet to check.
 const readSheet = (bytes: ArrayBuffer): { text: string; notUtf8: string | null } => {
+  const utf16 = utf16Of(new Uint8Array(bytes));
+  if (utf16) return { text: new TextDecoder(utf16).decode(bytes), notUtf8: null };
   try { return { text: new TextDecoder('utf-8', { fatal: true }).decode(bytes), notUtf8: null }; } catch {
     const text = new TextDecoder('windows-1252').decode(bytes);
     return { text, notUtf8: text.split('\n').slice(1).find((line) => /[^\x00-\x7f]/.test(line))?.trim().slice(0, 80) ?? '' };
@@ -37,6 +53,8 @@ let removeCheck: { id: string; name: string } | null = null;
 let eraseReplies: { id: string; name: string; created_at: string }[] = [];
 // The recovery after an Apply that stopped before showing its links. One query, so the page can always offer it.
 let unshownCheck = (await newLinksForUnopened(Astro.url.origin, { preview: true, unshown: true })).households;
+// Links whose save never answered may be saved unseen, so the recovery for them is offered on the same page.
+const unshownNow = async () => (await newLinksForUnopened(Astro.url.origin, { preview: true, unshown: true }).catch(() => ({ households: unshownCheck }))).households;
 const form = Astro.request.method === 'POST' ? await Astro.request.formData().catch(() => new FormData()) : null;
 const action = String(form?.get('action') ?? '');
 // The demo can check a sheet, because that writes nothing, but it never changes the guest list.
@@ -58,6 +76,7 @@ if (form && isDemo() && action !== 'preview') {
       });
       // Everything slow is done, so the links are as good as shown, and no recovery should replace them.
       await linksShown(result.unshown);
+      if (result.linksUnsure) unshownCheck = await unshownNow();
       if (result.refused === 'applied') {
         message = unshownCheck.length
           ? 'This import was already applied, so nothing changed this time. It stopped before its page showed the personal links it saved. Use New links for the import that didn’t finish, below.'
@@ -88,9 +107,10 @@ if (form && isDemo() && action !== 'preview') {
     if (!unopenedCheck.length) { message = 'Every household has opened its personal link, so there’s nothing to replace.'; unopenedCheck = null; }
   } else if (action === 'unopened') {
     unopened = await newLinksForUnopened(Astro.url.origin);
+    if (unopened.stopped) unshownCheck = await unshownNow();
   } else if (action === 'unshown') {
     unopened = await newLinksForUnopened(Astro.url.origin, { unshown: true });
-    unshownCheck = [];
+    unshownCheck = unopened.stopped ? await unshownNow() : [];
   } else if (action === 'erase-check' || action === 'erase') {
     const id = String(form.get('id'));
     const h = await db().prepare('SELECT id, name FROM households WHERE id = ?').bind(id).first<{ id: string; name: string }>();
@@ -122,8 +142,6 @@ const csvHref = (text: string) => `data:text/csv;charset=utf-8,%EF%BB%BF${encode
 // A refresh or a second press sends the same Apply again, so each preview carries its own one-time mark.
 const applyToken = result?.previewOnly ? randomToken(12) : '';
 const n = (count: number, word: string, many = `${word}s`) => `${count} ${count === 1 ? word : many}`;
-// A first import makes every household new, so a long list is cut short rather than filling the page.
-const listOf = (names: string[]) => (names.length > 12 ? `${names.slice(0, 12).join(', ')} and ${names.length - 12} more` : names.join(', '));
 const template = sheetTemplate();
 // Who gains or loses each event, one line per event and direction, so a column sorted on its own shows up.
 const saidBefore = (a: 'yes' | 'no' | null, change: 'gains' | 'loses') => (!a ? '' : change === 'loses' ? ` (had said ${a})` : ` (their earlier ${a} counts again)`);
@@ -144,12 +162,14 @@ const eventColumns = site.events.map((e) => `${e.slug.replace(/-/g, '_')} (${e.t
 const freshPeople = result?.addedPeople.filter((p) => !p.earlier.length) ?? [];
 const returning = result?.addedPeople.filter((p) => p.earlier.length) ?? [];
 /** What happens to the reply of a family listed by size whose places change. */
-const recountLine = (r: ImportResult['recounted'][number], done: boolean) => [
-  `Household ${r.id} (${r.name}) had replied before its places changed.`,
-  r.kept.length ? `${done ? 'These numbers carried over' : 'These numbers carry over'}: ${r.kept.join('; ')}.` : '',
-  r.cleared.length ? `${done ? 'These didn’t fit its new places, so they were cleared' : 'These don’t fit its new places, so they’re cleared'}: ${r.cleared.join('; ')}.` : '',
-  r.asked ? `The household ${done ? 'is' : 'will be'} asked to reply again for what’s missing.` : '',
-].filter(Boolean).join(' ');
+const recountLine = (r: ImportResult['recounted'][number], done: boolean) => r.late
+  ? `Household ${r.id} (${r.name}) replied while this import was saving, for the places it had before, so its reply stays as it sent it. The household is asked to look over its reply and send it again for its new places.`
+  : [
+    `Household ${r.id} (${r.name}) had replied before its places changed.`,
+    r.kept.length ? `${done ? 'These numbers carried over' : 'These numbers carry over'}: ${r.kept.join('; ')}.` : '',
+    r.cleared.length ? `${done ? 'These didn’t fit its new places, so they were cleared' : 'These don’t fit its new places, so they’re cleared'}: ${r.cleared.join('; ')}.` : '',
+    r.asked ? `The household ${done ? 'is' : 'will be'} asked to reply again for what’s missing.` : '',
+  ].filter(Boolean).join(' ');
 const detailLine = (c: ImportResult['detailChanges'][number]) => `${c.name} (household ${c.id}): ${c.changes.join(', ')}`;
 // A long list of detail changes is counted by kind, with every line a press away, so a column of phone numbers a
 // spreadsheet changed can't hide behind "and 18 more".
@@ -178,9 +198,9 @@ const ageLines = (['child', 'adult'] as const).map((to) => {
         {result.blockers.length > 0 && <p class="note">Nothing has changed yet. Fix the sheet and import it again.</p>}
         <ul>
           <li>{n(result.households, 'household')} and {n(result.people, 'person', 'people')} in this sheet</li>
-          <li>{n(result.added, 'new household')}{result.addedNames.length > 0 && `: ${listOf(result.addedNames)}`}</li>
-          {result.addedUninvited.length > 0 && <li>{n(result.addedUninvited.length, 'new household')} marked uninvited, saved without a personal link and not counted: {listOf(result.addedUninvited)}</li>}
-          {freshPeople.length > 0 && <li>{n(freshPeople.length, 'person', 'people')} added to a household already on the list: {listOf(freshPeople.map((p) => `${p.name} (${p.household})`))}. If that household already replied, it’s asked to answer for them.</li>}
+          <li>{n(result.added, 'new household')}{result.addedNames.length > 0 && <>: <NameList names={result.addedNames} /></>}</li>
+          {result.addedUninvited.length > 0 && <li>{n(result.addedUninvited.length, 'new household')} marked uninvited, saved without a personal link and not counted: <NameList names={result.addedUninvited} /></li>}
+          {freshPeople.length > 0 && <li>{n(freshPeople.length, 'person', 'people')} added to a household already on the list. If that household already replied, it’s asked to answer for them. <NameList names={freshPeople.map((p) => `${p.name} (${p.household})`)} /></li>}
           {returning.map((p) => <li>{p.name} ({p.household}) comes back to the guest list with their earlier answers, which count again: {p.earlier.join(', ')}. To have them asked again instead, give them a new person_id in the sheet.</li>)}
 
           <li>{n(result.newLinks, 'new personal link')} to send</li>
@@ -258,13 +278,14 @@ const ageLines = (['child', 'adult'] as const).map((to) => {
               </>
             )}
           </>
-        ) : <p>No new personal links. Every household in the sheet already had one.{unshownCheck.length > 0 && ' An earlier import stopped before it showed the links it saved. Use New links for the import that didn’t finish, below.'}</p>}
+        ) : !result.linksUnsure && <p>No new personal links. Every household in the sheet already had one.{unshownCheck.length > 0 && ' An earlier import stopped before it showed the links it saved. Use New links for the import that didn’t finish, below.'}</p>}
       </div>
     )}
     {unopenedCheck && (
       <div class="panel" id="unopened-check" tabindex="-1">
         <h2 class="heading">Make new links for {n(unopenedCheck.length, 'household')} that haven’t opened theirs?</h2>
-        <p>Their links stop working, and each needs its new link sent again: {listOf(unopenedCheck.map((h) => h.name))}. That includes links you already sent that nobody has opened yet. A household that opens its link before you select Make new links keeps it.</p>
+        <p>Their links stop working, and each needs its new link sent again. That includes links you already sent that nobody has opened yet. A household that opens its link before you select Make new links keeps it.</p>
+        <NameList names={unopenedCheck.map((h) => h.name)} />
         <form method="post" data-once="Making links…">
           <input type="hidden" name="action" value="unopened" />
           <div class="actions"><Button type="submit">Make new links</Button><Button href="/admin/guest-list/" variant="outline">Cancel</Button></div>
@@ -274,6 +295,7 @@ const ageLines = (['child', 'adult'] as const).map((to) => {
     {unopened && (
       <div class="panel" id="unopened-result" tabindex="-1">
         <h2 class="heading">{n(unopened.links.length, 'new personal link')}</h2>
+        {unopened.stopped && <p class="note">Making links stopped partway.{unopened.links.length > 0 && ' The personal links below were saved and work now, so keep them.'} Others may have been saved without showing here, so nobody has them yet. Use New links for the import that didn’t finish, below, so those households get links you can see.</p>}
         {unopened.skipped > 0 && <p class="note">{n(unopened.skipped, 'household')} opened {unopened.skipped === 1 ? 'its link' : 'their links'} or got a new one meanwhile, so {unopened.skipped === 1 ? 'it keeps it' : 'they keep theirs'}.</p>}
         {unopened.links.length > 0 && (
           <>
@@ -320,16 +342,20 @@ const ageLines = (['child', 'adult'] as const).map((to) => {
         <form method="post">
           <input type="hidden" name="action" value="erase" /><input type="hidden" name="id" value={eraseCheck.id} />
           {eraseReplies.length > 0 && (
-            <label class="check"><input type="checkbox" name="open_replies" value={eraseReplies.map((o) => o.id).join(',')} checked /> Also delete {eraseReplies.length === 1 ? 'the shared-password reply' : `the ${eraseReplies.length} shared-password replies`} with the same email or phone as this household, from {listOf(eraseReplies.map((o) => o.name))}. {eraseReplies.length === 1 ? 'It holds' : 'They hold'} a name, contact details and any accommodations given.</label>
+            <>
+            <label class="check"><input type="checkbox" name="open_replies" value={eraseReplies.map((o) => o.id).join(',')} checked aria-describedby={eraseReplies.length > 1 ? 'erase-reply-names' : undefined} /> Also delete {eraseReplies.length === 1 ? 'the shared-password reply' : `the ${eraseReplies.length} shared-password replies`} with the same email or phone as this household, from {eraseReplies.length === 1 ? eraseReplies[0].name : 'the guests listed below'}. {eraseReplies.length === 1 ? 'It holds' : 'They hold'} a name, contact details and any accommodations given.</label>
+            {eraseReplies.length > 1 && <NameList id="erase-reply-names" names={eraseReplies.map((o) => o.name)} />}
+            </>
           )}
           <div class="actions"><Button type="submit">Erase for good</Button><Button href="/admin/guest-list/" variant="outline">Cancel</Button></div>
         </form>
       </div>
     )}
-    {unshownCheck.length > 0 && !unopened && (
+    {unshownCheck.length > 0 && (!unopened || unopened.stopped) && (
       <div class="panel" id="unshown-check" tabindex="-1">
         <h2 class="heading">An import didn’t finish</h2>
-        <p>An Apply stopped before its page showed the personal links it saved, so nobody has seen them: {listOf(unshownCheck.map((h) => h.name))}.</p>
+        <p>An Apply stopped before its page showed the personal links it saved, so nobody has seen them:</p>
+        <NameList names={unshownCheck.map((h) => h.name)} />
         <p class="note">First import the same sheet again, so households still without a link get one. Then make new links for these households. Links you already sent from an earlier import keep working.</p>
         <form method="post" data-once="Making links…">
           <input type="hidden" name="action" value="unshown" />

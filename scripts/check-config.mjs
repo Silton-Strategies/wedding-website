@@ -32,16 +32,17 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join, resolve, basename } from 'node:path';
 import { tmpdir } from 'node:os';
 
-// Node reads the site's .ts files by itself only from version 22.18 on, and in version 23 only from 23.6 on.
-// An older one stops at the first of them with ERR_UNKNOWN_FILE_EXTENSION, which doesn't say what to do, so
-// this is checked before they load.
-const [major, minor] = process.versions.node.split('.').map(Number);
-if (major < 22 || (major === 22 && minor < 18) || (major === 23 && minor < 6)) {
-  console.error(`This site needs Node.js 22.18 or newer${major === 23 ? ' (in version 23, 23.6 or newer)' : ''}, and this terminal has Node.js ${process.versions.node}. Install Node.js 24, or the newest LTS version, from nodejs.org, then close this terminal, open a new one in the same folder and try again (START-HERE.md, step 8B).`);
+// Astro, which builds the site, refuses Node 22 before 22.23.4, and Node reads the site's .ts files by itself
+// in version 23 only from 23.6 on. An older one stops with Astro's own message or with
+// ERR_UNKNOWN_FILE_EXTENSION, neither of which says what to do, so this is checked first. It matches the
+// engines line in package.json, which test/node-engines.test.mjs holds to what the installed packages need.
+const [major, minor, patch] = process.versions.node.split('.').map(Number);
+if (major < 22 || (major === 22 && (minor < 23 || (minor === 23 && patch < 4))) || (major === 23 && minor < 6)) {
+  console.error(`This site needs Node.js 22.23.4 or newer${major === 23 ? ' (in version 23, 23.6 or newer)' : ''}, and this terminal has Node.js ${process.versions.node}. Install Node.js 24, or the newest LTS version, from nodejs.org, then close this terminal, open a new one in the same folder and try again (START-HERE.md, step 8B).`);
   process.exit(1);
 }
-const { validateConfig, configWarnings, parseJsonc, readPageFor, readPageKeys, readPageTitle, pageSettings, pageSettingProblems, unquotedColonProblems, RESERVED_PAGES } = await import('../src/lib/validate.ts');
-const { configText, describeLeftovers, findSampleLeftovers, visibleText, SAMPLE_FLAG } = await import('./sample-check.mjs');
+const { validateConfig, configWarnings, parseJsonc, readPageFor, readPageKeys, readPageTitle, pageSettings, pageSettingProblems, unquotedColonProblems, pageApostropheProblems, RESERVED_PAGES } = await import('../src/lib/validate.ts');
+const { configText, describeLeftovers, findSampleLeftovers, holdsSample, visibleText, SAMPLE_FLAG } = await import('./sample-check.mjs');
 const { uncommittedFiles } = await import('./site-name.mjs');
 
 /** The one branch Cloudflare's GitHub deploys publish. Every other branch, main included, is a draft. */
@@ -235,7 +236,7 @@ try {
   } catch {
     // A file that can't be opened at all has no quote marks to look at.
   }
-  problems.push(`${file}: couldn't be read (${err.message}). ${curly ? 'It has curly quote marks (“ or ”), which an editor like TextEdit, Word or Notes types in place of straight ones. Type straight quotes (") instead.' : 'Check for a missing quote, comma or bracket.'}`);
+  problems.push(`${file}: couldn't be read (${err.message}). ${curly ? 'It has curly quote marks (“ or ”), which an editor like TextEdit, Word or Notes, or an iPhone or iPad keyboard with Smart Punctuation on, types in place of straight ones. Type straight quotes (") instead.' : 'Check for a missing quote, comma or bracket.'}`);
 }
 const name = typeof wrangler.name === 'string' ? wrangler.name : undefined;
 // Cloudflare takes only names like these, because the name becomes part of a web address. Anything else
@@ -305,6 +306,11 @@ if (deploying && !demo && Array.isArray(config?.events)) {
   const last = days.at(-1);
   if (today && last && last < today) warnings.push(`Every event in event.config.ts is on a day that has already passed (the last one is on ${last}), so guests would see an event that is over. If a year is mistyped, like 2025 for 2027, fix each event's date and rsvpBy. If the event really is over, nothing needs changing, and the deploy goes on.`);
 }
+
+// The demo prints its passwords on the door, so a demo built from a copy that holds the hosts' own event would
+// show that event to anyone who found its address. The site refuses at run time too (src/demo/seed.ts), and
+// this stops the build before anything is published. The kit's own previews build the untouched sample.
+if (demo && config && !holdsSample(config)) problems.push(`${file}: DEMO_MODE is "true", but event.config.ts holds your own event: the line "sample: true" or the sample's made-up places are gone. Demo mode prints its passwords on the door for anyone, so it runs only on the kit's untouched sample. Set DEMO_MODE to "false" in ${file} for your own site.`);
 
 // The demo shows the sample and lives in the kit's own public repository on purpose.
 const notReady = [];
@@ -504,7 +510,12 @@ if (deploying && STAGING_SUFFIX.test(name ?? '') && routes.length) {
 if (deploying && !demo) {
   const v = await repoVisibility();
   const confirmed = process.env.REPO_PRIVATE_CONFIRMED === '1';
-  const confirm = () => `If it keeps stopping, open the repository on GitHub and check that it says Private next to its name. Then set the variable REPO_PRIVATE_CONFIRMED to 1: ${ci ? 'in the Cloudflare dashboard, under your Worker\'s Settings, Build, Variables and secrets' : `run it as ${wayPast('REPO_PRIVATE_CONFIRMED')}`} (guides/01-setup.md).`;
+  // Built only for a stop that offers it, since wayPast notes each variable it offers.
+  const setConfirmed = () => `set the variable REPO_PRIVATE_CONFIRMED to 1: ${ci ? 'in the Cloudflare dashboard, under your Worker\'s Settings, Build, Variables and secrets' : `run it as ${wayPast('REPO_PRIVATE_CONFIRMED')}`} (guides/01-setup.md).`;
+  // A copy kept somewhere other than GitHub stops the same way on every try, so waiting is no help there.
+  const confirm = () => v.offGithub
+    ? `Trying again won't change that. If your copy is kept somewhere other than GitHub on purpose, check there that only the people you choose can see it, then ${setConfirmed()}${ci ? '' : ' If it should be on GitHub, deploy from a copy you got from GitHub with GitHub Desktop or git clone (START-HERE.md, step 8B).'}`
+    : `If it keeps stopping, open the repository on GitHub and check that it says Private next to its name. Then ${setConfirmed()}`;
   if (v.fork) problems.push(`This repository (${v.repo}) is a fork of the kit. A fork of a public repository is always public, so anyone can read your event details in event.config.ts and content, and GitHub turns off its own checks in a new fork. Make a new copy with Use this template, pick Private, and move your changes there (START-HERE.md, step 1).`);
   else if (v.public) problems.push(`This repository (${v.repo}) is public, so anyone can read your event details in event.config.ts and content. Make it private on GitHub in Settings, General, Danger Zone, then deploy again. If GitHub won't let you, it may be a fork, which is always public, so make a new copy with Use this template instead (START-HERE.md, step 1). Treat anything that was in it while it was public as already seen.`);
   // From a computer, a folder with no GitHub address is almost always a Download ZIP copy, and confirming
@@ -563,7 +574,7 @@ async function loadEventConfig() {
     // first, and a curly mark still left over is one that stands where a quote mark should.
     const curly = (l = '') => /[‘’“”]/.test(l.replace(/'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"|`(?:[^`\\]|\\.)*`/g, ''));
     if (err instanceof SyntaxError && (curly(lines[at - 1]) || (!at && lines.some((l) => curly(l))))) {
-      console.error(`event.config.ts couldn't be read, because some words${line}start or end with curly quote marks (‘ ’ or “ ”) where straight ones (' or ") belong. An editor like TextEdit, Word or Notes types curly ones by itself. Type straight quote marks around the words instead, or edit the file on GitHub's website or in a code editor, which keep them straight. A curly apostrophe inside words, like 'Lee and Morgan’s family', is fine. (Node said: ${said})`);
+      console.error(`event.config.ts couldn't be read, because some words${line}start or end with curly quote marks (‘ ’ or “ ”) where straight ones (' or ") belong. An editor like TextEdit, Word or Notes types curly ones by itself. Type straight quote marks around the words instead, or edit the file in a code editor or on GitHub's website on a computer, which keep them straight. An iPhone or iPad keyboard types curly ones even on GitHub's website, unless Smart Punctuation is off under Settings, General, Keyboard. A curly apostrophe inside words, like 'Lee and Morgan’s family', is fine. (Node said: ${said})`);
     } else if (err instanceof SyntaxError) {
       console.error(`event.config.ts couldn't be read, because of a typing mistake${line}The most common cause is an apostrophe inside words that start and end with a single quote, like 'Lee and Morgan's family'. Type a curly apostrophe (’) instead, or put the words in double quotes, like "Lee and Morgan's family". A missing comma, quote mark or bracket, on that line or the one before it, does the same. (Node said: ${said})`);
     } else if (err instanceof ReferenceError && /^(\S+) is not defined/.test(said)) {
@@ -597,7 +608,9 @@ async function settingsMistakes() {
   for (const [f, text] of Object.entries(pageText)) {
     // How Astro finds the settings (@astrojs/internal-helpers, frontmatter.js).
     const m = /(?:^﻿?|^\s*\n)---([\s\S]*?\n)---/.exec(text);
-    if (!m || unquotedColonProblems(basename(f, '.md'), pageSettings(text) ?? '').length) continue;
+    // A page whose colon or apostrophe already has its own plain message gets no second, vaguer one.
+    const head = pageSettings(text) ?? '';
+    if (!m || unquotedColonProblems(basename(f, '.md'), head).length || pageApostropheProblems(basename(f, '.md'), head).length) continue;
     const error = parseDocument(m[1], { customTags: ['timestamp'], merge: true, schema: 'core' }).errors[0];
     if (!error) continue;
     // The settings start just after the first ---, on that same line.
@@ -1063,7 +1076,7 @@ async function repoVisibility() {
   // cloned from a folder on Windows has backslashes in its address, as the kit's own tests make there.
   // GitHub's SSH address on port 443, at ssh.github.com:443, serves where port 22 is blocked.
   const m = /github\.com(?::\d+)?[:/\\]+([A-Za-z0-9_.-]+)[/\\]([A-Za-z0-9_.-]+?)(?:\.git)?[/\\]?$/.exec(url);
-  if (!m) return { unknown: 'this copy\'s git remote isn’t on github.com, so GitHub couldn\'t be asked whether it\'s private' };
+  if (!m) return { offGithub: true, unknown: 'this copy\'s git remote isn\'t on github.com, so GitHub couldn\'t be asked whether it\'s private' };
   const repo = `${m[1]}/${m[2]}`;
   const listed = listedWithoutSignIn(repo);
   if (listed === 'private') return { repo };

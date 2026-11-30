@@ -10,6 +10,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { githubStub } from './support/github-stub.mjs';
 import { copySite, cleanEnv } from './support/site-copy.mjs';
 import { withDeployGate, DEPLOY_GATE } from '../scripts/site-name.mjs';
+import { sampleConfig } from './support/sample-shape.mjs';
 
 const script = fileURLToPath(new URL('../scripts/check-config.mjs', import.meta.url));
 const ID = '0123abcd-4567-89ab-cdef-0123456789ab';
@@ -404,7 +405,11 @@ test('the sample\'s text stops a deploy, but not a plain check or the demo', asy
     assert.ok(r.out.includes(`"${word}" in `) && r.out.includes('content/pages/zz-leftover.md'), r.out);
     assert.match(r.out, /KEEP_SAMPLE_WORDS/);
     assert.equal((await check(site(), { sample: true, using })).code, 0);
-    assert.equal((await check(site({ name: 'kit-demo', demo: '"true"' }), { args: ['--deploy'], sample: true, using, env: ACCOUNT })).code, 0);
+    const demo = await check(site({ name: 'kit-demo', demo: '"true"' }), { args: ['--deploy'], sample: true, using, env: ACCOUNT });
+    assert.doesNotMatch(demo.out, /The sample's made-up text/);
+    // Demo mode runs only on the kit's own sample, so a host's own copy stops for that instead.
+    if (sampleConfig) assert.equal(demo.code, 0, demo.out);
+    else assert.match(demo.out, /DEMO_MODE is "true", but event\.config\.ts holds your own event/);
     // Cloudflare's GitHub deploys run it too.
     assert.match((await check(site(), { env: ci(), sample: true, using })).out, /The sample's made-up text/);
   } finally {
@@ -424,7 +429,10 @@ test('a site with no pages folder, which GitHub drops once its last page is dele
 });
 
 test('a separate config, like the demo, is checked by the same rules', async () => {
-  assert.equal((await check(site({ name: 'kit-demo', demo: '"true"' }), { args: ['--deploy'], env: ACCOUNT })).code, 0);
+  const demo = await check(site({ name: 'kit-demo', demo: '"true"' }), { args: ['--deploy'], env: ACCOUNT });
+  // Demo mode runs only on the kit's own sample, so a host's own copy stops for that instead.
+  if (sampleConfig) assert.equal(demo.code, 0, demo.out);
+  else assert.match(demo.out, /DEMO_MODE is "true", but event\.config\.ts holds your own event/);
   const r = await check(site({ name: 'kit-demo', db: 'other-db', demo: '"true"' }), { args: ['--deploy'], env: ACCOUNT });
   assert.equal(r.code, 1);
   assert.match(r.out, /should match "name"/);
@@ -471,6 +479,26 @@ test('a live build whose copy can\'t read main at all warns and goes on', async 
     assert.match(r.out, /Warning: GitHub's main couldn't be read from Cloudflare's copy of the repository/);
   } finally {
     rmSync(lone, { recursive: true, force: true });
+  }
+});
+
+test('a demo build or deploy stops once event.config.ts holds an event of its own', async () => {
+  // The demo prints its passwords on the door, so a demo built from a host's event would show it to anyone.
+  const copy = copySite(mkdtempSync(join(tmpdir(), 'check-config-site-')));
+  try {
+    const config = join(copy, 'event.config.ts');
+    writeFileSync(config, readFileSync(config, 'utf8').replace(/^[ \t]*sample:[ \t]*true,?[ \t]*\r?\n/m, ''));
+    const using = join(copy, 'scripts/check-config.mjs');
+    const demo = site({ name: 'kit-demo', demo: '"true"' });
+    for (const args of [[], ['--deploy']]) {
+      const r = await check(demo, { args, using, env: ACCOUNT });
+      assert.equal(r.code, 1, r.out);
+      assert.match(r.out, /DEMO_MODE is "true", but event\.config\.ts holds your own event: the line "sample: true" or the sample's made-up places are gone\..*Set DEMO_MODE to "false"/);
+    }
+    // The same event as a real site, with DEMO_MODE "false", isn't stopped for it.
+    assert.doesNotMatch((await check(site(), { using })).out, /holds your own event/);
+  } finally {
+    rmSync(copy, { recursive: true, force: true });
   }
 });
 

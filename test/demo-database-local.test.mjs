@@ -5,13 +5,13 @@ import './support/astro-hooks.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeD1 } from './support/d1.mjs';
+import { SAMPLE_SKIP } from './support/sample-shape.mjs';
+import { demoDatabase } from './support/demo-database.mjs';
 
 const { ensureSchema } = await import('../src/lib/db.ts');
 
 test('a local database that ran the demo names the local fix when the site switches to its event', async () => {
-  const demo = fakeD1();
-  globalThis.testEnv = { DB: demo, DEMO_MODE: 'true' };
-  await ensureSchema();
+  const demo = await demoDatabase();
   globalThis.testEnv = { DB: fakeD1(demo.sqlite), DEMO_MODE: 'false' };
   const err = await ensureSchema().then(() => null, (e) => e);
   assert.ok(err, 'the event site refuses the demo database');
@@ -21,7 +21,7 @@ test('a local database that ran the demo names the local fix when the site switc
   assert.doesNotMatch(err.shown, /wrangler|DEMO_MODE/);
 });
 
-test('a local database that ran the event site names the local fix when demo mode is switched on', async () => {
+test('a local database that ran the event site names the local fix when demo mode is switched on', { skip: SAMPLE_SKIP }, async () => {
   // Turned on with an event's guests already saved, and with only the event's mark.
   for (const fill of [true, false]) {
     const real = fakeD1();

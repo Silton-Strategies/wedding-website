@@ -29,3 +29,18 @@ test('a page for a public event and an invite-only one is pointed out, but a pag
   assert.match(mixed[0], /^content\/pages\/details\.md: for: names "service", which is public, so everyone with the shared guest password can read this page, not only the households invited to the other events listed\. To keep it to invited households, take "service" out of the list/);
   assert.deepEqual(configWarnings(c, [{ slug: 'guide', for: ['service'] }, { slug: 'evening', for: 'party' }, { slug: 'faq' }]), []);
 });
+
+test('an event at a home with its address typed here is pointed out, and a venue or a private address is not', () => {
+  const address = ['12 Example Lane', 'Springfield'];
+  for (const place of ['At our home', "Grandma's house", 'The Lees’ place', 'Our apartment']) {
+    const [warning] = configWarnings({ events: [event({ place, address })] });
+    assert.ok(warning?.includes(`the event "dinner" looks like it's at a home (place: '${place}'), and its address is typed here, so every household invited to it sees it, and it's in your code on GitHub.`), `${place}\n${warning}`);
+    assert.match(warning, /add privateAddress: true and type the address in admin Settings/);
+  }
+  const [shared] = configWarnings({ events: [event({ place: 'At our home', address, public: true })] });
+  assert.match(shared, /so everyone with the shared guest password sees it/);
+  assert.match(shared, /add privateAddress: true, take out public: true and type/);
+  for (const e of [event({ place: 'The Opera House', address }), event({ place: 'Homewood Hall', address }), event({ place: 'At our home' }), event({ place: 'At our home', privateAddress: true })]) {
+    assert.ok(!configWarnings({ events: [e] }).some((w) => /looks like it's at a home/.test(w)), e.place);
+  }
+});

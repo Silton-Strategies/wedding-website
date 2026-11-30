@@ -106,6 +106,14 @@ A few rules keep this safe:
 
 Your repo is your site's files on GitHub. Even a private repo gets copied to computers, shared with helpers and kept in its history forever. So the guest list stays in your spreadsheet program. The kit tells Git, the tool that saves your files to GitHub, to skip spreadsheet files, and a check stops any deploy that finds a real email address or a phone number in most common formats in the site's files.
 
+## A spreadsheet or document went into the repository
+
+GitHub's **Upload files** button doesn't skip spreadsheet files, so a guest list can still land in the repository that way. The deploy then stops and names the file.
+
+1. Delete the file from the repository, and import the list on the admin page instead.
+2. Know that deleting it doesn't take it out of the history. Anyone who can read the repository can still open the old version, and GitHub also keeps it in any pull request that added it, even a closed one.
+3. Decide what to do about the history. If the repository is private and only you and people you trust can read it, deleting the file may be enough. To take it out of the history too, ask your AI assistant to follow GitHub's guide "Removing sensitive data from a repository", which ends with asking GitHub Support to clear the copies its pull requests keep. Or make a new private repository from your current files, without the history, and delete the old one. It's your decision, so an assistant should ask you before it changes the history.
+
 ## If something goes wrong
 
 - **The import stops on a column that holds Y or N and is named almost like an event.** It's probably a misspelled event column. Event columns must match the slugs in `event.config.ts`, with underscores. Download a fresh template and compare. A Y or N column of your own, like `thank_you_sent`, is fine as long as its name isn't close to an event's.

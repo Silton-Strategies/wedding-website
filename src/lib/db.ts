@@ -15,6 +15,7 @@ const ADDED_COLUMNS: { table: string; column: string; type: string }[] = [
   { table: 'households', column: 'needs_reconfirm', type: 'INTEGER' },
   { table: 'households', column: 'link_batch', type: 'TEXT' },
   { table: 'open_replies', column: 'sign_in', type: 'TEXT' },
+  { table: 'open_replies', column: 'event', type: 'TEXT' },
 ];
 /**
  * Indexes added after the first release, made with the upgrade below rather than in SCHEMA, so a database
@@ -96,6 +97,9 @@ const SCHEMA = [
     -- A fingerprint of the shared-password sign-in the reply was sent from. A guest who sends the form again
     -- from the same browser under the same name is counted once, even with a phone number too short to match.
     sign_in TEXT,
+    -- The slug of the event the reply was sent for, so moving openRsvp to another event doesn't move its answers.
+    -- Empty for a reply saved before this was kept, which counts for whichever event takes them now.
+    event TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`,
   `CREATE TABLE IF NOT EXISTS attempts (bucket TEXT NOT NULL, day TEXT NOT NULL, count INTEGER NOT NULL, PRIMARY KEY (bucket, day))`,
@@ -148,7 +152,8 @@ const ready = new WeakMap<D1Database, Promise<void>>();
  * How long one database call may take. Cloudflare's database calls have no time limit of their own and wait
  * as long as the database is out of reach, so without this a guest's page would spin until Cloudflare gives
  * up on it, instead of showing the site's error page. A normal call takes a small part of a second, and a
- * long guest list's Apply is saved in parts that each get this long.
+ * long guest list's Apply is saved in parts that each get this long. A write that runs out of time may still be
+ * saved afterwards, so its outcome is unknown, not failed.
  */
 const DB_WAIT_MS = 10_000;
 const waited = <T>(p: Promise<T>): Promise<T> => {
@@ -295,7 +300,9 @@ export function ensureSchema(): Promise<void> {
   const DB = env.DB;
   let p = ready.get(DB);
   if (!p) {
-    p = checkBeforeTables().then(() => db().batch(SCHEMA.map((s) => db().prepare(s)))).then(async () => {
+    // First of all, so a demo that holds a real event changes nothing and shows nothing.
+    const demo = env.DEMO_MODE === 'true' ? import('../demo/seed').then((m) => { const no = m.demoRefusal(); if (no) throw no; }) : Promise.resolve();
+    p = demo.then(checkBeforeTables).then(() => db().batch(SCHEMA.map((s) => db().prepare(s)))).then(async () => {
       // Run again once the tables are there, because they also mark a new database as this site's.
       await checkPurpose();
       await checkOwner();

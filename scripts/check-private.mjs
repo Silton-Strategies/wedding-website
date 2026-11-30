@@ -25,11 +25,19 @@ const walk = (dir, fn) => {
 
 // 1. Only fonts, styles, scripts and drawn ornaments may be plain files. A photo, PDF or page
 // dropped into public/ belongs in content/ instead, where it sits behind the sign-in.
+// A drawing with words in it, like a monogram or a drawn invitation, can show names, a date or a place to
+// strangers, so its words must be drawn as shapes or the drawing kept behind the sign-in.
+const svgWords = /<(?:[\w-]+:)?(?:text|tspan|textPath)[\s>/]/i;
+const wordsInDrawing = (p) => `${p} has words written in it as text, and anyone can open the files in public/ without signing in, so strangers could read them. If it's a picture for guests, move it to content/photos/. If it's an ornament whose words aren't private, turn the words into shapes in your drawing app (often called Convert to outlines or Object to path).`;
 walk('dist/client', (p, name) => {
   if (/^(_headers|\.assetsignore)$/.test(name)) return;
   if (!/\.(woff2?|css|js|svg)$/i.test(name)) problems.push(`${p} would be public without a sign-in. Move it to content/photos/.`);
+  if (!/\.svg$/i.test(name)) return;
+  const drawing = readFileSync(p, 'utf8');
   // A drawing can carry a script, which would run on the site.
-  if (/\.svg$/i.test(name) && /<script|on\w+\s*=|javascript:/i.test(readFileSync(p, 'utf8'))) problems.push(`${p} has a script inside. Remove it.`);
+  if (/<script|on\w+\s*=|javascript:/i.test(drawing)) problems.push(`${p} has a script inside. Remove it.`);
+  // A drawing copied from public/ is named once, by its own file there (step 3).
+  if (svgWords.test(drawing) && !existsSync(join('public', ...p.split(sep).slice(2)))) problems.push(wordsInDrawing(p));
 });
 
 // The files in the repository. GitHub's Upload files button ignores .gitignore, so a guest list
@@ -70,10 +78,22 @@ const stop = (f, why) => {
   stopped.add(f);
   problems.push(`${f} ${why}`);
 };
+/**
+ * Whether a commit holds the file. Deleting a committed file leaves it in the repository's history, and in any
+ * pull request that added it, where anyone who can read the repository can still open it.
+ */
+const committed = (f) => {
+  try {
+    return execFileSync('git', ['--literal-pathspecs', 'log', '--all', '-1', '--format=%h', '--', f], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() !== '';
+  } catch {
+    return false;
+  }
+};
+const history = (f) => (committed(f) ? ` Deleting it doesn't take it out of the repository's history, where anyone who can read the repository can still open it. See "A spreadsheet or document went into the repository" in guides/02-guest-list.md for what to do next.` : '');
 for (const f of files) {
-  if (SPREADSHEET.test(f) && f !== 'src/demo/guests.csv') stop(f, `looks like a spreadsheet, and the repository should never hold one. ${takeOut(f).replace(/\.$/, '')}, then import your guest list on the site's admin page instead (guides/02-guest-list.md).`);
-  else if (DOCUMENT.test(f) && !f.startsWith('public/')) stop(f, `is a document or a zip file, which the privacy check can't read inside and the site never shows to guests. ${takeOut(f)} If it holds your guest list, import the list on the site's admin page instead (guides/02-guest-list.md). If guests should read it, put its words on a page in content/pages (guides/07-pages.md).`);
-  else if (MAIL.test(f) && !f.startsWith('public/')) stop(f, `is a saved email or contact card, which holds people's addresses and phone numbers and which the site never shows to guests. ${takeOut(f)}`);
+  if (SPREADSHEET.test(f) && f !== 'src/demo/guests.csv') stop(f, `looks like a spreadsheet, and the repository should never hold one. ${takeOut(f).replace(/\.$/, '')}, then import your guest list on the site's admin page instead (guides/02-guest-list.md).${history(f)}`);
+  else if (DOCUMENT.test(f) && !f.startsWith('public/')) stop(f, `is a document or a zip file, which the privacy check can't read inside and the site never shows to guests. ${takeOut(f)} If it holds your guest list, import the list on the site's admin page instead (guides/02-guest-list.md). If guests should read it, put its words on a page in content/pages (guides/07-pages.md).${history(f)}`);
+  else if (MAIL.test(f) && !f.startsWith('public/')) stop(f, `is a saved email or contact card, which holds people's addresses and phone numbers and which the site never shows to guests. ${takeOut(f)}${history(f)}`);
 }
 
 // 3. Plain files and the code should never hold a guest's email or phone number. The made-up demo guests
@@ -82,8 +102,10 @@ for (const f of files) {
 // which no real phone has. Those are set aside only in North America. Elsewhere a number that ends in
 // 555 01xx can ring a real home, so it is caught, and so is any other number with 555 in the middle. A
 // number of zeros only is a placeholder. Phone numbers are caught in four styles, with marks between the
-// digits. A mark is a space, a dot, a hyphen, or a dash or space a phone or word processor typed in its place.
-// - The US style, like (555) 010-0100, (555)010-0100, 555 - 010 - 0100 or 5550100100. A US number has an
+// digits. A mark is a space, a dot, a hyphen, a slash, as in Germany's 030/xxxxxxx, or a dash or space a phone
+// or word processor typed in its place. Digits typed in another script, like the wide ０３０ a Japanese or
+// Chinese keyboard types or the Arabic ٠٥٤, are read as 0 to 9 first, so they are caught the same way.
+// - The US style, like (555) 010-0100, (555)010-0100, 555 - 010 - 0100, 555/010/0100 or 5550100100. A US number has an
 //   area code and an exchange that start with 2 to 9, which keeps ids and times written as ten digits from
 //   being taken for one.
 // - The international style that starts with +, like +44 (0)20 7946 0000, with up to two marks between digits.
@@ -92,7 +114,7 @@ for (const f of files) {
 // - The way most other countries write a number at home, starting with 0, with 9 to 12 digits in two to five
 //   groups, like 020 7946 0123 in the UK, 05x-xxx-xxxx in Israel, 04xx xxx xxx or (02) xxxx xxxx in
 //   Australia, 06 xx xx xx xx in France, or 030 xxxxxxx in Germany. A US ZIP code with its four extra digits,
-//   like 02134-1234, and a date with a time, like 01.05.2027 10.00, 01.05.27 10.00 or 2027-05-01 09 00, look
+//   like 02134-1234, and a date with a time, like 01.05.2027 10.00, 01/05/27 10.00 or 2027-05-01 09 00, look
 //   the same, so they pass. So do times and dates alone, which have too few digits.
 // Numbers written as digits alone, like 07700900123, look too much like an id or a date to tell apart, so
 // they are not caught. Neither is a number written at home without a 0 first, as in India or Brazil.
@@ -104,16 +126,17 @@ for (const f of files) {
 // Only the file and line are printed, because build logs can be read by more people than the repository.
 const email = /[A-Z0-9._%+-]+@(?!example\.(?:com|org|net)(?![\w-]|\.\w))[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 const noReply = /^(?:no-?reply|git)@/i;
-const phone = /(?<![\w.])\(?[2-9]\d{2}\)?[ .\-\u00a0\u2010-\u2015\u202f]{0,3}[2-9]\d{2}[ .\-\u00a0\u2010-\u2015\u202f]{0,3}\d{4}(?!\w)|(?<![\w+])\+\d(?:[ ().\-\u00a0\u2010-\u2015\u202f]{0,2}\d){7,14}(?!\d)/g;
+const phone = /(?<![\w./])\(?[2-9]\d{2}\)?[ .\/\-\u00a0\u2010-\u2015\u202f]{0,3}[2-9]\d{2}[ .\/\-\u00a0\u2010-\u2015\u202f]{0,3}\d{4}(?!\w|\/\d)|(?<![\w+])\+\d(?:[ ().\/\-\u00a0\u2010-\u2015\u202f]{0,2}\d){7,14}(?!\d)/g;
 // After the 00 or 011 come a country code, which never starts with 0, and the rest of the number.
-const dialedAbroad = /(?<![\w.+\-\u2010-\u2015/])(?:00|011)[ .\-\u00a0\u2010-\u2015\u202f]{0,2}[1-9](?:[ ().\-\u00a0\u2010-\u2015\u202f]{0,2}\d){7,14}(?!\d|[.,/\-\u2010-\u2015]\d)/g;
+const dialedAbroad = /(?<![\w.+\-\u2010-\u2015/])(?:00|011)[ .\/\-\u00a0\u2010-\u2015\u202f]{0,2}[1-9](?:[ ().\/\-\u00a0\u2010-\u2015\u202f]{0,2}\d){7,14}(?!\d|[.,/\-\u2010-\u2015]\d)/g;
 // The first group is the 0 and up to four digits, maybe in brackets. Nothing that continues the number, like
 // another digit after a dot, may follow, so the end of a longer run of digits is never taken alone.
-const homePhone = /(?<![\w.+\-\u2010-\u2015/])(?:\(0\d{1,4}\)|0\d{1,4})(?:[ .\-\u00a0\u2010-\u2015\u202f]{1,3}\d{2,8}){1,4}(?!\w|[.,/\-\u2010-\u2015]\d)/g;
+const homePhone = /(?<![\w.+\-\u2010-\u2015/])(?:\(0\d{1,4}\)|0\d{1,4})(?:[ .\/\-\u00a0\u2010-\u2015\u202f]{1,3}\d{2,8}){1,4}(?!\w|[.,/\-\u2010-\u2015]\d)/g;
 const zipPlusFour = /^0\d{4}[-\u2010-\u2015]\d{4}$/;
-// A day, a month and a year in either order, like 01.05.2027 or 0000-01-01, or a date with a short year and
-// then a time, like 01.05.27 10.00. A French number written with dots alone has no space in it, so it is caught.
-const dateInside = /(?:^|\D)(?:\d{1,2}([.\-\u2010-\u2015])\d{1,2}\1\d{2}[ \u00a0]+\d{1,2}\.\d{2}|\d{1,2}[ .\-\u2010-\u2015]\d{1,2}[ .\-\u2010-\u2015](?:19|20)\d{2}|\d{4}[.\-\u2010-\u2015]\d{1,2}[.\-\u2010-\u2015]\d{1,2})(?!\d)/;
+// A day, a month and a year in either order, like 01.05.2027, 01/05/2027 or 0000-01-01, or a date with a short
+// year and then a time, like 01.05.27 10.00. A French number written with dots alone has no space in it, so it
+// is caught.
+const dateInside = /(?:^|\D)(?:\d{1,2}([.\/\-\u2010-\u2015])\d{1,2}\1\d{2}[ \u00a0]+\d{1,2}\.\d{2}|\d{1,2}[ .\/\-\u2010-\u2015]\d{1,2}[ .\/\-\u2010-\u2015](?:19|20)\d{2}|\d{4}[.\/\-\u2010-\u2015]\d{1,2}[.\/\-\u2010-\u2015]\d{1,2})(?!\d)/;
 const homeNumber = (m) => {
   const digits = m.replace(/\D/g, '').length;
   return digits >= 9 && digits <= 12 && !zipPlusFour.test(m) && !dateInside.test(m);
@@ -135,9 +158,27 @@ const LABEL_END = String.raw`\s*(?:#|no\.?|number)?\s*(?:is\s+)?[:#]?\s*$`;
 const namedLabel = new RegExp(String.raw`(?:\bmeeting\s+(?:id|number)|\bpasscode|\bconfirmation(?:\s+(?:number|no\.?|code))?|\b(?:booking|reservation)\s+(?:code|id|number|no\.?|reference))${LABEL_END}`, 'i');
 const bareLabel = new RegExp(String.raw`(?:(?<!\barea\s)\bcode|\bid)${LABEL_END}`, 'i');
 const labeled = (before, m) => namedLabel.test(before) || (bareLabel.test(before) && /^\d+$/.test(m));
+/**
+ * A line as the check reads it. Wide letters and digits, like ０３０ or ＠, and the wide marks typed with
+ * them become plain ones, and digits in another script, like the Arabic ٠٥٤, become 0 to 9. Unicode puts each
+ * script's ten digits in a row from 0 to 9, so a digit's value is how far it is from the start of its row.
+ */
+const plainLine = (line) => line.normalize('NFKC').replace(/(?![0-9])\p{Nd}/gu, (d) => {
+  const at = d.codePointAt(0);
+  let start = at;
+  while (/\p{Nd}/u.test(String.fromCodePoint(start - 1))) start--;
+  return String((at - start) % 10);
+});
 const phoneMatches = (line) => [...line.matchAll(phone), ...line.matchAll(dialedAbroad), ...[...line.matchAll(homePhone)].filter((m) => homeNumber(m[0]))];
-// Pictures and fonts, which hold no typed words.
+// Pictures and fonts, which hold no typed words. Outside public/, whose built copy step 1 checks, a file's first
+// bytes must show that it really is one, so a guest list saved as guests.png is still stopped.
 const binary = /\.(png|jpe?g|gif|webp|avif|ico|heic|woff2?|ttf|otf|eot)$/i;
+const pictureOrFont = (b) => {
+  const at = (i, n) => b.subarray(i, i + n).toString('latin1');
+  return at(0, 8) === '\x89PNG\r\n\x1a\n' || (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) || /^GIF8[79]a$/.test(at(0, 6))
+    || (at(0, 4) === 'RIFF' && at(8, 4) === 'WEBP') || at(4, 4) === 'ftyp' || (at(0, 2) === '\0\0' && (b[2] === 1 || b[2] === 2) && b[3] === 0)
+    || ['wOFF', 'wOF2', 'OTTO', 'true', 'ttcf', '\0\x01\0\0'].includes(at(0, 4)) || at(34, 2) === 'LP';
+};
 
 /**
  * The words in a file, or undefined when it isn't text the check can read. Excel's "Unicode Text" and some
@@ -166,14 +207,20 @@ function readText(b) {
 }
 
 for (const f of files) {
-  if (binary.test(f) || stopped.has(f) || f === 'package-lock.json' || !existsSync(f) || statSync(f).isDirectory()) continue;
-  const text = readText(readFileSync(f));
+  if (stopped.has(f) || f === 'package-lock.json' || !existsSync(f) || statSync(f).isDirectory()) continue;
+  const bytes = readFileSync(f);
+  if (binary.test(f)) {
+    if (!f.startsWith('public/') && !pictureOrFont(bytes)) problems.push(`${f} is named like a picture or a font, but it isn't one inside, so it may be another kind of file saved under a new name, like a guest list. ${takeOut(f)} If it holds your guest list, import the list on the site's admin page instead (guides/02-guest-list.md). If it's a picture, open it and save it again as a PNG, JPEG, WebP, AVIF or GIF file.${history(f)}`);
+    continue;
+  }
+  const text = readText(bytes);
   if (text === undefined) {
     // In public/, a file that isn't a font, a style, a script or a drawing is stopped once it is built.
     if (!f.startsWith('public/')) problems.push(`${f} isn't plain text, a picture or a font, so the privacy check can't read it to see whether a guest's details are inside. ${takeOut(f)} If it holds your guest list, import the list on the site's admin page instead (guides/02-guest-list.md). If it's a picture, save it as a PNG, JPEG, WebP, AVIF or GIF file.`);
     continue;
   }
-  text.split(/\r?\n/).forEach((line, i) => {
+  if (f.startsWith('public/') && /\.svg$/i.test(f) && svgWords.test(text)) problems.push(wordsInDrawing(f));
+  text.split(/\r?\n/).map(plainLine).forEach((line, i) => {
     if ((line.match(email) ?? []).some((m) => !noReply.test(m))) problems.push(`${f}, line ${i + 1}, has an email address. Remove it, or use one at example.com.`);
     if (phoneMatches(line).some((m) => !example(m[0]) && /[1-9]/.test(m[0]) && !labeled(line.slice(0, m.index), m[0]))) problems.push(`${f}, line ${i + 1}, has what looks like a phone number. If it's a guest's, remove it. If it's a place guests may call, like a hotel, link to the place's own website instead, where guests find its number. If it's another kind of number, like a meeting ID or a confirmation number, write what it is just before it, like Meeting ID: or Confirmation number, and the check lets it pass. After a word like code or ID alone, write the digits together with no spaces or marks between them.`);
   });
@@ -191,6 +238,53 @@ walk('content/photos', (p, name) => {
   if (hidden.length) problems.push(`${p.split(sep).join('/')} holds hidden details from the phone, camera or editing app (${hidden.join(', ')}), which can include where and when the photo was taken. Every signed-in guest can download the photo and read them. Save it again without them, for example with Squoosh at squoosh.app, or ask your AI assistant to "remove all metadata (EXIF, XMP) from the photos in content/photos" (guides/08-photos.md, step 2).`);
 });
 if (photoBytes > 1.5 * 1024 * 1024) problems.push(`The photos in content/photos add up to ${(photoBytes / 1048576).toFixed(1)} MB. Keep them under 1.5 MB in total (see guides/08-photos.md).`);
+
+// 5. A note for the hosts between <!-- and --> is dropped when a page is built (astro.config.mjs). A note whose
+// --> was deleted is shown to guests as text instead, so it stops here. The note's words aren't printed.
+for (const f of files) {
+  if (!/^content\/pages\/[^/]+\.md$/i.test(f) || !existsSync(f) || statSync(f).isDirectory()) continue;
+  const at = openNote(readFileSync(f, 'utf8'));
+  if (at !== undefined) problems.push(`${f}, line ${at}, starts a note for the hosts with <!-- but never ends it with -->, so guests would see the note as text on the page. Type --> where the note ends (guides/07-pages.md).`);
+}
+
+/**
+ * The line of a note that starts with <!-- and has no --> after it, or undefined when every note ends. Code is
+ * shown on the page as typed, so a <!-- inside backticks or a fenced code block is left alone, as are the
+ * settings at the top. A note's own words are skipped whole, backticks and all, as Markdown reads them.
+ */
+function openNote(text) {
+  const lines = text.split(/\r?\n/);
+  const settings = /^﻿?(?:\s*\n)?---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/.exec(text);
+  const skipTo = settings ? settings[0].split('\n').length - 1 : 0;
+  let fence;
+  const kept = lines.map((line, i) => {
+    if (i < skipTo) return '';
+    const mark = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+    if (fence) {
+      if (mark && mark[0] === fence[0] && mark.length >= fence.length && !line.trim().slice(mark.length).trim()) fence = undefined;
+      return '';
+    }
+    if (mark) { fence = mark; return ''; }
+    return line;
+  });
+  const body = kept.join('\n');
+  for (let i = 0; i < body.length;) {
+    if (body.startsWith('<!--', i)) {
+      // <!--> and <!---> are notes with nothing in them.
+      if (body.startsWith('<!-->', i) || body.startsWith('<!--->', i)) { i += 5; continue; }
+      const end = body.indexOf('-->', i + 4);
+      if (end === -1) return body.slice(0, i).split('\n').length;
+      i = end + 3;
+    } else if (body[i] === '`') {
+      const run = /^`+/.exec(body.slice(i))[0];
+      const close = new RegExp(`(?<!\`)${run}(?!\`)`, 'g');
+      close.lastIndex = i + run.length;
+      const found = close.exec(body);
+      i = found ? found.index + run.length : i + run.length;
+    } else i++;
+  }
+  return undefined;
+}
 
 /**
  * The kinds of hidden details a JPEG, PNG, WebP, AVIF or GIF file carries besides the picture: EXIF (which

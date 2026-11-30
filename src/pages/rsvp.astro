@@ -18,7 +18,7 @@ import { theEvent } from '../components/event-title';
 import { phoneMatchesAlone } from '../lib/sheet';
 import { rsvpBy, site, clock, weekday, openRsvpEvent, longDate, mediumDate } from '../lib/config';
 import { visibleFor, invitedTo } from '../lib/events';
-import { saveHouseholdReply, saveOpenReply, rsvpOpen, replyLines, accessDetail, accessNote, replyByPassed, nameIn, joinNames, clean, MAX, OPEN_REPLY_MAX, repliedNote, repliedValue, readReplied, type HouseholdSave } from '../lib/rsvp';
+import { saveHouseholdReply, saveOpenReply, rsvpOpen, replyLines, accessDetail, accessNote, replyByPassed, nameIn, joinNames, clean, MAX, OPEN_REPLY_MAX, repliedNote, repliedValue, readReplied, lastOpenReplyFrom, type HouseholdSave } from '../lib/rsvp';
 import { giveBackReplySave, openReplyTry, takeReplySave } from '../lib/auth';
 import { isDemo } from '../lib/env';
 import { readContact } from '../lib/contact';
@@ -225,11 +225,12 @@ const errorFor = (field: string) => {
   if (!bad(field) || !missing.length) return undefined;
   const what = missing[i] ?? '';
   if (field === 'by') return 'Choose who is answering.';
+  if (field.startsWith('bring:') && what.endsWith('said no here but yes to a later guest')) return 'This says no, but a later guest says yes. Change one of them.';
   if (field.startsWith('a:') || field.startsWith('bring:') || field === 'attending') return 'Choose yes or no.';
   if (field === 'name') return 'Enter your name.';
   if (field === 'email' && missing.includes('a full email address')) return 'Enter a full email address, like name@example.com.';
   if (field === 'phone' && missing.includes('a full phone number')) return 'Enter the whole phone number, or leave it blank.';
-  const top = /^a (?:whole number from 0 to|number up to) (\d+)/.exec(what)?.[1];
+  const top = /^a (?:whole number from 0 to|number from 0 to|number up to) (\d+)/.exec(what)?.[1];
   const group = /:(adults|children)$/.exec(field)?.[1];
   if (field.startsWith('n:') && top) return `Choose a ${what.startsWith('a whole') ? 'whole ' : ''}number from 0 to ${top}.`;
   if (field.startsWith('n:')) return group ? `Enter how many ${group} are coming. Enter 0 if none of them can make it.` : 'Enter how many are coming. Enter 0 if no one can make it.';
@@ -316,6 +317,29 @@ const openTitle = openRsvpEvent ? `Coming to ${theEvent(openRsvpEvent.title)}?` 
 // A shared-password guest when no event takes replies that way has no form here, only where to reply.
 const noForm = open && !household && session.r !== 'admin' && !saved && !openRsvpEvent;
 const reach = await readContact();
+// What this browser sent with the shared password last time, shown above the form so the guest can see it.
+// "Change this reply" fills the form with it. The form starts blank otherwise, because a guest replying
+// for someone else with the earlier email or phone left in would replace the earlier reply.
+const lastSent = replied && open && openRsvpEvent && !posted && !saved && !isDemo() && session.i ? await lastOpenReplyFrom(session.i) : null;
+const changing = !!lastSent && Astro.url.searchParams.has('change');
+const fromSent = (name: string): string | number | null | undefined => {
+  if (!changing || !lastSent) return undefined;
+  if (name === 'attending') return lastSent.attending ? 'yes' : 'no';
+  if (name === 'access') return lastSent.access_note ? 'yes' : '';
+  if (name === 'access_detail') return accessDetail(lastSent.access_note);
+  return ({ name: lastSent.name, email: lastSent.email, phone: lastSent.phone, adults: lastSent.attending ? lastSent.adults : undefined, children: lastSent.attending ? lastSent.children : undefined, note: lastSent.note } as Record<string, string | number | null | undefined>)[name];
+};
+const openField = (name: string, fallback?: string | number) => field(name, fromSent(name) ?? fallback);
+const sentLines = lastSent && openRsvpEvent ? [
+  `${openRsvpEvent.title}: ${lastSent.attending ? `Yes, ${site.rsvp.askChildren
+    ? joinNames([lastSent.adults || !lastSent.children ? `${lastSent.adults} ${lastSent.adults === 1 ? 'adult' : 'adults'}` : '', lastSent.children ? `${lastSent.children} ${lastSent.children === 1 ? 'child' : 'children'}` : ''].filter(Boolean))
+    : `${lastSent.adults} ${lastSent.adults === 1 ? 'person' : 'people'}`} coming` : 'No'}`,
+  `Name: ${lastSent.name}`,
+  lastSent.email && `Email: ${lastSent.email}`,
+  lastSent.phone && `Phone: ${lastSent.phone}`,
+  lastSent.access_note && `Dietary or accessibility need: ${accessDetail(lastSent.access_note) || 'checked, with no details'}`,
+  lastSent.note && `Your note: ${lastSent.note}`,
+].filter((l): l is string => !!l) : [];
 ---
 <Site title="RSVP" current="/rsvp/">
   <section class="narrow block">
@@ -374,6 +398,7 @@ const reach = await readContact();
         {(isDemo() || !open) && !household && unreachable && <p class="note">If plans change, please get in touch with <HostContact reach={reach} />.</p>}
         <div class="thanks__buttons">
           {household && open && <Button href="/rsvp/">{isDemo() ? 'Try the form again' : 'Change my reply'}</Button>}
+          {!household && open && !isDemo() && session.i && <Button href="/rsvp/?change=1">Change my reply</Button>}
           <Button href="/" variant="outline">Back to the home page</Button>
         </div>
       </div>
@@ -510,15 +535,24 @@ const reach = await readContact();
           </div>
         )}
         {replied && !missing.length && !limited && <p class="message">You replied on {mediumDate(replied.day)}. {replied.reachable ? 'To change it, send the form again with the same email or phone, or here with the same name.' : 'To change it, send the form again here with the same name.'} Your newer reply counts in place of the earlier one. Replying for someone else? Use their own name, and both replies count.</p>}
+        {lastSent && !missing.length && !limited && (
+          <div class="saved-reply">
+            <h2 class="heading">{changing ? 'Your reply, ready to change' : 'What you sent'}</h2>
+            <ul class="summary typed">{sentLines.map((l) => <li>{l}</li>)}</ul>
+            {changing
+              ? <p>Change anything below and send it again. To reply for someone else instead, <a href="/rsvp/">start with a blank form</a>.</p>
+              : <p><a href="/rsvp/?change=1">Change this reply</a> to fill in the form below with it.</p>}
+          </div>
+        )}
         {openIntro && <p class="center">{openIntro}</p>}
         <p class="note center">Got a personal link from us? Reply there instead, so your household’s whole reply is in one place.</p>
-        <Field label="Are you coming?" name="attending" choices={[{ value: 'yes', label: 'Yes' }, { value: 'no', label: 'No' }]} value={field('attending')} required error={errorFor('attending')} />
-        <Field label="Your name" name="name" autocomplete="name" maxlength={MAX.name} value={field('name')} required error={errorFor('name')} />
+        <Field label="Are you coming?" name="attending" choices={[{ value: 'yes', label: 'Yes' }, { value: 'no', label: 'No' }]} value={openField('attending')} required error={errorFor('attending')} />
+        <Field label="Your name" name="name" autocomplete="name" maxlength={MAX.name} value={openField('name')} required error={errorFor('name')} />
         <fieldset class="reach" aria-describedby="reach-hint">
           <legend class="reach__legend">How can we reach you?</legend>
           <p class="note" id="reach-hint">An email or a phone number is enough, in case plans change. If you can’t come, you can leave these blank.</p>
-          <Field label="Email" name="email" type="email" autocomplete="email" maxlength={MAX.email} value={field('email')} error={errorFor('email') ?? (reachMissing ? 'Add an email or a phone number.' : undefined)} />
-          <Field label="Phone" name="phone" type="tel" autocomplete="tel" maxlength={MAX.phone} value={field('phone')} invalid={bad('phone')} describedBy={reachMissing ? 'f-email-error' : undefined} error={errorFor('phone')} />
+          <Field label="Email" name="email" type="email" autocomplete="email" maxlength={MAX.email} value={openField('email')} error={errorFor('email') ?? (reachMissing ? 'Add an email or a phone number.' : undefined)} />
+          <Field label="Phone" name="phone" type="tel" autocomplete="tel" maxlength={MAX.phone} value={openField('phone')} invalid={bad('phone')} describedBy={reachMissing ? 'f-email-error' : undefined} error={errorFor('phone')} />
         </fieldset>
         <div class="when-coming" data-when="yes" data-for="attending">
           <fieldset class="reach">
@@ -530,7 +564,7 @@ const reach = await readContact();
                   <label class="counter__label" for={`f-${c.name}`}>{c.label}</label>
                   <div class="counter__row">
                     <button type="button" class="counter__btn" data-step-by="-1" data-target={`f-${c.name}`} aria-label={`One fewer ${c.one}`} hidden data-js>−</button>
-                    <input id={`f-${c.name}`} name={c.name} type="number" inputmode="numeric" min="0" max="20" value={field(c.name, c.start)} data-one={c.one} data-many={c.many}
+                    <input id={`f-${c.name}`} name={c.name} type="number" inputmode="numeric" min="0" max="20" value={openField(c.name, c.start)} data-one={c.one} data-many={c.many}
                       aria-invalid={bad(c.name) ? 'true' : undefined} aria-describedby={[bad(c.name) && 'count-error', c.hint && `f-${c.name}-hint`].filter(Boolean).join(' ') || undefined} />
                     <button type="button" class="counter__btn" data-step-by="1" data-target={`f-${c.name}`} aria-label={`One more ${c.one}`} hidden data-js>+</button>
                   </div>
@@ -540,14 +574,14 @@ const reach = await readContact();
             </div>
           </fieldset>
           <div class="access" data-access>
-            <label class="check"><input type="checkbox" name="access" value="yes" checked={!!(field('access') || field('access_detail'))} /> <span data-access-label data-one="I have a dietary or accessibility need." data-many="Someone in our group has a dietary or accessibility need.">Someone in our group has a dietary or accessibility need.</span></label>
+            <label class="check"><input type="checkbox" name="access" value="yes" checked={!!(openField('access') || openField('access_detail'))} /> <span data-access-label data-one="I have a dietary or accessibility need." data-many="Someone in our group has a dietary or accessibility need.">Someone in our group has a dietary or accessibility need.</span></label>
             <div data-access-detail>
-              <Field label="Tell us what you need" name="access_detail" type="textarea" value={field('access_detail')}
+              <Field label="Tell us what you need" name="access_detail" type="textarea" value={openField('access_detail')}
                 hint="For example, a nut allergy, a wheelchair space or a seat near the door." />
             </div>
           </div>
         </div>
-        {noteLabel && <Field label={noteLabel} name="note" type="textarea" value={field('note')} />}
+        {noteLabel && <Field label={noteLabel} name="note" type="textarea" value={openField('note')} />}
         <div class="center"><Button type="submit">Send reply</Button></div>
         <p class="note center">Your answers go to {site.hosts}. We share dietary and access needs only with the people who need them to get things ready.</p>
       </form>

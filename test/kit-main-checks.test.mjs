@@ -6,9 +6,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { parse } from 'yaml';
+import { KIT_ONLY } from './support/sample-shape.mjs';
 
 const KITS = ['Silton-Strategies/brit-mitzvah-website', 'Silton-Strategies/wedding-website'];
-const yml = parse(readFileSync(new URL('../.github/workflows/check.yml', import.meta.url), 'utf8'));
+const yml = KIT_ONLY ? {} : parse(readFileSync(new URL('../.github/workflows/check.yml', import.meta.url), 'utf8'));
 
 /**
  * Works out one of the check job's GitHub expressions for a repository and a push, for the few forms the
@@ -24,7 +25,7 @@ function evaluate(expression, { repository, event = 'push', message = '' }) {
   return Function(`return (${js});`)();
 }
 
-test('a merge into main is checked in the kit\'s own repositories, and skipped in a family\'s copy', () => {
+test('a merge into main is checked in the kit\'s own repositories, and skipped in a family\'s copy', { skip: KIT_ONLY }, () => {
   const merge = { message: 'Merge pull request #12 from someone/fix' };
   for (const repository of KITS) {
     assert.equal(evaluate(yml.jobs.check.if, { repository, ...merge }), true, repository);
@@ -36,7 +37,7 @@ test('a merge into main is checked in the kit\'s own repositories, and skipped i
   assert.equal(evaluate(yml.jobs.check.if, { repository: family, event: 'pull_request', ...merge }), true);
 });
 
-test('the weekly run checks the kit\'s own repositories, and every job skips it in a family\'s copy', () => {
+test('the weekly run checks the kit\'s own repositories, and every job skips it in a family\'s copy', { skip: KIT_ONLY }, () => {
   assert.ok(yml.on.schedule?.length, 'the check has a schedule');
   for (const repository of KITS) assert.equal(evaluate(yml.jobs.check.if, { repository, event: 'schedule' }), true, repository);
   const family = 'example-family/spring-party';
@@ -45,7 +46,7 @@ test('the weekly run checks the kit\'s own repositories, and every job skips it 
   }
 });
 
-test('the check job\'s time limit leaves a family\'s single run room, and fits the kit\'s longer run', () => {
+test('the check job\'s time limit leaves a family\'s single run room, and fits the kit\'s longer run', { skip: KIT_ONLY }, () => {
   const limit = (repository) => Number(evaluate(String(yml.jobs.check['timeout-minutes']), { repository }));
   // A family's copy runs the tests once, in a few minutes.
   assert.ok(limit('example-family/spring-party') >= 20, `${limit('example-family/spring-party')}`);

@@ -13,6 +13,7 @@ import { githubStub } from './support/github-stub.mjs';
 import { copySite, cleanEnv } from './support/site-copy.mjs';
 import { withDeployGate, buildSource, DEPLOY_GATE } from '../scripts/site-name.mjs';
 import { findSampleLeftovers } from '../scripts/sample-check.mjs';
+import { KIT_ONLY } from './support/sample-shape.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const script = join(root, 'scripts/check-config.mjs');
@@ -95,7 +96,7 @@ test('a site in a folder whose name has # or % in it still reads event.config.ts
   }
 });
 
-test('GitHub\'s check also builds and checks the kit on Windows', () => {
+test('GitHub\'s check also builds and checks the kit on Windows', { skip: KIT_ONLY }, () => {
   const yml = readFileSync(join(root, '.github/workflows/check.yml'), 'utf8');
   const windows = yml.slice(yml.indexOf('runs-on: windows-latest'));
   assert.ok(yml.includes('runs-on: windows-latest'));
@@ -307,18 +308,25 @@ test('"Orchard Hall" left in a page is found with the sample\'s other words, but
   assert.ok(findSampleLeftovers({ ...page, 'event.config.ts': 'Quillmere' }).some((f) => f.word === 'Orchard Hall'));
 });
 
-// Node before 22.18 can't read the site's .ts files, and its own error doesn't say what to do.
+// Node before 22.18 can't read the site's .ts files, and Astro refuses Node 22 before 22.23.4. Neither one's
+// own error says what to do.
 test('an older Node is told which version to install, before any .ts file is read', async () => {
-  const old = 'data:text/javascript,Object.defineProperty(process,"versions",{value:{...process.versions,node:"22.11.0"}})';
-  const r = await run(process.execPath, ['--import', old, script, '--config', wrangler()]);
-  assert.equal(r.code, 1, r.out);
-  assert.match(r.out, /This site needs Node\.js 22\.18 or newer, and this terminal has Node\.js 22\.11\.0/);
-  assert.doesNotMatch(r.out, /ERR_UNKNOWN_FILE_EXTENSION/);
+  const as = (v) => `data:text/javascript,Object.defineProperty(process,"versions",{value:{...process.versions,node:"${v}"}})`;
+  for (const v of ['22.11.0', '22.18.0', '22.22.9', '22.23.3']) {
+    const r = await run(process.execPath, ['--import', as(v), script, '--config', wrangler()]);
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out, new RegExp(`This site needs Node\\.js 22\\.23\\.4 or newer, and this terminal has Node\\.js ${v.replace(/\./g, '\\.')}`));
+    assert.doesNotMatch(r.out, /ERR_UNKNOWN_FILE_EXTENSION/);
+  }
+  for (const v of ['22.23.4', '22.24.0']) {
+    const r = await run(process.execPath, ['--import', as(v), script, '--config', wrangler()]);
+    assert.doesNotMatch(r.out, /This site needs Node\.js/, v);
+  }
   const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
-  assert.equal(pkg.engines.node, '>=22.18 <23 || >=23.6');
+  assert.equal(pkg.engines.node, '>=22.23.4 <23 || >=23.6');
 });
 
-test('GitHub\'s check runs once for each pull request commit and stops a run a newer push replaced', () => {
+test('GitHub\'s check runs once for each pull request commit and stops a run a newer push replaced', { skip: KIT_ONLY }, () => {
   // Read with its line ends made plain, since Git on Windows may check the file out with CRLF.
   const yml = readFileSync(join(root, '.github/workflows/check.yml'), 'utf8').replace(/\r\n/g, '\n');
   assert.match(yml, /push:\n\s+branches: \[main\]\n\s+pull_request:/);

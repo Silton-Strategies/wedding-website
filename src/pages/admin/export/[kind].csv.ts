@@ -59,7 +59,7 @@ export const GET: APIRoute = async ({ params }) => {
       rows.push([last, first, h?.name ?? '', age, a === 1 ? 'yes' : a === 0 ? 'no' : 'no answer', note, p.id]);
     }
     if (s.openSlug === kind) {
-      for (const o of s.open.filter((x) => x.latest)) {
+      for (const o of s.open.filter((x) => x.latest && s.forOpen(x))) {
         const group = [...Array(o.adults).fill('adult'), ...Array(o.children).fill('child')];
         // Someone on the guest list who also replied with the shared password would be counted twice.
         const from = o.onList ? `Shared password reply, same email or phone as ${o.onList} on the guest list, so check it isn't counted twice` : 'Shared password reply, not on the guest list';
@@ -72,7 +72,8 @@ export const GET: APIRoute = async ({ params }) => {
     }
   } else if (kind === 'open') {
     rows = [['name', 'coming', 'adults', 'children', 'accommodations', 'email', 'phone', 'note', `when ${zone}`, 'counted', 'same_contact_as_household']];
-    for (const o of s.open) rows.push([o.name, o.attending ? 'yes' : 'no', o.adults, o.children, o.access_note, o.email, textPhone(o.phone), o.note, local(o.created_at), o.replacedBy ? `no, replaced by the newer reply from ${o.replacedBy.name} on ${local(o.replacedBy.created_at)}` : 'yes', o.onList ?? '']);
+    for (const o of s.open) rows.push([o.name, o.attending ? 'yes' : 'no', o.adults, o.children, o.access_note, o.email, textPhone(o.phone), o.note, local(o.created_at), o.replacedBy ? `no, replaced by the newer reply from ${o.replacedBy.name} on ${local(o.replacedBy.created_at)}`
+      : !s.forOpen(o) ? `no, sent for ${s.openElsewhere.find((x) => x.slug === o.event)?.title ?? o.event}, which doesn’t take shared-password replies now` : 'yes', o.onList ?? '']);
   } else if (kind === 'households') {
     // reply is the word the Replies page shows, so a household that still has a question open isn't read as done.
     rows = [['household_id', 'household', 'group', 'email', 'phone', 'coming', 'reply', `link_opened ${zone}`, 'changed_by', `changed_at ${zone}`, 'accommodations', 'note']];

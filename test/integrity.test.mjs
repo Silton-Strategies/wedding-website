@@ -4,6 +4,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeD1 } from './support/d1.mjs';
 import config from '../event.config.ts';
+import { SAMPLE_SKIP } from './support/sample-shape.mjs';
+import { demoDatabase } from './support/demo-database.mjs';
 
 const { ensureSchema, db, setSetting } = await import('../src/lib/db.ts');
 const { saveHouseholdReply } = await import('../src/lib/rsvp.ts');
@@ -27,13 +29,13 @@ const household = async (id) => {
   return loadHousehold(id);
 };
 
-test('a demo refuses a database already used by a real event', async () => {
+test('a demo refuses a database already used by a real event', { skip: SAMPLE_SKIP }, async () => {
   const DB = await site();
   globalThis.testEnv = { DB: fakeD1(DB.sqlite), DEMO_MODE: 'true' };
   await assert.rejects(ensureSchema(), /belongs to a real event/);
 });
 
-test('a demo refuses an unmarked database that already holds guests', async () => {
+test('a demo refuses an unmarked database that already holds guests', { skip: SAMPLE_SKIP }, async () => {
   // An older database: the tables and a household, but no purpose mark yet.
   const DB = await site();
   DB.sqlite.exec("INSERT INTO households (id, name) VALUES ('H1', 'Someone'); DELETE FROM settings WHERE key = 'purpose'");
@@ -42,7 +44,7 @@ test('a demo refuses an unmarked database that already holds guests', async () =
 });
 
 test('a real site refuses the demo database', async () => {
-  const DB = await site({ DEMO_MODE: 'true' });
+  const DB = await demoDatabase();
   globalThis.testEnv = { DB: fakeD1(DB.sqlite), DEMO_MODE: 'false' };
   await assert.rejects(ensureSchema(), /made for demo mode/);
 });

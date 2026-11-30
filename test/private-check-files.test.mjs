@@ -67,10 +67,26 @@ test('a file the check can\'t read stops it, unless it is a picture, a font, a f
     assert.equal(r.code, 1, f);
     assert.ok(r.out.includes(`${f} isn't plain text, a picture or a font, so the privacy check can't read it to see whether a guest's details are inside. Delete it from the repository.`), r.out);
   }
-  for (const f of ['public/fonts/x.woff2', 'content/photos/a.png', 'content/photos/.DS_Store', 'src/Thumbs.db', 'public/blob.bin']) {
+  for (const f of ['public/fonts/x.woff2', 'content/photos/.DS_Store', 'src/Thumbs.db', 'public/blob.bin']) {
     const r = run({ [f]: unreadable });
     assert.equal(r.code, 0, `${f}\n${r.out}`);
   }
+  assert.equal(run({ 'content/photos/a.png': Buffer.concat([Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'), unreadable]) }).code, 0);
+});
+
+test('a file named like a picture or a font is skipped only when it really is one, so a renamed guest list is stopped', () => {
+  for (const [f, data] of [['guests.png', list], ['content/photos/list.jpg', list], ['notes/old.woff2', Buffer.from([0x50, 0x4b, 3, 4, 0, 0, 1, 2])]]) {
+    const r = run({ [f]: data });
+    assert.equal(r.code, 1, f);
+    assert.ok(r.out.includes(`${f} is named like a picture or a font, but it isn't one inside`), r.out);
+    assert.equal(r.out.match(new RegExp(f.replace(/[./]/g, '\\$&'), 'g')).length, 1, `one message for ${f}\n${r.out}`);
+  }
+  const png = Buffer.concat([Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'), Buffer.alloc(8)]);
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0]);
+  const heic = Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from('ftypheic', 'latin1'), Buffer.alloc(8)]);
+  const woff2 = Buffer.concat([Buffer.from('wOF2', 'latin1'), Buffer.alloc(8)]);
+  // A photo saved with the wrong ending, like a PNG named .jpg, is still a picture.
+  for (const [f, data] of [['logo.png', png], ['src/assets/photo.jpg', png], ['content/photos/hall.jpeg', jpeg], ['content/photos/IMG_1.heic', heic], ['src/fonts/serif.woff2', woff2]]) assert.equal(run({ [f]: data }).code, 0, f);
 });
 
 test('Office, OpenDocument and email files stop the check anywhere but public/, and Git ignores each kind', () => {

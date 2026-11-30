@@ -8,7 +8,9 @@ import { availableParallelism } from 'node:os';
  * first event, adds one the morning after the last and deletes every note to the hosts, as an assistant
  * asked to rewrite each page usually does. The other shapes start from the sample's events:
  * - minimal: a single event of the kind "other", with no pages, no photos, no guide button and no
- *   .github/ISSUE_TEMPLATE, which START-HERE says a host may delete;
+ *   .github/ISSUE_TEMPLATE, which START-HERE says a host may delete. Its host has also tidied up the kit's
+ *   own files: the guides, CHANGELOG.md, CONTRIBUTING.md and GitHub's check are gone, and START-HERE.md and
+ *   README.md hold the host's own notes, so a test that reads them as the kit wrote them fails here;
  * - punctuated: titles a host may well write, each starting with "The" and holding a curly apostrophe and
  *   & ( ) +, and a photo but no pages folder, so a test that builds a pattern from a raw title fails here;
  * - reversed: the events typed last day first, which the site puts back in date order;
@@ -23,7 +25,7 @@ import { availableParallelism } from 'node:os';
  */
 export const SHAPES = {
   renamed: 'with the sample\'s pages rewritten, one event renamed, one added and no notes to the hosts left',
-  minimal: 'with one event, no pages, no photos and no issue forms',
+  minimal: 'with one event, no pages, no photos, no issue forms and the kit\'s guides and GitHub check deleted',
   punctuated: 'with titles that start with "The" and hold ’ & ( ) +, a photo and no pages folder',
   reversed: 'with the events typed last day first',
   'one-day': 'with every event on one day, typed evening first',

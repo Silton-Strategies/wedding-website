@@ -1,8 +1,9 @@
 ---
 /**
  * The bar at the top of every signed-in page: the site's name, its pages and Sign out.
- * On phones the name sits on its own line above the links, and the links wrap onto a second row
- * when there are more than fit. When the page scrolls, the name slides away and the links stay pinned.
+ * On phones the name sits on its own line above the links, the links wrap onto a second row when
+ * there are more than fit, and the bar scrolls away with the page. On wider screens it stays at the
+ * top while the page scrolls, and its links can still wrap onto a second row on a tablet.
  */
 import { site, openRsvpEvent } from '../lib/config';
 import { pages, pageVisible } from '../lib/pages';
@@ -12,8 +13,9 @@ const { current = '', admin = false } = Astro.props;
 const isAdmin = Astro.locals.session?.r === 'admin';
 const { events, household } = await visibleFor(Astro.locals);
 // Someone who came in with the shared password has nothing to reply to unless one event takes replies
-// that way, so the menu doesn't offer them an RSVP that only says to use a personal link.
-const hasForm = !!household || isAdmin || !!openRsvpEvent;
+// that way, so the menu doesn't offer them an RSVP that only says to use a personal link. The form needs
+// the database, so it isn't offered while the database isn't answering either.
+const hasForm = !Astro.locals.withoutDatabase && (!!household || isAdmin || !!openRsvpEvent);
 const shown = events.map((e) => e.slug);
 const links = admin
   ? [{ href: '/admin/', label: 'Replies' }, { href: '/admin/guest-list/', label: 'Guest list' }, { href: '/admin/settings/', label: 'Settings' }, { href: '/', label: 'View site' }]
@@ -32,8 +34,23 @@ const links = admin
     </nav>
   </div>
 </header>
+<script is:inline>
+  // A field the page jumps to, like one named in the list of open questions, would land under a header
+  // that stays put, and a second row of links makes the header taller than the room global.css keeps.
+  // So the page keeps room for the header as tall as it really is, and none while it scrolls away.
+  (() => {
+    const bar = document.querySelector('.site-header');
+    if (!bar) return;
+    const fit = () => {
+      document.documentElement.style.scrollPaddingTop = getComputedStyle(bar).position === 'sticky' ? `${bar.offsetHeight + 12}px` : '';
+    };
+    fit();
+    addEventListener('resize', fit);
+    if (window.ResizeObserver) new ResizeObserver(fit).observe(bar);
+  })();
+</script>
 <style>
-  .site-header { --mark-row: 0rem; position: sticky; top: calc(-1 * var(--mark-row)); z-index: 5; border-bottom: 1px solid color-mix(in srgb, var(--ornament) 35%, transparent); }
+  .site-header { position: sticky; top: 0; z-index: 5; border-bottom: 1px solid color-mix(in srgb, var(--ornament) 35%, transparent); }
   .bar { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); min-height: 3.75rem; }
   .mark { display: inline-flex; align-items: center; gap: .6rem; min-height: 2.75rem; font-family: var(--font-display); font-weight: var(--display-weight); font-size: 1.6rem; line-height: 1.1; letter-spacing: -0.01em; color: var(--title); text-decoration: none; white-space: nowrap; }
   .role { font-family: var(--font-text); font-size: .7rem; letter-spacing: .12em; text-transform: uppercase; color: var(--text); border: 1px solid color-mix(in srgb, var(--ornament) 60%, transparent); border-radius: var(--radius); padding: .2em .55em; }
@@ -41,16 +58,16 @@ const links = admin
   .link { display: inline-flex; align-items: center; min-height: 2.75rem; text-decoration: none; white-space: nowrap; }
   .link:hover, .link.here { text-decoration: underline; text-decoration-color: var(--ornament); }
   .link.here { color: var(--title); }
-  /* A little smaller than the pages, so it doesn't read as one of them, and takes little room on a phone. */
+  /* A little smaller than the pages, so it doesn't read as one of them, but never below the 15px
+     guides/05-accessibility.md promises for small print. */
   .out { display: contents; }
-  .out .link { font: inherit; font-size: .875em; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+  .out .link { font: inherit; font-size: max(.875em, .9375rem); color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
 
   /* Phones and narrow tablets: the name on top, the links in one row under it. */
   @media (max-width: 47.99rem) {
-    .site-header { --mark-row: 2.75rem; }
     .bar { flex-direction: column; align-items: stretch; gap: 0; min-height: 0; }
     /* The header doesn't stay put on phones, so a long name or large text can wrap onto a second line. */
-    .mark { justify-content: center; text-align: center; min-height: var(--mark-row); padding-top: .35rem; font-size: 1.4rem; white-space: normal; overflow-wrap: break-word; }
+    .mark { justify-content: center; text-align: center; min-height: 2.75rem; padding-top: .35rem; font-size: 1.4rem; white-space: normal; overflow-wrap: break-word; }
     nav { gap: 0 var(--space-3); font-size: .95rem; justify-content: center; }
     .link { padding-inline: .15rem; }
   }

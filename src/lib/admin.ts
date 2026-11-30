@@ -2,7 +2,7 @@ import { db, type Household, type Person } from './db';
 import { giveBackOpenReplies, randomToken, replaceSigningKey, replySaves, sha256 } from './auth';
 import { site, SLUGS, openRsvpEvent } from './config';
 import { wallToUtc } from './calendar';
-import { readSheet, planImport, householdRenames, householdName, inNameOrder, lettersLost, questionMarkName, fullEmail, rowList, madeName, toCsv, textPhone, unreadablePhone, phoneLostFormat, yes, markLatest, normName, normEmail, phoneDigits, samePhone, placeNumber, type ExistingPerson } from './sheet';
+import { readSheet, planImport, householdRenames, householdName, inNameOrder, lettersLost, questionMarkName, garbledName, eventCellRead, fullEmail, rowList, madeName, toCsv, textPhone, unreadablePhone, phoneLostFormat, yes, markLatest, normName, normEmail, phoneDigits, samePhone, placeNumber, type ExistingPerson } from './sheet';
 
 export { parseCsv, readSheet, toCsv, householdName } from './sheet';
 
@@ -134,7 +134,8 @@ export interface ImportResult {
    * Their reply is kept as the same numbers where those still fit (`kept`). An event whose numbers no longer
    * fit is cleared (`cleared`), and `asked` says the family is asked to reply again for what's missing.
    */
-  recounted: { id: string; name: string; kept: string[]; cleared: string[]; asked: boolean }[];
+  /** `late` marks a family that replied again while the Apply saved, so its new reply stays and it is asked to look it over. */
+  recounted: { id: string; name: string; kept: string[]; cleared: string[]; asked: boolean; late?: boolean }[];
   /** Households marked uninvited in this sheet, so their link stops working, and whether they had replied. */
   closed: { id: string; name: string; replied: boolean }[];
   /** Households whose name, email, phone or group changes, with what changes. */
@@ -165,8 +166,13 @@ export interface ImportResult {
   plan: string;
   /** Why Apply wrote nothing: the guest list changed since the preview, or this preview was applied already. */
   refused?: 'changed' | 'applied';
-  /** With `markUnshown`, the mark to hand to linksShown once the page with the new links is ready. */
-  unshown?: string;
+  /**
+   * With `markUnshown`, the marks to hand to linksShown once the page with the new links is ready. A part of
+   * the links whose save never answered keeps its mark, so its households are offered by the recovery.
+   */
+  unshown?: string[];
+  /** New links whose save never answered, so they may be saved without anyone seeing them. */
+  linksUnsure?: boolean;
   problems: string[];
   /** Anything here stopped the import before it changed anything. */
   blockers: string[];
@@ -238,9 +244,13 @@ const linkWrite = (d: D1Database, hash: string, id: string, expected: string | n
  */
 const UNSHOWN = 'unshown:';
 /** Takes off the mark importGuests left for its new links, once the page holding them is about to be shown. */
-export async function linksShown(mark: string | undefined): Promise<void> {
-  if (mark) await db().prepare('DELETE FROM settings WHERE key = ?').bind(mark).run();
+export async function linksShown(marks: string[] | undefined): Promise<void> {
+  if (marks?.length) await db().prepare(`DELETE FROM settings WHERE key IN (${marks.map(() => '?').join(', ')})`).bind(...marks).run();
 }
+const markUnshown = (d: D1Database, mark: string) =>
+  d.prepare("INSERT INTO settings (key, value) VALUES (?, datetime('now')) ON CONFLICT(key) DO NOTHING").bind(mark);
+/** New links saved in one batch, with room for a guard and a mark beside each link and its reset. */
+const LINKS_PER_BATCH = (BATCH_LIMIT - 10) / 2;
 /** An error from the database can quote what was being saved, so emails, long codes and quoted values are blanked. */
 export const scrubbed = (err: unknown) => (err instanceof Error ? `${err.name}: ${err.message}` : String(err)).slice(0, 300)
   .replace(/[^\s@]+@[^\s@]+/g, '[email]').replace(/[A-Za-z0-9_-]{16,}/g, '[code]').replace(/'[^']*'|"[^"]*"/g, '[value]');
@@ -279,6 +289,12 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
   // A column cleared by mistake takes everyone off its event, just as a missing one would.
   const blankEvents = rows.length ? eventKeys.filter((k) => columns.includes(k) && rows.every((r) => !(r.cells[k] ?? '').trim())) : [];
   if (blankEvents.length) blockers.push(`The ${blankEvents.join(', ')} column${blankEvents.length === 1 ? ' is' : 's are'} empty for everyone, so nobody would be invited to ${blankEvents.length === 1 ? 'that event' : 'those events'}. Put Y or N for each person. If nobody is invited yet, put N.`);
+  // A column of ticks or of “Yes!” reads as not invited in every row, which would take everyone off its event.
+  const unreadEvents = rows.length ? eventKeys.filter((k) => !blankEvents.includes(k) && columns.includes(k) && rows.every((r) => !(r.cells[k] ?? '').trim() || !eventCellRead(r.cells[k]))) : [];
+  if (unreadEvents.length) {
+    const example = rows.map((r) => (r.cells[unreadEvents[0]] ?? '').trim()).find(Boolean);
+    blockers.push(`The ${unreadEvents.join(', ')} column${unreadEvents.length === 1 ? ' has' : 's have'} nothing the site reads as Y or N, like “${example}”, so nobody would be invited to ${unreadEvents.length === 1 ? 'that event' : 'those events'}. Put Y or N for each person.`);
+  }
   if (missingEvents.length) blockers.push(`The sheet has no ${missingEvents.join(', ')} column, so nobody would be invited to ${missingEvents.length === 1 ? 'that event' : 'those events'}. Add the column with Y or N for each person.`);
   if (otherUnknown.length) problems.push(`These columns aren’t used and were skipped: ${otherUnknown.join(', ')}.`);
 
@@ -444,7 +460,7 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
   }
   // New links are written last, after everything else, so a failure partway never leaves a household with a
   // link nobody was shown. Each part is returned as soon as it's saved.
-  const linkParts: { make: () => Promise<{ stmt: D1PreparedStatement; reset: D1PreparedStatement; link: ImportResult['links'][number] }> }[] = [];
+  const linkParts: { make: (tag: string) => Promise<{ stmt: D1PreparedStatement; reset: D1PreparedStatement; link: ImportResult['links'][number] }> }[] = [];
   /** Households that get a link without newLinksFor, which is part of what the preview promised. */
   const freshIds: string[] = [];
   const clearNotes: Known[] = [];
@@ -456,6 +472,12 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
   };
   /** Households whose people, invitations, note or answers the import changes. Each gets a new rev once it's saved. */
   const newRev = new Set<string>();
+  /**
+   * Each recount's first statement, and the one that asks the family again when it replied meanwhile, by
+   * household, so the result names only the recounts that really happened.
+   */
+  const recountCleanups = new Map<D1PreparedStatement, string>();
+  const recountAsks = new Map<D1PreparedStatement, { id: string; name: string }>();
   /** Numbered places dropped from a family listed by size that stays one. They hold no link or note of their own. */
   const placesDropped = new Set<string>();
   let closed = 0;
@@ -556,15 +578,22 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
       const part = writes.slice(i, i + 30);
       out.push(d.prepare(`INSERT INTO replies (person_id, event, attending) SELECT * FROM (VALUES ${part.map(() => '(?, ?, ?)').join(', ')}) WHERE ${theirs}`).bind(...part.flat(), h.id, k.rev));
     }
-    return { stmts: out, entry: kept.length || cleared.length ? { id: h.id, name: h.name, kept, cleared, asked } : null };
+    // That reply answered for the places the family had, so it may not fit the new ones, and nothing above
+    // checked it. The family is asked to look it over, so a yes for a place that's gone isn't counted short.
+    const askAgain = d.prepare(
+      `UPDATE households SET needs_reconfirm = 1 WHERE id = ? AND rev IS NOT ?
+         AND EXISTS (SELECT 1 FROM replies r JOIN people p ON p.id = r.person_id WHERE p.household_id = ? AND p.plus_one_of IS NULL)`,
+    ).bind(h.id, k.rev, h.id);
+    out.push(askAgain);
+    return { stmts: out, cleanup: out[0], askAgain, entry: kept.length || cleared.length ? { id: h.id, name: h.name, kept, cleared, asked } : null };
   };
   const batch = opts.token || randomToken(12);
   const linkFor = (id: string, name: string, email: string, phone: string, expected: string | null) => {
     linkParts.push({
-      make: async () => {
+      make: async (tag) => {
         const code = opts.codeFor?.(id) ?? randomToken(16);
         const hash = await sha256(`link:${code}`);
-        return { stmt: linkWrite(d, hash, id, expected, batch), reset: replySavesReset(d, id, hash), link: { id, name, email, phone, url: `${origin}/invitation/${code}` } };
+        return { stmt: linkWrite(d, hash, id, expected, tag), reset: replySavesReset(d, id, hash), link: { id, name, email, phone, url: `${origin}/invitation/${code}` } };
       },
     });
   };
@@ -763,6 +792,8 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
       if (re) {
         stmts.push(...glued(re.stmts));
         if (re.entry) result.recounted.push(re.entry);
+        recountCleanups.set(re.cleanup, h.id);
+        recountAsks.set(re.askAgain, { id: h.id, name: h.name });
         newRev.add(h.id);
       }
     }
@@ -907,6 +938,22 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
     const at = [...emptiedNames.keys()].sort((a, b) => a - b);
     blockers.push(`${rowList(at)} ${at.length === 1 ? 'has a name' : 'have names'} made of question marks, like “${emptiedNames.get(at[0])}”. Excel writes names that way when it saves a sheet as CSV (Comma delimited), which keeps only Western European letters, so their letters aren’t in this file. Save the sheet again as CSV UTF-8 and import that file. In Excel, that’s File, then Save As, then CSV UTF-8 (Comma delimited). If you typed a question mark yourself for a name you don’t know yet, put a word there instead, like Guest, or leave last empty.`);
   }
+  // A file saved in another encoding than UTF-8 reads with other letters in place of accented ones. The sheet
+  // looks right in Excel, so only the names here show it. A name saved that way already is left to the host.
+  const misread = new Map<number, string>();
+  const changedTo = (now: string, was: string | undefined) => garbledName(now) && normName(now) !== normName(was);
+  for (const h of plan.households) {
+    const typed = h.people.find((m) => (m.cells.household_name ?? '').trim());
+    if (typed && changedTo(h.name, byId.get(h.id)?.name)) misread.set(typed.row, h.name);
+    for (const m of h.people) {
+      const p = personById.get(m.id);
+      if (!misread.has(m.row) && (changedTo(m.first, p?.first) || changedTo(m.last, p?.last))) misread.set(m.row, fullName(m));
+    }
+  }
+  if (misread.size) {
+    const at = [...misread.keys()].sort((a, b) => a - b);
+    blockers.push(`${rowList(at)} ${at.length === 1 ? 'has a name' : 'have names'} whose accented letters came out garbled, like “${misread.get(at[0])}”. That happens when a file isn’t saved as CSV UTF-8, as with Excel for Mac’s Comma Separated Values, or when part of it was pasted in from another file. Save the sheet again as CSV UTF-8 and import that file. In Excel, that’s File, then Save As, then CSV UTF-8 (Comma delimited).`);
+  }
   // The reply form refuses an email like ada@example or a phone number too short to call. Here the host typed
   // them, so they import, but a mail merge or a text to that household would fail without anyone noticing.
   const unreachable: string[] = [];
@@ -981,12 +1028,15 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
   const all = [...repairs, ...(lostNow.length ? [setPending] : []), ...renameStmts, ...early, ...outsideRenames, ...stmts];
   if (lostNow.length || pending.length) all.push(d.prepare(`DELETE FROM settings WHERE key = '${PENDING_LOST}'`));
   if (linkParts.length && opts.markUnshown) {
-    result.unshown = `${UNSHOWN}${batch}`;
-    all.push(d.prepare("INSERT INTO settings (key, value) VALUES (?, datetime('now')) ON CONFLICT(key) DO NOTHING").bind(result.unshown));
+    result.unshown = [`${UNSHOWN}${batch}`];
+    all.push(markUnshown(d, result.unshown[0]));
   }
   const skippedNames: string[] = [];
   /** Households whose note a reply from someone who stays saved while this import ran, so it wasn't cleared. */
   const notCleared = new Set<string>();
+  /** Families listed by size that replied while this import ran, so their answers weren't recounted, and those asked again for it. */
+  const notRecounted = new Set<string>();
+  const askedLate = new Map<string, string>();
 
   // Each batch runs as one transaction. A list too long for one batch goes in parts. If a part fails,
   // importing the same sheet again finishes the job, because every statement is safe to repeat.
@@ -1001,6 +1051,8 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
   const ownMark = randomToken(9);
   const notChanged = d.prepare(`INSERT INTO settings (key, value) SELECT '${LIST_VERSION}', NULL WHERE (SELECT value FROM settings WHERE key = '${LIST_VERSION}') IS NOT ? AND (SELECT value FROM settings WHERE key = '${LIST_VERSION}') IS NOT ?`).bind(versionMark, ownMark);
   const guards = [notDeleted, notErased, notChanged, newVersion(d, ownMark)];
+  /** The part of the new links being saved, until the database answers for it. */
+  let unsureTag: string | null = null;
   try {
     const runs: D1PreparedStatement[][] = [];
     for (const x of all) {
@@ -1015,12 +1067,23 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
     }
     for (const b of batches) {
       const done = (await d.batch([...guards, ...b])).slice(guards.length);
-      b.forEach((x, j) => { if (clearing.has(x) && !done[j]?.meta.changes) notCleared.add(clearing.get(x)!); });
+      b.forEach((x, j) => {
+        if (clearing.has(x) && !done[j]?.meta.changes) notCleared.add(clearing.get(x)!);
+        if (recountCleanups.has(x) && !done[j]?.meta.changes) notRecounted.add(recountCleanups.get(x)!);
+        if (recountAsks.has(x) && done[j]?.meta.changes) askedLate.set(recountAsks.get(x)!.id, recountAsks.get(x)!.name);
+      });
     }
-    // Each link goes with the reset of its household's reply saves, so two statements for each.
-    for (let i = 0; i < linkParts.length; i += BATCH_LIMIT / 2) {
-      const part = await Promise.all(linkParts.slice(i, i + BATCH_LIMIT / 2).map((x) => x.make()));
-      const done = (await d.batch([...guards, ...part.flatMap((x) => [x.stmt, x.reset])])).slice(guards.length);
+    // Each link goes with the reset of its household's reply saves, so two statements for each. Each part has
+    // its own mark, saved with its links, because a save that runs out of time may still finish. Only the
+    // marks of parts that answered are taken off, so links nobody saw are still found by the recovery.
+    for (let i = 0; i < linkParts.length; i += LINKS_PER_BATCH) {
+      const tag = `${batch}.${i}`;
+      const part = await Promise.all(linkParts.slice(i, i + LINKS_PER_BATCH).map((x) => x.make(tag)));
+      const mark = opts.markUnshown ? [markUnshown(d, `${UNSHOWN}${tag}`)] : [];
+      unsureTag = tag;
+      const done = (await d.batch([...guards, ...mark, ...part.flatMap((x) => [x.stmt, x.reset])])).slice(guards.length + mark.length);
+      unsureTag = null;
+      if (opts.markUnshown) result.unshown!.push(`${UNSHOWN}${tag}`);
       part.forEach((x, j) => {
         if (done[2 * j]?.meta.changes) result.links.push(x.link);
         else {
@@ -1031,13 +1094,25 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
     }
   } catch (err) {
     console.error('Guest list import stopped partway', scrubbed(err));
+    // A part of the links that ran out of time may have been saved after all. Its households are found by
+    // the link they now hold, and the page offers them to the recovery.
+    const unsure = unsureTag === null ? false
+      : await d.prepare('SELECT 1 AS x FROM households WHERE link_batch = ? LIMIT 1').bind(unsureTag).first().then((x) => !!x, () => null);
+    result.linksUnsure = unsure !== false;
     const now = await d.prepare(`SELECT value FROM settings WHERE key = '${DELETED}'`).first<{ value: string }>().catch(() => null);
     const erased = await d.prepare(`SELECT value FROM settings WHERE key = '${ERASED}'`).first<{ value: string }>().catch(() => null);
     const version = await d.prepare(`SELECT value FROM settings WHERE key = '${LIST_VERSION}'`).first<{ value: string }>().catch(() => null);
     if (now && now.value !== deletedMark) problems.unshift('Delete everything was used on the Settings page while this import was saving, so the rest of it wasn’t saved, and the guest list stays empty. If you want the guest list back, import the sheet again.');
     else if (erased && erased.value !== erasedMark) problems.unshift(`A household was erased while this import was saving, so the rest of it wasn’t saved${result.links.length ? '. The personal links below were saved and work now, so keep them' : ''}. Take the erased household out of the sheet, then import it again to finish. Left in, it’s added again as a new household.`);
     else if (version && version.value !== versionMark && version.value !== ownMark) problems.unshift(`The guest list changed while this import was saving, from another tab or by someone else signed in as admin, so the rest of it wasn’t saved${result.links.length ? '. The personal links below were saved and work now, so keep them' : ''}. Import the same sheet again to see what’s left to change, then apply it.`);
+    else if (result.linksUnsure) problems.unshift(`The import stopped partway while it was saving new personal links${result.links.length ? '. The personal links below were saved and work now, so keep them' : ''}. ${unsure ? 'Others were' : 'Others may have been'} saved without showing here, so nobody has them yet. Import the same sheet again to finish, then use New links for the import that didn’t finish, below, so those households get links you can see.`);
     else problems.unshift(`The import stopped partway${result.links.length ? '. The personal links below were saved and work now, so keep them' : ', before any new personal link was saved'}. Import the same sheet again to finish.`);
+  }
+  if (notRecounted.size || askedLate.size) {
+    result.recounted = [
+      ...result.recounted.filter((r) => !notRecounted.has(r.id) && !askedLate.has(r.id)),
+      ...[...askedLate].map(([id, name]) => ({ id, name, kept: [], cleared: [], asked: true, late: true })),
+    ];
   }
   if (notCleared.size) {
     result.clearedNotes = result.clearedNotes.filter((c) => !notCleared.has(c.id));
@@ -1085,7 +1160,8 @@ export async function newLink(householdId: string, origin: string): Promise<stri
  * mail merge that sent the wrong links. With `preview`, it only lists them. A household that opens its link
  * meanwhile is skipped, so a link someone is using never stops working.
  * With `unshown`, only the households whose links an Apply saved but never showed, because it stopped first.
- * Links already sent that nobody has opened yet are left alone then.
+ * Links already sent that nobody has opened yet are left alone then. `stopped` says the database stopped
+ * answering partway: the links returned were saved, and any others may have been saved unseen.
  */
 export async function newLinksForUnopened(origin: string, opts: { preview?: boolean; unshown?: boolean } = {}) {
   const d = db();
@@ -1096,24 +1172,43 @@ export async function newLinksForUnopened(origin: string, opts: { preview?: bool
     .all<{ id: string; name: string; email: string | null; phone: string | null; code_hash: string | null }>();
   const links: ImportResult['links'] = [];
   let skipped = 0;
-  if (opts.preview) return { households: results.map((h) => ({ id: h.id, name: h.name })), links, skipped };
-  // Each link goes with the reset of its household's reply saves, so two statements for each.
-  for (let i = 0; i < results.length; i += BATCH_LIMIT / 2) {
-    const part = await Promise.all(results.slice(i, i + BATCH_LIMIT / 2).map(async (h) => {
-      const code = randomToken(16);
-      const hash = await sha256(`link:${code}`);
-      return {
-        stmt: d.prepare("UPDATE households SET code_hash = ?, opened_at = NULL, link_batch = NULL WHERE id = ? AND status = 'invited' AND (code_hash IS NULL OR opened_at IS NULL) AND code_hash IS ?").bind(hash, h.id, h.code_hash),
-        reset: replySavesReset(d, h.id, hash),
-        link: { id: h.id, name: h.name, email: h.email ?? '', phone: h.phone ?? '', url: `${origin}/invitation/${code}` },
-      };
-    }));
-    const done = (await d.batch([newVersion(d), ...part.flatMap((x) => [x.stmt, x.reset])])).slice(1);
-    part.forEach((x, j) => (done[2 * j]?.meta.changes ? links.push(x.link) : skipped++));
+  const households = results.map((h) => ({ id: h.id, name: h.name }));
+  if (opts.preview) return { households, links, skipped, stopped: false };
+  // Each part is saved with a mark of its own, because a save that runs out of time may still finish. A part
+  // that never answered keeps its mark, so its households are offered again rather than left with links
+  // nobody saw. The parts that answered are shown below, so their marks go.
+  const answered: string[] = [];
+  let stopped = false;
+  try {
+    // Each link goes with the reset of its household's reply saves, so two statements for each.
+    for (let i = 0; i < results.length; i += LINKS_PER_BATCH) {
+      const tag = randomToken(12);
+      const part = await Promise.all(results.slice(i, i + LINKS_PER_BATCH).map(async (h) => {
+        const code = randomToken(16);
+        const hash = await sha256(`link:${code}`);
+        return {
+          stmt: d.prepare("UPDATE households SET code_hash = ?, opened_at = NULL, link_batch = ? WHERE id = ? AND status = 'invited' AND (code_hash IS NULL OR opened_at IS NULL) AND code_hash IS ?").bind(hash, tag, h.id, h.code_hash),
+          reset: replySavesReset(d, h.id, hash),
+          link: { id: h.id, name: h.name, email: h.email ?? '', phone: h.phone ?? '', url: `${origin}/invitation/${code}` },
+        };
+      }));
+      const done = (await d.batch([newVersion(d), markUnshown(d, `${UNSHOWN}${tag}`), ...part.flatMap((x) => [x.stmt, x.reset])])).slice(2);
+      answered.push(`${UNSHOWN}${tag}`);
+      part.forEach((x, j) => (done[2 * j]?.meta.changes ? links.push(x.link) : skipped++));
+    }
+  } catch (err) {
+    console.error('New links stopped partway', scrubbed(err));
+    stopped = true;
   }
-  // Every household those Applies left without a shown link has one now, so the marks have done their job.
-  if (opts.unshown) await d.prepare(`DELETE FROM settings WHERE key LIKE '${UNSHOWN}%'`).run();
-  return { households: results.map((h) => ({ id: h.id, name: h.name })), links, skipped };
+  // Once every part answered, every household those Applies left without a shown link has one now, so the
+  // recovery's marks have done their job too. A household whose mark can't be taken off now is offered again.
+  const clear = opts.unshown && !stopped ? d.prepare(`DELETE FROM settings WHERE key LIKE '${UNSHOWN}%'`) : null;
+  for (let i = 0; !clear && i < answered.length; i += 90) {
+    const some = answered.slice(i, i + 90);
+    await d.prepare(`DELETE FROM settings WHERE key IN (${some.map(() => '?').join(', ')})`).bind(...some).run().catch(() => {});
+  }
+  if (clear) await clear.run().catch(() => {});
+  return { households, links, skipped, stopped };
 }
 
 type Contact = { name: string; email: string | null; phone: string | null };
@@ -1273,6 +1368,8 @@ export interface OpenReply {
   access_note: string | null; note: string | null; created_at: string; latest: number;
   /** A fingerprint of the sign-in the reply came from, so a guest who sends the form again from it is counted once. */
   sign_in?: string | null;
+  /** The event the reply was sent for. Empty for a reply saved before that was kept. */
+  event?: string | null;
   /** The newer reply with the same email or phone that counts instead of this one. */
   replacedBy: Omit<OpenReply, 'latest' | 'replacedBy' | 'onList'> | null;
   /**
@@ -1349,10 +1446,14 @@ export async function summary() {
       waiting: list.filter((x) => ans(x) === undefined && !x.plus_one_of).length,
     };
   });
-  const current = open.filter((x) => x.latest);
+  // A reply sent for an event that no longer takes shared-password replies isn't counted for the one that does now.
+  const forOpen = (x: { event?: string | null }) => !x.event || x.event === openRsvpEvent?.slug;
+  const current = open.filter((x) => x.latest && forOpen(x));
+  const elsewhere = [...new Set(open.filter((x) => x.latest && !forOpen(x)).map((x) => x.event!))]
+    .map((slug) => ({ slug, title: site.events.find((e) => e.slug === slug)?.title ?? slug, replies: open.filter((x) => x.latest && x.event === slug).length }));
   const openYes = current.filter((x) => x.attending);
   const openCount = { replies: current.length, yesAdults: openYes.reduce((n, x) => n + x.adults, 0), yesKids: openYes.reduce((n, x) => n + x.children, 0), no: current.filter((x) => !x.attending).length };
-  return { people, replies: reply, households, open, counts, openCount, openSlug: openRsvpEvent?.slug, isInvited, ageKnown };
+  return { people, replies: reply, households, open, counts, openCount, openSlug: openRsvpEvent?.slug, openElsewhere: elsewhere, forOpen, isInvited, ageKnown };
 }
 
 export type ReplyStatus = 'Coming' | 'Partly' | 'Not coming' | 'No reply' | 'Needs to finish';

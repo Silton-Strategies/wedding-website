@@ -36,3 +36,25 @@ test('printed Replies keep each phone number on one line and break an email only
   // The shared-password table puts email and phone in one cell, so the phone has its own span to hold together.
   assert.match(page, /data-label="Contact">\{o\.email\}\{o\.email && o\.phone \? ', ' : ''\}\{o\.phone && <span class="phone">\{o\.phone\}<\/span>\}/);
 });
+
+// From tablet width up the header stays at the top, and with many pages its links wrap onto a second row.
+// A field the page jumps to must land below the header, however tall it has grown.
+test('the page keeps room above a field for the header as tall as it really is, and none while it scrolls away', () => {
+  const header = source('components/SiteHeader.astro');
+  const script = /<script is:inline>([\s\S]*?)<\/script>/.exec(header)?.[1] ?? '';
+  assert.ok(script, 'the header has its script');
+  const run = (position, height) => {
+    const root = { style: { scrollPaddingTop: 'unset' } };
+    const bar = { offsetHeight: height };
+    const doc = { documentElement: root, querySelector: (q) => (q === '.site-header' ? bar : null) };
+    new Function('document', 'getComputedStyle', 'addEventListener', 'window', script)(doc, () => ({ position }), () => {}, {});
+    return root.style.scrollPaddingTop;
+  };
+  assert.equal(run('sticky', 88), '100px');
+  assert.equal(run('sticky', 61), '73px');
+  assert.equal(run('static', 140), '');
+  // Without the script, the room still fits two rows of links.
+  assert.match(source('styles/global.css'), /html \{[^}]*scroll-padding-top: 6\.5rem;/);
+  // Sign out stays at the 15px small print guides/05-accessibility.md promises.
+  assert.match(header, /\.out \.link \{[^}]*font-size: max\(\.875em, \.9375rem\);/);
+});

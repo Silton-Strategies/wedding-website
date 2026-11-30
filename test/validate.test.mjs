@@ -31,3 +31,16 @@ test('openRsvp needs a public event, and only one event may have it', () => {
   const two = { ...config, events: config.events.map((e) => ({ ...e, public: true, openRsvp: true })) };
   if (config.events.length > 1) assert.ok(validateConfig(two, themes).some((p) => /only one event/.test(p)));
 });
+
+test('a time typed on the 12-hour clock gets the same time on the 24-hour clock, and other mistakes get the plain message', () => {
+  for (const [time, said] of [['6:30 PM', '6:30 PM is 18:30'], ['7pm', '7pm is 19:00'], ['12:15 a.m.', '12:15 a.m. is 00:15'], ['12 PM', '12 PM is 12:00'], ['9.45am', '9.45am is 09:45']]) {
+    const problems = validateConfig(withEvent({ time }), themes);
+    assert.ok(problems.some((p) => p.includes(`should look like 18:30. Use the 24-hour clock: ${said}.`)), `${time}\n${problems.join('\n')}`);
+  }
+  const end = validateConfig(withEvent({ endTime: '9:00 PM' }), themes);
+  assert.ok(end.some((p) => p.includes('should look like 21:00. Use the 24-hour clock: 9:00 PM is 21:00.')), end.join('\n'));
+  for (const time of ['evening', '13 PM', '25:00']) {
+    const problems = validateConfig(withEvent({ time }), themes);
+    assert.ok(problems.some((p) => /should look like 18:30\.$/.test(p)), `${time}\n${problems.join('\n')}`);
+  }
+});

@@ -30,5 +30,6 @@ Paste the exact error message if there is one, with any private details taken ou
 - [ ] Path A, in the browser with Cloudflare Workers Builds
 - [ ] Path B, from my own computer
 - Which kit: mitzvah or wedding
+- Your copy's version: (the "version" in your copy's package.json)
 
 - [ ] I checked that nothing I pasted holds a real guest's details, a personal link or a password.

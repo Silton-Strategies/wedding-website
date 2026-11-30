@@ -59,3 +59,37 @@ test('a for: list written without brackets says to add them', () => {
 test('wrangler.jsonc saved with a byte order mark reads as Wrangler reads it', () => {
   assert.deepEqual(parseJsonc('﻿{\n  // the site\n  "name": "spring-celebration",\n}\n'), { name: 'spring-celebration' });
 });
+
+test('an apostrophe inside single-quoted page settings is named, and the double-quoted form it suggests reads as the same words', async () => {
+  const { pageSettingProblems } = await import('../src/lib/validate.ts');
+  for (const [line, key, words] of [
+    ["title: 'Rae's travel tips'", 'title', "Rae's travel tips"],
+    ["menu: 'Kids' corner'", 'menu', "Kids' corner"],
+    ["label: 'Sam's \"big\" day'", 'label', 'Sam’s "big" day'],
+  ]) {
+    const problems = pageSettingProblems('travel', `${line}\norder: 2`);
+    assert.equal(problems.length, 1, `${line}\n${problems.join('\n')}`);
+    assert.match(problems[0], /^content\/pages\/travel\.md: the \w+: setting has an apostrophe inside words that start and end with a single quote/);
+    const suggested = /like (.*), or type a curly apostrophe/.exec(problems[0])[1];
+    assert.deepEqual(parse(suggested), { [key]: words }, suggested);
+  }
+  for (const fine of ["title: 'Rae''s travel tips'", "title: \"Rae's travel tips\"", "title: Rae's travel tips", "title: 'Travel' # a note", "for: ['party', 'brunch']"]) assert.deepEqual(pageSettingProblems('travel', fine), [], fine);
+});
+
+test('npm run check names an apostrophe in a page\'s settings once, without the vaguer "can\'t be read" line too', async () => {
+  const copy = copySite(mkdtempSync(join(tmpdir(), 'page-settings-quotes-')));
+  try {
+    mkdirSync(join(copy, 'content/pages'), { recursive: true });
+    writeFileSync(join(copy, 'content/pages/zz-travel.md'), "---\ntitle: 'Rae's travel tips'\n---\n\nHow to get here.\n");
+    const child = spawn(process.execPath, [join(copy, 'scripts/check-config.mjs')], { cwd: copy, env: cleanEnv() });
+    let out = '';
+    child.stdout.on('data', (d) => (out += d));
+    child.stderr.on('data', (d) => (out += d));
+    const code = await new Promise((done) => child.on('close', done));
+    assert.equal(code, 1, out);
+    assert.match(out, /content\/pages\/zz-travel\.md: the title: setting has an apostrophe inside words/);
+    assert.doesNotMatch(out, /zz-travel\.md, near line \d+: the settings at the top of the page can't be read/);
+  } finally {
+    rmSync(copy, { recursive: true, force: true });
+  }
+});

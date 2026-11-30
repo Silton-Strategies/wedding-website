@@ -97,6 +97,16 @@ export function configText(config) {
   return out.join('\n');
 }
 
+/**
+ * Whether event.config.ts is still the kit's own sample: the line "sample: true" and one of the sample's
+ * made-up places. Demo mode prints its passwords on the door for anyone, so the site (src/demo/seed.ts) and
+ * the build's checks (scripts/check-config.mjs) both run a demo only where this holds.
+ */
+export function holdsSample(config) {
+  const text = configText(config).toLowerCase();
+  return config?.sample === true && SAMPLE_WORDS.some((w) => text.includes(w.toLowerCase()));
+}
+
 /** Notes like <!-- Hosts: ... --> are dropped when the site is built (astro.config.mjs), so they are left out. */
 export const visibleText = (markdown) => markdown.replace(/<!--[\s\S]*?(-->|$)/g, ' ');
 

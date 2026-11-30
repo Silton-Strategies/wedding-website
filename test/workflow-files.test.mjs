@@ -7,10 +7,11 @@ import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseDocument } from 'yaml';
+import { KIT_ONLY } from './support/sample-shape.mjs';
 
 const strict = (text) => parseDocument(text, { uniqueKeys: true, prettyErrors: false }).errors.map((e) => e.message);
 
-test('every workflow and issue template under .github parses with no duplicate keys', () => {
+test('every workflow and issue template under .github parses with no duplicate keys', { skip: KIT_ONLY }, () => {
   const files = [];
   // START-HERE lets a host delete the issue forms, so a copy without them has nothing there to parse.
   for (const dir of ['.github/workflows', '.github/ISSUE_TEMPLATE']) {

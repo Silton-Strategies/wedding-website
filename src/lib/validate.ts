@@ -116,8 +116,31 @@ export function pageOrderProblems(slug: string, head: string): string[] {
   return out;
 }
 
+/**
+ * A setting in single quotes with an apostrophe inside, like title: 'Rae's travel tips'. The apostrophe ends the
+ * words early, so the page's settings can't be read, and the reader's own error doesn't say why. Inside single
+ * quotes an apostrophe written twice, as in 'Rae''s', is read as one.
+ */
+export function pageApostropheProblems(slug: string, head: string): string[] {
+  const out: string[] = [];
+  for (const line of head.split(/\r?\n/)) {
+    const m = /^([^\s#:-][^:]*?)[ \t]*:[ \t]+('.*?)[ \t]*$/.exec(line);
+    if (!m) continue;
+    const closed = /^'(?:[^']|'')*'(?!')/.exec(m[2]);
+    if (!closed) continue;
+    // The apostrophe sits inside a word, as in Rae's, or after one, as in 'Kids' corner', with the real closing
+    // quote later on. Words with no closing quote on this line may go on to the next one.
+    const rest = m[2].slice(closed[0].length);
+    if (!/^[\p{L}\p{N}]/u.test(rest) && !(rest.endsWith("'") && !/^\s*,/.test(rest))) continue;
+    const words = m[2].endsWith("'") ? m[2].slice(1, -1) : m[2].slice(1);
+    const fixed = words.includes('"') ? `'${words.replace(/'/g, '’')}'` : `"${words}"`;
+    out.push(`content/pages/${slug}.md: the ${m[1]}: setting has an apostrophe inside words that start and end with a single quote (${m[2]}), so the apostrophe ends the words early and the page's settings can't be read. Put the words in double quotes, like ${m[1]}: ${fixed}, or type a curly apostrophe (’) instead.`);
+  }
+  return out;
+}
+
 /** Every typing mistake in a page's settings that the check before the build stops on. */
-export const pageSettingProblems = (slug: string, head: string) => [...unquotedColonProblems(slug, head), ...pageSwitchProblems(slug, head), ...pageOrderProblems(slug, head)];
+export const pageSettingProblems = (slug: string, head: string) => [...unquotedColonProblems(slug, head), ...pageApostropheProblems(slug, head), ...pageSwitchProblems(slug, head), ...pageOrderProblems(slug, head)];
 
 /**
  * Names an event slug can't take. Each event becomes a guest list column (its hyphens turned into
@@ -251,6 +274,13 @@ export function localTimeExists(date: string, time: string, zone: string): boole
 /** The day after a YYYY-MM-DD date, as YYYY-MM-DD. */
 export const nextDay = (date: string) => new Date(Date.parse(`${date}T12:00:00Z`) + 86400_000).toISOString().slice(0, 10);
 const realTime = (t: unknown) => typeof t === 'string' && /^([01]?\d|2[0-3]):[0-5]\d$/.test(t);
+/** For a time typed on the 12-hour clock, like '6:30 PM', the same time on the 24-hour clock, said plainly. */
+const clockHint = (t: unknown) => {
+  const m = typeof t === 'string' ? /^\s*(\d{1,2})(?:[:.](\d{2}))?\s*([ap])\.?\s*m\.?\s*$/i.exec(t) : null;
+  if (!m || Number(m[1]) < 1 || Number(m[1]) > 12 || Number(m[2] ?? 0) > 59) return '';
+  const hour = (Number(m[1]) % 12) + (m[3].toLowerCase() === 'p' ? 12 : 0);
+  return ` Use the 24-hour clock: ${(t as string).trim()} is ${String(hour).padStart(2, '0')}:${m[2] ?? '00'}.`;
+};
 const realZone = (z: unknown) => {
   if (typeof z !== 'string' || !z) return false;
   try {
@@ -340,8 +370,8 @@ export function validateConfig(c: any, themes: string[], pages?: { slug: string;
     if (!e?.title) out.push(`${at} the event "${name}" needs a title.`);
     if (!e?.place) out.push(`${at} the event "${name}" needs a place.`);
     if (!realDate(e?.date)) out.push(`${at} the date for "${name}" should be a real date like 2027-05-15.`);
-    if (!realTime(e?.time)) out.push(`${at} the time for "${name}" should look like 18:30.`);
-    if (e?.endTime !== undefined && !realTime(e.endTime)) out.push(`${at} the endTime for "${name}" should look like 21:00.`);
+    if (!realTime(e?.time)) out.push(`${at} the time for "${name}" should look like 18:30.${clockHint(e?.time)}`);
+    if (e?.endTime !== undefined && !realTime(e.endTime)) out.push(`${at} the endTime for "${name}" should look like 21:00.${clockHint(e.endTime)}`);
     // An end at the start time is read as the next day's (src/lib/calendar.ts), so a guest's calendar would hold the event for 24 hours.
     else if (realTime(e?.time) && realTime(e?.endTime) && e.endTime.padStart(5, '0') === e.time.padStart(5, '0')) out.push(`${at} the endTime for "${name}" is the same as its time, ${e.time}, so guests' calendars would show it lasting a whole day. Put in the time it ends, or remove the endTime line.`);
     if (realDate(e?.date) && realTime(e?.time) && realZone(c.timeZone) && !localTimeExists(e.date, e.time, c.timeZone)) out.push(`${at} ${e.time} on ${e.date} doesn't happen in ${c.timeZone}, because the clocks change that night. Pick another time for "${name}".`);
@@ -405,6 +435,9 @@ const CONFIG_KEYS: Record<string, string[]> = {
   event: ['slug', 'title', 'label', 'date', 'time', 'endTime', 'place', 'address', 'note', 'public', 'openRsvp', 'privateAddress', 'maps', 'livestream'],
 };
 
+/** A place named as someone's home, like "At our home", "Grandma's house" or "The Lees' apartment". */
+const atHome = /\b(?:home|residence|apartment)\b|(?:\b(?:our|my|their|your)|['’]s?)\s+(?:house|place|flat)\b/i;
+
 /**
  * Mistakes that don't stop the build but leave a setting doing nothing, or a page open to more guests than
  * the hosts may mean. A misspelled setting, like openRSVP, is read as missing, so it quietly stays off.
@@ -449,6 +482,12 @@ export function configWarnings(c: any, pages: { slug: string; for?: unknown }[] 
     const lines = Array.isArray(e?.address) ? e.address : typeof e?.address === 'string' ? [e.address] : [];
     if (e?.privateAddress === true && lines.some((l: unknown) => String(l ?? '').trim())) {
       out.push(`event.config.ts: the event "${e?.slug ?? e?.title ?? '?'}" has privateAddress: true and also an address. The site never shows that address, since a private one is typed on the admin Settings page, but it is still in your code on GitHub. Delete the address lines from that event and type the address in admin Settings instead (guides/06-rsvp-and-events.md).`);
+    }
+    // An event at someone's home with its address typed here puts the home address in the repository, and on
+    // the page of everyone who can see the event, which for a public one is everyone with the shared password.
+    else if (e?.privateAddress !== true && lines.some((l: unknown) => String(l ?? '').trim()) && atHome.test(String(e?.place ?? ''))) {
+      const who = e?.public === true ? 'everyone with the shared guest password' : 'every household invited to it';
+      out.push(`event.config.ts: the event "${e?.slug ?? e?.title ?? '?'}" looks like it's at a home (place: '${e.place}'), and its address is typed here, so ${who} sees it, and it's in your code on GitHub. To show it only to invited households, delete the address lines, add privateAddress: true${e?.public === true ? ', take out public: true' : ''} and type the address in admin Settings (guides/06-rsvp-and-events.md). If it isn't anyone's home, you can leave it.`);
     }
   }
   return out;

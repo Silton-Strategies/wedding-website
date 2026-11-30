@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { fakeD1 } from './support/d1.mjs';
+import { SAMPLE_SKIP } from './support/sample-shape.mjs';
 import { readSiteName } from '../scripts/site-name.mjs';
 
 const { ensureSchema, SITE_NAME, SiteSetupError } = await import('../src/lib/db.ts');
@@ -51,7 +52,7 @@ test('an older database with no owner yet gets this Worker as its owner', async 
   assert.equal(owner(DB), SITE_NAME);
 });
 
-test('demo and real mix-ups are setup errors with a plain sentence for the error page', async () => {
+test('demo and real mix-ups are setup errors with a plain sentence for the error page', { skip: SAMPLE_SKIP }, async () => {
   const DB = await site();
   globalThis.testEnv = { DB: fakeD1(DB.sqlite), DEMO_MODE: 'true' };
   const err = await ensureSchema().catch((e) => e);

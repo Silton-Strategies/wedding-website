@@ -8,11 +8,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { parse } from 'yaml';
+import { KIT_ONLY } from './support/sample-shape.mjs';
 
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 
 const KITS = ['Silton-Strategies/brit-mitzvah-website', 'Silton-Strategies/wedding-website'];
-const yml = parse(readFileSync(new URL('../.github/workflows/check.yml', import.meta.url), 'utf8'));
+// A family's copy may delete the workflow, so it's read only where these tests run.
+const yml = KIT_ONLY ? {} : parse(readFileSync(new URL('../.github/workflows/check.yml', import.meta.url), 'utf8'));
 
 /** Works out a job's condition for a repository, for the one form these jobs use: == on the repository, joined by ||. */
 function runsIn(expression, repository) {
@@ -24,7 +26,7 @@ function runsIn(expression, repository) {
   });
 }
 
-test('the kit\'s own repositories also run the tests on macOS and on the newest LTS Node, and a family\'s copy skips both', () => {
+test('the kit\'s own repositories also run the tests on macOS and on the newest LTS Node, and a family\'s copy skips both', { skip: KIT_ONLY }, () => {
   const mac = yml.jobs.macos;
   assert.equal(mac['runs-on'], 'macos-latest');
   assert.equal(mac.steps.find((s) => s.uses?.startsWith('actions/setup-node@')).with['node-version-file'], '.node-version');
@@ -37,10 +39,10 @@ test('the kit\'s own repositories also run the tests on macOS and on the newest 
   }
 });
 
-test('the kit\'s own repositories also run the tests on the oldest Node 22 that package.json allows', () => {
+test('the kit\'s own repositories also run the tests on the oldest Node 22 that package.json allows', { skip: KIT_ONLY }, () => {
   const job = yml.jobs['node-22'];
   assert.ok(job, 'a node-22 job');
-  const floor = /^>=(22\.\d+)\b/.exec(pkg.engines.node)?.[1];
+  const floor = /^>=(22\.\d+(?:\.\d+)?)(?= |$)/.exec(pkg.engines.node)?.[1];
   assert.ok(floor, pkg.engines.node);
   assert.equal(String(job.steps.find((s) => s.uses?.startsWith('actions/setup-node@')).with['node-version']), floor);
   assert.ok(job.steps.some((s) => s.run === 'npm test'));
@@ -48,7 +50,7 @@ test('the kit\'s own repositories also run the tests on the oldest Node 22 that 
   assert.equal(runsIn(job.if, 'example-family/spring-party'), false);
 });
 
-test('every job that runs the tests also checks that npm run dev starts', () => {
+test('every job that runs the tests also checks that npm run dev starts', { skip: KIT_ONLY }, () => {
   for (const [name, job] of Object.entries(yml.jobs)) {
     assert.ok(job.steps.some((s) => s.run === 'npm run check:dev'), name);
   }

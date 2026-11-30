@@ -5,10 +5,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { KIT_ONLY } from './support/sample-shape.mjs';
 
 const read = (name) => readFileSync(new URL(`../${name}`, import.meta.url), 'utf8');
 
-test('the newest CHANGELOG entry is the version in package.json and package-lock.json', () => {
+test('the newest CHANGELOG entry is the version in package.json and package-lock.json', { skip: KIT_ONLY }, () => {
   const pkg = JSON.parse(read('package.json'));
   const lock = JSON.parse(read('package-lock.json'));
   const headings = [...read('CHANGELOG.md').matchAll(/^## (\S+)\s*$/gm)].map((m) => m[1]);
@@ -26,7 +27,7 @@ test('the newest CHANGELOG entry is the version in package.json and package-lock
   }
 });
 
-test('an update with no GitHub Release to read stops and tells the owner, and never reads the kit\'s main', () => {
+test('an update with no GitHub Release to read stops and tells the owner, and never reads the kit\'s main', { skip: KIT_ONLY }, () => {
   const prompt = /Getting the kit's later improvements[\s\S]*?```text\n([\s\S]*?)```/.exec(read('START-HERE.md'))?.[1];
   assert.ok(prompt, 'START-HERE has the update prompt');
   const flat = prompt.replace(/\s+/g, ' ');

@@ -29,7 +29,9 @@ const askedAgain = !!household && !answered && household.coming !== null && list
 const recheck = askedAgain && household?.needs_reconfirm === 1;
 // Once the reply-by date has passed, replies stay open until the hosts close them, so guests are still welcome to answer.
 const late = replyByPassed();
-const open = await rsvpOpen();
+// While the database isn't answering, nothing is read from it and no reply is offered or said to be closed.
+const offline = !!Astro.locals.withoutDatabase;
+const open = !offline && (await rsvpOpen());
 // A name in Hebrew or Yiddish letters takes the theme's Hebrew font, which is drawn for them. Any other
 // script keeps the page's font, and the browser finds the letters it lacks.
 const other = site.hero.otherName;
@@ -46,7 +48,7 @@ const greeting = !household ? ''
   : !namedBySheet && /^the guest family$/i.test(household.name.trim()) ? ''
   : /\bfamil(y|ies)$/i.test(household.name.trim()) ? greetingName(household.name).replace(/^the\s+/i, '')
   : greetingName(household.name);
-const reach = await readContact();
+const reach = offline ? null : await readContact();
 // A shared-password guest who already replied from this sign-in sees that, instead of an RSVP button.
 const replied = !household && session.r === 'guest' ? readReplied(Astro.cookies.get(repliedNote(Astro.url).name)?.value, session.i) : null;
 // Who last changed the reply, by the id the site keeps. Replies saved before it kept one show the first name.
@@ -81,7 +83,7 @@ const changed = household?.changed_at ? new Date(`${household.changed_at}Z`).toL
           {open && !household && session.r !== 'admin' && openRsvpEvent && !replied && (late ? <p class="note">We’d still love to hear from you.</p> : <p class="note">Please reply by {rsvpBy.long}.</p>)}
           {open && replied && openRsvpEvent && <p class="note">Thank you for your reply on {mediumDate(replied.day)}. {replied.reachable ? <a href="/rsvp/">Change your reply</a> : <>If plans change, please get in touch with <HostContact reach={reach} />.</>}</p>}
           {/* Once replies close, everyone who hasn't a reply to look back on is still told where things stand. */}
-          {!open && session.r !== 'admin' && !(household && answered) && (household ? listed.length > 0 : !!openRsvpEvent) && (
+          {!open && !offline && session.r !== 'admin' && !(household && answered) && (household ? listed.length > 0 : !!openRsvpEvent) && (
             <p class="note">Replies are closed. If something has changed, please get in touch with <HostContact reach={reach} />.{household && household.coming !== null && <> <a href="/rsvp/">See your reply</a></>}</p>
           )}
         </div>

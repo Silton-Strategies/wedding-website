@@ -1,10 +1,10 @@
 // What a test may count on in this copy of the site. A host's own copy has its own events, pages and
 // photos, so a test that needs the kit's sample skips there instead of failing on every push.
-import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import config from '../../event.config.ts';
 import { RESERVED_SLUGS } from '../../src/lib/validate.ts';
+import { holdsSample } from '../../scripts/sample-check.mjs';
 
 /** Where the maintainers' workspace keeps both kits' samples, next to the engine (CONTRIBUTING.md). */
 export const variantsDir = fileURLToPath(new URL('../../../variants/', import.meta.url));
@@ -29,30 +29,36 @@ export const demoFits = (() => {
   return JSON.stringify(events) === JSON.stringify(config.events.map((e) => e.slug.replace(/-/g, '_')).sort());
 })();
 
-/** The reason a test skips in a host's copy, for node:test's skip option. */
-export const DEMO_SKIP = !demoFits && 'the demo guests are written for the kit\'s sample events, not this site\'s';
+/**
+ * Whether event.config.ts is still the kit's sample. Demo mode runs only there (src/demo/seed.ts), so in a
+ * host's own copy a test of how the demo behaves has nothing to run.
+ */
+export const sampleConfig = holdsSample(config);
+
+/** The reason a test of demo mode itself skips in a host's copy, for node:test's skip option. */
+export const SAMPLE_SKIP = !sampleConfig && 'demo mode runs only on the kit\'s own sample, and this copy holds its own event';
+
+/** The reason a test of the demo's made-up guests skips in a host's copy, for node:test's skip option. */
+export const DEMO_SKIP = SAMPLE_SKIP || (!demoFits && 'the demo guests are written for the kit\'s sample events, not this site\'s');
 
 /** The kit's own two public repositories on GitHub, which every family's copy starts from. */
 const KIT_REPOS = ['silton-strategies/brit-mitzvah-website', 'silton-strategies/wedding-website'];
 
-/** The GitHub owner and name of this copy: GitHub's check says it, and on a computer the clone's own address does. */
-function repoName() {
-  if (process.env.GITHUB_REPOSITORY) return process.env.GITHUB_REPOSITORY.toLowerCase();
-  try {
-    const url = execFileSync('git', ['-C', fileURLToPath(new URL('../../', import.meta.url)), 'config', '--get', 'remote.origin.url'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-    return url.match(/github\.com[/:]([^/]+\/[^/]+?)(?:\.git)?\/?$/i)?.[1].toLowerCase();
-  } catch {
-    return undefined;
-  }
-}
+/**
+ * The kit itself: the maintainers' workspace, or GitHub's check in one of the kit's own repositories while
+ * it still holds the sample. The checks that run only here run the whole suite again inside each made-up
+ * host copy of support/host-shapes.mjs, which makes `npm test` take many times as long. They are what keeps
+ * the kit's tests passing on every host's copy, and a family's copy gets those tests already checked. A
+ * family's fresh copy also still holds the sample until they put in their own events, so the sample alone
+ * can't tell the two apart, and running them there would make a family's first pull requests slow enough to
+ * time out on GitHub. A clone of the kit on a computer counts as a family's copy too, since an assistant may
+ * start a family's site from one, and a few minutes' check there shouldn't take twenty.
+ */
+export const kitCopy = kitWorkspace || (KIT_REPOS.includes(process.env.GITHUB_REPOSITORY?.toLowerCase()) && config.sample === true && demoFits);
 
 /**
- * The kit itself: the maintainers' workspace, or one of the kit's own repositories while it still holds
- * the sample. The checks that run only here run the whole suite again inside each made-up host copy of
- * support/host-shapes.mjs, which makes `npm test` take many times as long. They are what keeps the kit's
- * tests passing on every host's copy, and a family's copy gets those tests already checked. A family's
- * fresh copy also still holds the sample until they put in their own events, so the sample alone can't
- * tell the two apart, and running them there would make a family's first pull requests slow enough to
- * time out on GitHub.
+ * The reason a test of the kit's own docs or GitHub check skips in a family's copy. A family may rewrite or
+ * delete those files, and a test about them failing there would stop every publish over a file the site
+ * never reads.
  */
-export const kitCopy = kitWorkspace || (KIT_REPOS.includes(repoName()) && config.sample === true && demoFits);
+export const KIT_ONLY = !kitCopy && 'this checks the kit\'s own docs and GitHub check, which a family\'s copy may change or delete';

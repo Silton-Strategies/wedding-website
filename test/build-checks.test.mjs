@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { fakeD1 } from './support/d1.mjs';
 import config from '../event.config.ts';
 import { ADMIN, NEW_GUEST } from './support/passwords.mjs';
+import { KIT_ONLY } from './support/sample-shape.mjs';
 
 const { validateConfig, readPageKeys } = await import('../src/lib/validate.ts');
 const { guestPassword, adminPassword, EXAMPLE_PASSWORDS } = await import('../src/lib/env.ts');
@@ -71,7 +72,7 @@ test('the site\'s code never loads Wrangler\'s config file, which the local test
   }
 });
 
-test('GitHub\'s check pins its actions, exempts no fork, and checks the demo links only in the kit\'s own repositories', () => {
+test('GitHub\'s check pins its actions, exempts no fork, and checks the demo links only in the kit\'s own repositories', { skip: KIT_ONLY }, () => {
   const yml = readFileSync(new URL('../.github/workflows/check.yml', import.meta.url), 'utf8');
   for (const use of yml.match(/uses: \S+/g)) assert.match(use, /@[0-9a-f]{40}$/, use);
   assert.doesNotMatch(yml, /repository\.fork/);

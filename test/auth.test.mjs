@@ -9,6 +9,7 @@ import { holdClock } from './support/clock.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fakeD1 } from './support/d1.mjs';
+import { SAMPLE_SKIP } from './support/sample-shape.mjs';
 import { isForbiddenCrossOriginRequest } from '../node_modules/astro/dist/core/app/origin-check.js';
 import { ADMIN, GUEST, NEW_ADMIN, NEW_GUEST } from './support/passwords.mjs';
 
@@ -166,7 +167,7 @@ test('strangers using up the cap across everyone can’t lock out a network that
   assert.equal(await guestDoor('203.0.113.3', GUEST), 'limited');
 });
 
-test('the demo counts no tries, so strangers can’t lock its published passwords or fill its database', async () => {
+test('the demo counts no tries, so strangers can’t lock its published passwords or fill its database', { skip: SAMPLE_SKIP }, async () => {
   globalThis.testEnv = { DB: fakeD1(), DEMO_MODE: 'true' };
   await ensureSchema();
   const writes = () => globalThis.testEnv.DB.sqlite.prepare('SELECT total_changes() AS n').get().n;
@@ -275,6 +276,16 @@ test('phones’ curly apostrophes match a straight one in the guest password', (
   assert.equal(auth.normalizePassword('Rosie‘s gardenʼs walk'), "rosie'sgarden'swalk");
 });
 
+// A guest who heard the password said aloud types spaces where the card shows hyphens.
+test('spaces, hyphens and dashes in the guest password all count as the same', async () => {
+  for (const typed of ['velvet otter lantern', 'Velvet–Otter–Lantern', 'velvetotterlantern', 'velvet - otter lantern']) {
+    assert.equal(await auth.passwordMatches(typed, 'velvet-otter-lantern', 'guest'), true, typed);
+  }
+  assert.equal(await auth.passwordMatches('velvet otter', 'velvet-otter-lantern', 'guest'), false);
+  // The admin password still has to match exactly.
+  assert.equal(await auth.passwordMatches('velvet otter lantern', 'velvet-otter-lantern', 'admin'), false);
+});
+
 // A stand-in for the request context Astro hands the middleware.
 function ctx(path, { method = 'GET', headers = {}, cookie, routePattern = path } = {}) {
   const url = new URL(`https://x.test${path}`);
@@ -302,6 +313,26 @@ test('the site agrees with Astro on which forms come from another website', asyn
     const req = new Request(url, { method: 'POST', headers: { ...form, ...h } });
     assert.equal(auth.isForeignPost(req, url), isForbiddenCrossOriginRequest(req, url, false), JSON.stringify(h));
   }
+});
+
+// Astro answers a cross-site form itself, before the middleware runs, so the middleware's own refusal and its
+// headers are for every other body, like JSON. Both must stay on, or one kind of request from another site
+// would reach the pages.
+test('a form from another website gets Astro’s refusal, and any other body from there gets the site’s, with its headers', async () => {
+  await site();
+  const { default: astroConfig } = await import('../astro.config.mjs');
+  assert.equal(astroConfig.security?.checkOrigin, true);
+  const url = new URL('https://x.test/sign-in/');
+  const cross = { origin: 'https://evil.example', 'sec-fetch-site': 'cross-site' };
+  const form = new Request(url, { method: 'POST', headers: { ...cross, 'content-type': 'application/x-www-form-urlencoded' } });
+  assert.equal(isForbiddenCrossOriginRequest(form, url, false), true);
+  const json = new Request(url, { method: 'POST', headers: { ...cross, 'content-type': 'application/json' } });
+  assert.equal(isForbiddenCrossOriginRequest(json, url, false), false, 'Astro lets JSON through, so the middleware has to refuse it');
+  const res = await onRequest(ctx('/sign-in/', { method: 'POST', headers: { ...cross, 'content-type': 'application/json' } }), ok);
+  assert.equal(res.status, 403);
+  assert.equal(res.headers.get('Cache-Control'), 'no-store');
+  assert.equal(res.headers.get('X-Frame-Options'), 'DENY');
+  assert.match(res.headers.get('Content-Security-Policy') ?? '', /frame-ancestors 'none'/);
 });
 
 test('a same-site form with a real Origin goes through, and one from another website is refused', async () => {

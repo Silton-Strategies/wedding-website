@@ -14,9 +14,9 @@ If you got a personal link, it shows everyone we invited. If you can bring a gue
 
 ## What should I wear?
 
-<!-- Hosts: the dress code and the weather are samples. Every signed-in guest reads this page, including guests invited only to the ceremony, guests invited only to the reception and anyone with the shared password. So give a dress code for the whole day and name no single event. Put what only ceremony guests need, like coming early for a seat, in the ceremony's note in event.config.ts. Put the reception's details on schedule.md, which only reception guests see. schedule.md gives the reception's own dress code too, so keep the two the same. This note doesn't show on the page. -->
+<!-- Hosts: the dress code and the weather are samples. Every signed-in guest reads this page, including guests invited only to the ceremony, guests invited only to the reception and anyone with the shared password. So give a dress code for the whole day and name no single event. Put what only ceremony guests need, like coming early for a seat, in the ceremony's note in event.config.ts. Put the reception's details on schedule.md, which only reception guests see. schedule.md and ceremony-guide.md give the same dress code too, so keep them the same. Say what your dress code means in a few words, because terms like garden formal aren't known everywhere, and say whether traditional or cultural dress is welcome. This note doesn't show on the page. -->
 
-Garden formal. Parts of the day are on grass, so pick shoes that won't sink in. It can be breezy outdoors, so bring a layer.
+Garden formal, which means dressy clothes that suit an afternoon outdoors, like a suit or a dress. Traditional and cultural dress is warmly welcome. Parts of the day are on grass, so pick shoes that won't sink in. It can be breezy outdoors, so bring a layer.
 
 ## Are kids welcome?
 

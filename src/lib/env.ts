@@ -56,11 +56,12 @@ const told = new Set<string>();
 
 /**
  * Phones capitalize the first letter and turn hyphens into dashes and apostrophes into curly ones,
- * so a password is compared without case, with every kind of dash as a hyphen, every kind of
- * apostrophe as a straight one, and with spaces dropped.
+ * and a guest who heard the password said aloud types spaces where the card shows hyphens. So a
+ * password is compared without case, with every kind of apostrophe as a straight one, and with
+ * spaces, hyphens and every kind of dash dropped.
  */
 export function normalizePassword(s: string): string {
-  return s.normalize('NFKC').toLowerCase().replace(/[\u2010-\u2015\u2212]/g, '-').replace(/[\u2018\u2019\u02bc\u2032]/g, "'").replace(/\s+/g, '');
+  return s.normalize('NFKC').toLowerCase().replace(/[\u2018\u2019\u02bc\u2032]/g, "'").replace(/[\s\u2010-\u2015\u2212-]+/g, '');
 }
 
 /**

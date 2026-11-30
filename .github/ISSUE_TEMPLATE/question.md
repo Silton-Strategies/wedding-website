@@ -24,6 +24,7 @@ Found a security problem? Don't open an issue. Follow SECURITY.md instead.
 
 **Which kit, and how did you set up the site?**
 - Which kit: mitzvah or wedding
+- Your copy's version: (the "version" in your copy's package.json)
 - [ ] Path A, in the browser with Cloudflare Workers Builds
 - [ ] Path B, from my own computer
 

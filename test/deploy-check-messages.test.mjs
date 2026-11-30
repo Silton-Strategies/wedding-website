@@ -114,7 +114,7 @@ test('Node 23 before 23.6, which can\'t read the site\'s .ts files, is told whic
   for (const v of ['23.0.0', '23.5.0']) {
     const r = await run(args, { node: version(v) });
     assert.equal(r.code, 1, r.out);
-    assert.match(r.out, new RegExp(`This site needs Node\\.js 22\\.18 or newer \\(in version 23, 23\\.6 or newer\\), and this terminal has Node\\.js ${v.replace(/\./g, '\\.')}`));
+    assert.match(r.out, new RegExp(`This site needs Node\\.js 22\\.23\\.4 or newer \\(in version 23, 23\\.6 or newer\\), and this terminal has Node\\.js ${v.replace(/\./g, '\\.')}`));
   }
   for (const v of ['23.6.0', '24.0.0']) assert.doesNotMatch((await run(args, { node: version(v) })).out, /This site needs Node\.js/, v);
 });
@@ -140,6 +140,19 @@ test('on Cloudflare, a safety check that couldn\'t run is said last and framed s
   assert.match(lines.at(-2), /^!! Warning: GitHub's main couldn't be read from Cloudflare's copy of the repository, so nothing checked that the live branch holds only what main holds\. The build goes on\./);
   assert.match(lines.at(-3), /^!! READ THIS: one of the site's safety checks couldn't run on this build\.$/);
   assert.match(lines.at(-4), /^!{72}$/);
+});
+
+test('a copy whose git address isn\'t on github.com is told that trying again won\'t help, and how to go on', async () => {
+  const dir = join(home, 'elsewhere');
+  execFileSync('git', ['init', '-q', '-b', 'live', dir]);
+  execFileSync('git', ['-C', dir, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-q', '--allow-empty', '-m', 'merge main']);
+  execFileSync('git', ['-C', dir, 'remote', 'add', 'origin', join(home, 'kept-elsewhere.git')]);
+  const config = join(files, 'elsewhere.jsonc');
+  writeFileSync(config, '{ "name": "garden-party", "d1_databases": [{ "binding": "DB", "database_name": "garden-party", "database_id": "0123abcd-4567-89ab-cdef-0123456789ab" }], "vars": { "DEMO_MODE": "false" } }');
+  const r = await run([script, '--test-without-sample-check', '--config', config], { cwd: dir, env: { WORKERS_CI: '1', WORKERS_CI_BRANCH: 'live', WRANGLER_CI_OVERRIDE_NAME: 'garden-party' } });
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /this copy's git remote isn't on github\.com, so GitHub couldn't be asked whether it's private\. Trying again won't change that\. If your copy is kept somewhere other than GitHub on purpose, check there that only the people you choose can see it, then set the variable REPO_PRIVATE_CONFIRMED to 1: in the Cloudflare dashboard/);
+  assert.doesNotMatch(r.out, /keeps stopping, open the repository on GitHub/);
 });
 
 test('a KEEP_SAMPLE_WORDS that holds no word, like an empty value or a pair of quote marks, isn\'t named as turning a check off', async () => {

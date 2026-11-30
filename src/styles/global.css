@@ -12,8 +12,9 @@
 .theme-light, .theme-dark, .theme-deep { background: var(--background); color: var(--text); }
 
 *, *::before, *::after { box-sizing: border-box; }
-html { -webkit-text-size-adjust: 100%; scroll-padding-top: 4.5rem; }
-@media (max-width: 47.99rem) { html { scroll-padding-top: 6.5rem; } }
+/* Room above a field the page jumps to, enough for a header with two rows of links. SiteHeader.astro
+   sets the header's real height in its place once the page's script runs. */
+html { -webkit-text-size-adjust: 100%; scroll-padding-top: 6.5rem; }
 body {
   margin: 0;
   font-family: var(--font-text);

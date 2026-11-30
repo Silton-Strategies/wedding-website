@@ -123,6 +123,16 @@ export function lettersLost(saved: string, typed: string): boolean {
  * "?" a one-letter Chinese family name becomes.
  */
 export const questionMarkName = (v: string | null | undefined) => /\?\?|(^|\s)[\p{P}\p{S}]*\?[\p{P}\p{S}]*(?=\s|$)/u.test(v ?? '');
+/**
+ * A name read in the wrong encoding: “JosÃ©” or “Oâ€™Brien” where a UTF-8 file was read as Western European
+ * text, or “JosŽ” and “Mu–oz” where a Mac Roman file was, as Excel for Mac's Comma Separated Values saves one.
+ * In the first, each accented letter becomes two or three characters. In the second, it becomes a capital or
+ * a mark right after a small letter. Names written that way look right in the sheet, so the host can't see it there.
+ */
+const GARBLED = /[Â-ß][\u0080-¿€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ]|[à-ï][\u0080-¿€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ]{2}|\p{Ll}[\u0080-\u009FŽŠŒŸ‡ˆ‰•‹›˜™]|\p{Ll}[–—]\p{Ll}/u;
+export const garbledName = (v: string | null | undefined) => GARBLED.test(v ?? '');
+/** Whether a cell in an event column reads as a Y or an N, a blank being N. */
+export const eventCellRead = (v: string | undefined) => yes(v) || no(v);
 /** An email address as the reply form takes one: something, an @, and a domain with a dot in it. */
 export const fullEmail = (v: string | null | undefined) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test((v ?? '').trim());
 

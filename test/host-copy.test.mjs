@@ -5,8 +5,8 @@
 // nothing they can fix.
 //
 // It runs the whole suite again in each copy, which makes `npm test` take many times as long, and what it
-// guards is the kit's own tests. So it runs only in the kit's own two repositories and the maintainers'
-// workspace, and skips in every family's copy, even a fresh one that still holds the sample
+// guards is the kit's own tests. So it runs only in GitHub's check in the kit's own two repositories and in
+// the maintainers' workspace, and skips in every family's copy, even a fresh one that still holds the sample
 // (support/sample-shape.mjs).
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -97,6 +97,9 @@ async function personalize(dir, shape) {
     // GitHub drops a folder once its last file is gone, so a site with no pages or photos has no content folder.
     rmSync(join(dir, 'content'), { recursive: true, force: true });
     rmSync(join(dir, '.github/ISSUE_TEMPLATE'), { recursive: true, force: true });
+    // The kit's own files, which a host may delete or rewrite as their own notes.
+    for (const f of ['guides', 'CHANGELOG.md', 'CONTRIBUTING.md', '.github/workflows']) rmSync(join(dir, f), { recursive: true, force: true });
+    for (const f of ['START-HERE.md', 'README.md']) writeFileSync(join(dir, f), '# Our garden party\n\nNotes for ourselves: order the lemonade, and ask about chairs.\n');
     return { now };
   }
   if (shape === 'punctuated') {

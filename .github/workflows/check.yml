@@ -170,7 +170,7 @@ jobs:
       - run: npm test
       - run: npm run check:dev
 
-  # package.json lets hosts run the kit on Node 22 from 22.18 on, and Path B hosts may still have it. This runs
+  # package.json lets hosts run the kit on Node 22 from 22.23.4 on, and Path B hosts may still have it. This runs
   # the kit's own two repositories on that oldest version allowed, so a package update that needs a newer
   # Node shows here, and the engines line in package.json is raised before a release, not after a host's
   # deploy fails. A family's copy skips it, like the other extra jobs.
@@ -187,7 +187,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: '22.18'
+          node-version: '22.23.4'
           cache: npm
       - run: npm ci
       - run: npm run build

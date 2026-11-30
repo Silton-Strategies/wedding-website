@@ -158,7 +158,7 @@ const thanks = await family.go('/rsvp/?saved=1');
 ok(thanks.text.includes('Thank you') && thanks.text.includes('Pat'), 'the confirmation lists who is coming');
 // A second form opened before that save still carries the old version, so it must not replace the reply.
 const stale = await family.go('/rsvp/', { method: 'POST', form: { ...form, rev: '', [`a:${hid}-1:${events[0].slug}`]: 'no' } });
-ok(stale.location.includes('changed=1'), 'a reply from a form opened before the last save is not saved over it');
+ok(stale.status === 409 && has(stale.text, 'changed since this page was opened'), 'a reply from a form opened before the last save is not saved over it');
 
 // 5. The admin counts include the reply.
 const after = JSON.parse((await admin.go('/admin/api/summary')).text);

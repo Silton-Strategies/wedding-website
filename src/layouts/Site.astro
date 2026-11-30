@@ -12,6 +12,9 @@ const { title, current, admin = false } = Astro.props;
   <a class="skip" href="#main">Skip to the page</a>
   <SiteHeader current={current} admin={admin} />
   <DemoBanner />
+  {Astro.locals.withoutDatabase && (
+    <p class="container note limited" role="status">Part of the site isn’t working right now, so you’re seeing only the details every guest can see. Replies, and anything shown just to your household, will be back soon. Please check again later.</p>
+  )}
   <main id="main"><slot /></main>
   <SiteFooter />
   {admin && (
@@ -25,4 +28,5 @@ const { title, current, admin = false } = Astro.props;
   /* Short pages still end with the footer at the bottom of the screen. */
   :global(body.site-page) { min-height: 100svh; display: flex; flex-direction: column; }
   main { flex: 1; }
+  .limited { margin-block: var(--space-3) 0; padding: var(--space-3) var(--space-4); border: 1px solid var(--edge); border-radius: var(--radius); text-align: center; }
 </style>

@@ -5,10 +5,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { KIT_ONLY } from './support/sample-shape.mjs';
 
 const read = (name) => readFileSync(new URL(`../${name}`, import.meta.url), 'utf8').replace(/\s+/g, ' ');
 
-test('the rename steps warn about sent links, the old Worker and the database\'s own name', () => {
+test('the rename steps warn about sent links, the old Worker and the database\'s own name', { skip: KIT_ONLY }, () => {
   const guide = read('guides/01-setup.md');
   const steps = guide.slice(guide.indexOf('If you renamed your Worker on purpose'), guide.indexOf('Guests see "Something went wrong'));
   assert.ok(steps.includes("UPDATE settings SET value = 'your-new-name'"), 'the rename steps are where this test looks');

@@ -31,6 +31,9 @@ export default {
       place: 'Quillmere Orchard Hall',
       address: ['48 Quillmere Orchard Road', 'Quillmere'],
       maps: false,
+      // A rehearsal dinner is a US custom: the evening before, after a run-through of the ceremony, the couple
+      // hosts the wedding party and close family. Guests from elsewhere may not know it, so the note says who
+      // it's for. Rename it, or leave it out, to fit your own families.
       note: 'For family and the wedding party. Casual dress.',
     },
     {
@@ -98,4 +101,14 @@ export default {
     text: 'How a borrowed umbrella turned into a wedding.',
     button: 'Read our story',
   },
+  // To feature the guide to the ceremony instead, for guests new to its customs, use this block in place of
+  // the one above. The band shows only to households who see the ceremony, so households invited only to the
+  // reception won't see it.
+  // guide: {
+  //   page: 'ceremony-guide',
+  //   label: 'New to a wedding like ours?',
+  //   title: 'The ceremony',
+  //   text: 'What happens, what to wear, and the customs you’ll see.',
+  //   button: 'Read the guide',
+  // },
 };

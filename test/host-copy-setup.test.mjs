@@ -239,7 +239,7 @@ test('a non-GitHub address confirmed by hand says plainly that nothing checked t
     git('push', '-q', 'origin', 'main');
     const r = await deploy({ env: { REPO_PRIVATE_CONFIRMED: '1' } });
     assert.equal(r.code, 0, r.out);
-    assert.match(r.out, /isn’t on github\.com/);
+    assert.match(r.out, /isn't on github\.com/);
     assert.match(r.out, /GitHub wasn't asked at all, so nothing checked that the repository is private/);
     assert.doesNotMatch(r.out, /A public answer would still stop/);
   } finally {

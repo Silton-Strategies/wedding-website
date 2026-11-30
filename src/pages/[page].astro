@@ -20,7 +20,7 @@ if (!page || !pageVisible(page, events.map((e) => e.slug), Astro.locals.session?
 }
 const { Content, meta } = page;
 const stream = meta.livestream ? livestreamLink() : undefined;
-const open = await rsvpOpen();
+const open = !Astro.locals.withoutDatabase && (await rsvpOpen());
 // The same button as on the home page: only for someone who has a form to fill in, and worded for a
 // household that has already replied, or that replied and still has questions to answer.
 const role = Astro.locals.session?.r;

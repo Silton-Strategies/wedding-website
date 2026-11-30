@@ -4,10 +4,24 @@
  * Every name here is invented. Never put a real guest in this file.
  */
 import guests from './guests.csv?raw';
-import { db, getSetting, setSetting } from '../lib/db';
+import config from '../../event.config';
+import { holdsSample } from '../../scripts/sample-check.mjs';
+import { db, getSetting, setSetting, SiteSetupError } from '../lib/db';
 import { openRsvpEvent, site } from '../lib/config';
 import { importGuests, parseCsv } from '../lib/admin';
 import { CONTACT_KEY } from '../lib/contact';
+
+/**
+ * Demo mode prints its passwords on the door for anyone, so it runs only on the kit's own sample. On a copy
+ * that holds the hosts' own event, anyone who found the demo's address could read the real names, dates,
+ * places, pages and photos. The same signs of the sample as scripts/build-preview.mjs looks for: the line
+ * "sample: true" and the sample's made-up places.
+ */
+export function demoRefusal(c: { sample?: boolean } = config): SiteSetupError | null {
+  if (holdsSample(c)) return null;
+  return new SiteSetupError('DEMO_MODE is "true", but event.config.ts holds your own event: the line "sample: true" or the sample\'s made-up places are gone. Demo mode prints its passwords on the door for anyone, so it runs only on the kit\'s untouched sample. Set DEMO_MODE to "false" to try your own site.',
+    'This demo holds a real event, so it stopped before showing anything.');
+}
 
 /** The demo's personal links are fixed and printed in the demo banner, so anyone can open them. */
 export const demoCode = (householdId: string) => `demo-${householdId.toLowerCase()}`;

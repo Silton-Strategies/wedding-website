@@ -10,12 +10,12 @@
 //   PORT=4400 node scripts/check-dev.mjs
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
-import { tmpdir } from 'node:os';
 import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CookieJar } from './cookie-jar.mjs';
+import { tempFolder } from './real-folder.mjs';
 
 // A fixed port could already be taken, like by the hosts' own npm run dev, and the check would then talk to
 // that server instead. The system names a free one when asked for port 0.
@@ -31,7 +31,9 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 // Everything but what the hosts made by running the site here: installed packages, builds, the local
 // database and the passwords file.
 const skip = /^(node_modules|dist|\.astro|\.wrangler|\.git|\.dev\.vars.*|\.env.*)$/;
-const copy = mkdtempSync(join(tmpdir(), 'check-dev-'));
+// By its real path, since on Windows the system's temporary folder is often given in its short form, like
+// C:\Users\RUNNER~1, which the test server refuses to serve files from.
+const copy = tempFolder('check-dev-');
 cpSync(root, copy, { recursive: true, filter: (src) => !skip.test(relative(root, src).split(sep)[0]) });
 // A junction, which Windows lets anyone make. Other systems ignore the type.
 symlinkSync(join(root, 'node_modules'), join(copy, 'node_modules'), 'junction');

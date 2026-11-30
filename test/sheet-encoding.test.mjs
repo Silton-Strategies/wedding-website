@@ -43,3 +43,25 @@ test('a UTF-8 sheet gets no such line', async () => {
   assert.doesNotMatch(page, /wasn’t saved as CSV UTF-8/);
   assert.match(page, /José Núñez/);
 });
+
+test('a sheet saved as UTF-16, as Excel’s Unicode Text is, reads with its columns and letters', async () => {
+  const sheet = `${header}H1,H1-1,José,Núñez,${ys}\n`;
+  const le = Buffer.from(sheet, 'utf16le');
+  const be = Buffer.from(le).swap16();
+  for (const bytes of [Buffer.concat([Buffer.from([0xff, 0xfe]), le]), le, Buffer.concat([Buffer.from([0xfe, 0xff]), be]), be, Buffer.from(sheet.replace(/,/g, '\t'), 'utf16le')]) {
+    const page = await preview(bytes);
+    assert.match(page, /José Núñez/);
+    assert.doesNotMatch(page, /The sheet has no/);
+    assert.doesNotMatch(page, /wasn’t saved as CSV UTF-8/);
+  }
+});
+
+test('names whose accented letters a wrong encoding garbled stop the import', async () => {
+  // Excel for Mac's Comma Separated Values writes "José Núñez" in Mac Roman.
+  const macRoman = Buffer.concat([Buffer.from(`${header}H1,H1-1,Jos`, 'ascii'), Buffer.from([0x8e, 0x2c, 0x4e, 0x9c, 0x96]), Buffer.from(`ez,${ys}\n`, 'ascii')]);
+  assert.match(await preview(macRoman), /Row 2 has a name whose accented letters came out garbled, like “JosŽ Nœ–ez”/);
+  // A UTF-8 file with one stray byte is read as Western European text, which garbles every accented letter.
+  const stray = Buffer.concat([Buffer.from(`${header}H1,H1-1,José,Lee,${ys}\nH2,H2-1,Ana,Pe`, 'utf8'), Buffer.from([0xf1]), Buffer.from(`a,${ys}\n`, 'ascii')]);
+  assert.match(await preview(stray), /came out garbled, like “JosÃ© Lee”/);
+  assert.doesNotMatch(await preview(Buffer.from(`${header}H1,H1-1,Šárka,Žižek,${ys}\nH2,H2-1,Ana,Smith–Jones,${ys}\n`, 'utf8')), /came out garbled/);
+});

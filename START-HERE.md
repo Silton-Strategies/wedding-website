@@ -53,7 +53,7 @@ publishes the site.
 
 **You'll see:** Your assistant lists the files in your copy, like `event.config.ts` and `content/pages`, and says plainly what it can and can't do there.
 
-If it can't do a step, it can still tell you exactly what to change, and you do that step yourself on the GitHub or Cloudflare website. On GitHub, the pencil button edits a file. Choose **Create a new branch** when you save, not the main branch. When you type into `event.config.ts` yourself, use a curly apostrophe (’) inside words, like Morgan’s. A straight one (') can end the words early, and the build then stops with a message that says so. Around the words themselves, keep the straight quote marks the file already has. An editor like TextEdit, Word or Notes types curly ones there by itself, and the build stops then too, with a message that names the line.
+If it can't do a step, it can still tell you exactly what to change, and you do that step yourself on the GitHub or Cloudflare website. On GitHub, the pencil button edits a file. Choose **Create a new branch** when you save, not the main branch. When you type into `event.config.ts` yourself, an apostrophe inside words needs care, like the one in Morgan’s. Either type a curly apostrophe (’), or, if that's hard to type on your keyboard, as it is on most Windows ones, change the straight quote marks around those words to double ones, like "Lee and Morgan's family". A straight apostrophe inside single quotes ends the words early, and the build then stops with a message that says so. Around the words themselves, keep straight quote marks. An editor like TextEdit, Word or Notes types curly ones there by itself, and so does an iPhone or iPad keyboard, even on GitHub's website, unless **Smart Punctuation** is off under **Settings**, **General**, **Keyboard**. The build stops then too, with a message that names the line.
 
 **Paste this to your AI assistant:**
 
@@ -188,7 +188,7 @@ you'd otherwise have to invent.
 
 **Do this:** Ask your assistant to look over everything before it goes online.
 
-**You'll see:** On Path B, or in Claude Code or Codex, your assistant runs the same checks Cloudflare will run. It builds the site and checks that nothing private would be left out in the open. On Path A in a regular chat, these checks run for you on GitHub for each pull request and each change to main, and on Cloudflare each time you publish. Either way, your assistant should read the changed files and say plainly what's left. Every deploy also stops while the sample's own names and places, the placeholder photo, a visible "(Hosts: …)" note or a `sample: true` line are still in the site. Notes for you between `<!--` and `-->` are fine, because the site drops them when it's built and guests never see them. That check can't spot a sample promise that names nothing, like a dress code or a children policy, so the list in step 6 still matters. The build also stops when `guide` in `event.config.ts` points to a page that isn't there.
+**You'll see:** On Path B, or in Claude Code or Codex, your assistant runs the same checks Cloudflare will run. It builds the site and checks that nothing private would be left out in the open. On Path A in a regular chat, these checks run for you on GitHub for each pull request and each change to main, and on Cloudflare each time you publish. Either way, your assistant should read the changed files and say plainly what's left. Every deploy also stops while the sample's own names and places, the placeholder photo, a visible "(Hosts: …)" note or a `sample: true` line are still in the site. Notes for you between `<!--` and `-->` are fine, because the site drops them when it's built and guests never see them. A note whose `-->` is missing would show, so the deploy stops on it too. That check can't spot a sample promise that names nothing, like a dress code or a children policy, so the list in step 6 still matters. The build also stops when `guide` in `event.config.ts` points to a page that isn't there.
 
 If your assistant runs these checks on your computer, the tests need Git that the terminal can use, from git-scm.com, even on Path A, because GitHub Desktop's own Git doesn't count. Without it, the tests stop right away and say so.
 
@@ -356,7 +356,7 @@ To publish later changes, merge them into main, then run `npm run deploy` again 
 
 The site uses two passwords, and they're the only ones it needs.
 
-- **The guest password** opens the general view of the site, for anyone you tell it to. Make it three or more ordinary random words that are easy to type on a phone, like `maple river lantern` or `blue kite orchard sunday`. Don't take words from your invitation, like a name or the date, because anyone who has seen the invitation could guess them. It must be at least 8 characters, not counting spaces. Capital letters and spaces don't matter when guests type it. A dash still has to be typed, but any kind of dash works, so a phone that turns - into – won't lock anyone out.
+- **The guest password** opens the general view of the site, for anyone you tell it to. Make it three or more ordinary random words that are easy to type on a phone, like `maple river lantern` or `blue kite orchard sunday`. Don't take words from your invitation, like a name or the date, because anyone who has seen the invitation could guess them. It must be at least 8 characters, not counting spaces or dashes. Capital letters, spaces and dashes don't matter when guests type it, so a guest who heard it said aloud, or whose phone turns - into –, still gets in.
 - **The admin password** is yours alone. It opens the guest list, the replies and the settings, and it works only at the `/admin/` address. It must be at least 16 characters and different from the guest password. Let a password manager make one for you. The site refuses an admin password that's too short or the same as the guest one, and it has to be typed exactly.
 
 You type both into Cloudflare yourself. They're called secrets because Cloudflare keeps them hidden after you save them.
@@ -400,6 +400,8 @@ host. Here's what I'd like to change: (describe it)
 
 Before anyone else sees the site, be your own first guest.
 
+**First, switch your Cloudflare account to Workers Paid, and keep it until after the event.** This test is your site's first guest list import, and even a one-row import can need it. Cloudflare's free plan gives each visit to the site about 10 thousandths of a second of computer time. An import can take longer than that, even for a short list, and so can the **Replies** page for a big list. Cloudflare then stops it and shows its own error page, "Worker exceeded resource limits" (error 1102), instead of the site's. So on the free plan, an import can stop partway at any size. Workers Paid costs about 5 dollars a month and allows far more. It also keeps a stranger from taking the site down by using up the free plan's daily limits ([guide 1](guides/01-setup.md#the-free-plan-and-its-limits) explains it, with the billing notification to set). If you see that error after **Apply**, part of the import was probably saved, and its links not shown. [Guide 2](guides/02-guest-list.md#if-something-goes-wrong) says how to finish it and get them.
+
 **Do this:**
 
 1. On the admin page, open **Guest list** and select **Download the sheet template**. Open it in Google Sheets or Excel.
@@ -428,7 +430,7 @@ Please fix it, and tell me in plain words what you changed.
 
 If you want your own web address, like `event.example.com`, set it up first (see [After launch](#after-launch)) and open the admin page at that address when you import. Each personal link starts with the address you're using when you import.
 
-**Switch to Workers Paid before you import, and keep it until after the event.** Cloudflare's free plan gives each visit to the site about 10 thousandths of a second of computer time. An import can take longer than that, even for a short list, and so can the **Replies** page for a big list. Cloudflare then stops it and shows its own error page, "Worker exceeded resource limits" (error 1102), instead of the site's. So on the free plan, an import can stop partway at any size. Workers Paid costs about 5 dollars a month and allows far more. Every later import compares the whole sheet with the whole saved list, so it needs that room each time, not only the first. If you see that error after **Apply**, part of the import was probably saved, and its links not shown. [Guide 2](guides/02-guest-list.md#if-something-goes-wrong) says how to finish it and get them.
+**Keep Workers Paid on**, the plan you switched to in step 11, until after the event. Every import compares the whole sheet with the whole saved list, so it needs that room each time, not only the first.
 
 **You'll see:** A count of households and people, and a table with one personal link per household. **Download the personal links as a CSV right away.** The links show only this once, because the site keeps only a scrambled fingerprint of each one. If you lose one, you can always make a new link for that household.
 
@@ -447,6 +449,8 @@ to list by size instead of by name. Don't ask me for my real list.
 
 **Do this:** Send each household its own link from your own email or phone. The site doesn't send messages itself. Many people send the link with a short note, and print the site's address and guest password on the paper invitation. [Guide 3](guides/03-invitation-links.md) has ideas, a ready-to-use message and a short checklist to go through before you send.
 
+Put the date, the start time and the place of each event the household is invited to in the message itself, not only on the site. If Cloudflare has a problem on the day, guests on their way may not be able to open the site, and they still have what they need. Leave a private home's address out of a message to anyone not invited there. On the day, if the site won't open for you either, check Cloudflare's status page, cloudflarestatus.com, and send guests those details again by email or text ([guide 1](guides/01-setup.md#if-something-goes-wrong)).
+
 A personal link works like a key. Anyone who has it can see that household's invitation and change its reply. Send the direct link, not a shortened or tracked one. If one goes to the wrong person, make a new link for that household.
 
 Share the guest password only with people you're happy to see the general view, like a congregation or a wider circle of friends.
@@ -459,9 +463,10 @@ Share the guest password only with people you're happy to see the general view, 
 
 ```text
 Please write a short, warm message I can send with each personal link.
-The event is (describe it). Replies are due by (date). Keep it under 80 words
-and leave a spot for the link. Don't put any guest's name or details in the
-repository.
+The event is (describe it). Replies are due by (date). Include the date,
+start time and place of each event, so guests have them even if the site
+won't open. Keep it under 100 words and leave a spot for the link. Don't put
+any guest's name or details in the repository.
 ```
 
 ---
@@ -474,13 +479,13 @@ Your site is live, tested and on its way to your guests.
 
 - **Making changes:** tell your assistant what to change, on a separate branch. On Path A, the change waits on main and goes live once main is merged into live, so your assistant asks you first. On Path B, run `npm run deploy` again.
 - **Undoing a publish:** if something looks wrong after a change goes live, put the last good version back from your Worker's **Deployments** tab in the Cloudflare dashboard. Then your assistant undoes the change on main, and you publish main as usual. [Guide 1](guides/01-setup.md#undo-a-publish) has the steps.
-- **From before your first guest list import until after the event:** use Cloudflare's Workers Paid plan, about 5 dollars a month. Importing needs it (step 12). And the free plan's daily limits count every site in your account together, so a stranger can use them up on purpose and take the site down until midnight UTC. Only Workers Paid prevents that. Its use is billed with no cap unless you set a Workers spending limit, and a limit reached on your event day takes the site down. So set a billing notification too ([guide 1](guides/01-setup.md#the-free-plan-and-its-limits)).
+- **From before your first guest list import until after the event:** use Cloudflare's Workers Paid plan, about 5 dollars a month. Importing needs it, from the test household in step 11 on. And the free plan's daily limits count every site in your account together, so a stranger can use them up on purpose and take the site down until midnight UTC. Only Workers Paid prevents that. Its use is billed with no cap unless you set a Workers spending limit, and a limit reached on your event day takes the site down. So set a billing notification too ([guide 1](guides/01-setup.md#the-free-plan-and-its-limits)).
 - **Your own web address:** this is optional, and the free `workers.dev` address works well. [Guide 1](guides/01-setup.md#optional-your-own-web-address) walks through it. Do it before you import your guest list if you can.
 - **A livestream for guests at home:** see [guide 1](guides/01-setup.md#optional-a-livestream-link).
 - **The weeks around your reply date and the event:** consider having Cloudflare wait for you to press **Deploy** on each publish ([guide 1](guides/01-setup.md#press-deploy-yourself-in-the-busy-weeks)).
 - **The week of the event:** close replies, download the lists for the caterer and venue, and check the livestream link. [Guide 6](guides/06-rsvp-and-events.md#the-week-of-the-event) has a short checklist.
 - **After the event:** download your lists, then use **Delete everything** on the admin **Settings** page. See [guide 9](guides/09-privacy-and-after.md).
-- **Getting the kit's later improvements:** your copy doesn't update by itself when the kit does. When you want the newest fixes, paste this to your AI assistant:
+- **Getting the kit's later improvements:** your copy doesn't update by itself when the kit does. When you want the newest fixes, copy the prompt below from the kit's own START-HERE.md, as it is in the kit's newest release, because it may have changed since you made your copy. On the kit's **Releases** page, open the newest release and select its tag to see its files. Then paste it to your AI assistant:
 
   ```text
   My event site was made from an event website kit on GitHub:
@@ -492,11 +497,11 @@ Your site is live, tested and on its way to your guests.
   its CHANGELOG.md from the newest entry back to my version, starting with
   any security fixes and anything I need to do myself. Then compare my
   copy with that release and list, in plain words, what changed in each
-  file that the kit's AGENTS.md, under "Updating from the kit", says an
-  update may change. Follow that list
-  exactly: copy only what it says to copy, show me wrangler.jsonc line by
-  line, and never touch my event.config.ts, content or the database. Keep
-  anything I added myself, like my own theme. Ask me before you copy
+  file that the kit's AGENTS.md in that release, under "Updating from the
+  kit", says an update may change. Follow that list exactly: copy only
+  what it says to copy, show me wrangler.jsonc line by line, and never
+  touch my event.config.ts, content or the database. Keep anything I added
+  myself, like my own theme or a font I installed. Ask me before you copy
   anything over, work on a separate branch, then run npm ci, npm run build
   and npm run check. Ask me again before you merge into main, and again
   before anything is published.

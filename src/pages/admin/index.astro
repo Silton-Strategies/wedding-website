@@ -2,7 +2,9 @@
 /** Replies at a glance: counts per event, who hasn't answered, and the replies from the shared password. */
 import Site from '../../layouts/Site.astro';
 import SectionHeading from '../../components/SectionHeading.astro';
+import NameList from '../../components/NameList.astro';
 import { summary, householdStatuses, answererName, utcFromLocal, openRepliesSince, removeOpenReplies, revivedBy } from '../../lib/admin';
+import { householdAnswers, chaseOrder } from '../../lib/reply-details';
 import type { Person } from '../../lib/db';
 import { site, eventBySlug, openRsvpEvent } from '../../lib/config';
 import { isDemo } from '../../lib/env';
@@ -56,6 +58,17 @@ const title = (slug: string) => eventBySlug(slug)?.title ?? slug;
 const byHousehold = householdStatuses(s);
 const statuses = s.households.map((h) => byHousehold.get(h.id)!);
 const tally = (word: string) => statuses.filter((x) => x === word).length;
+// Links that narrow the table to the households a host still needs to chase. They work without JavaScript.
+const filters = [
+  { show: '', label: 'All households', status: '' },
+  { show: 'no-reply', label: 'No reply yet', status: 'No reply' },
+  { show: 'to-finish', label: 'Still need to finish', status: 'Needs to finish' },
+] as const;
+const filter = filters.find((f) => f.show && f.show === Astro.url.searchParams.get('show')) ?? filters[0];
+const allRows = s.households.map((h, i) => ({ household: h, status: statuses[i] }));
+const picked = filter.status ? allRows.filter((r) => r.status === filter.status) : allRows;
+const rows = filter.show === 'no-reply' ? chaseOrder(picked) : picked;
+const unopenedCount = rows.filter((r) => !r.household.opened_at).length;
 const n = (count: number, word: string, many = `${word}s`) => `${count} ${count === 1 ? word : many}`;
 const fmt = (t: string | null) => (t ? new Date(`${t}Z`).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: site.timeZone }) : '');
 // Shared password replies can come from anyone who has the password, so they sit beside the guest list totals and never inside them.
@@ -64,7 +77,6 @@ const showOpen = Boolean(openRsvpEvent) || s.open.length > 0;
 // it, which often share a name. Two still alike, sent by the same name in the same minute, are told apart by row.
 const removeNames = s.open.map((o) => `${o.name}’s ${o.replacedBy ? 'replaced ' : ''}reply from ${fmt(o.created_at)}`);
 const removeLabels = removeNames.map((x, i) => (removeNames.indexOf(x) === removeNames.lastIndexOf(x) ? x : `${x}, row ${i + 1}`));
-const listOf = (names: string[]) => (names.length > 20 ? `${names.slice(0, 20).join(', ')} and ${names.length - 20} more` : names.join(', '));
 // Removing a guest's newest reply brings back the older one it replaced, so the check says which answer counts then.
 const answerOf = (o: { attending: number; adults: number; children: number }) => (o.attending ? `yes for ${o.adults + o.children}` : 'not coming');
 const comesBack = (ids: string[]) => revivedBy(s.open, new Set(ids)).map((o) => `${o.name}’s reply from ${fmt(o.created_at)} (${answerOf(o)})`);
@@ -78,8 +90,9 @@ const sinceBrings = sinceCheck ? comesBack(sinceCheck.replies.map((o) => o.id)) 
     {sinceCheck && (
       <div class="panel" id="since-check" tabindex="-1">
         <h2 class="heading">Remove {sinceCheck.replies.length} shared-password {sinceCheck.replies.length === 1 ? 'reply' : 'replies'} sent since {fmt(sinceCheck.since)}?</h2>
-        <p>{listOf(sinceCheck.replies.map((o) => o.name))}. This can’t be undone. A reply sent after you opened this check stays.</p>
-        {sinceBrings.length > 0 && <p>Some of these replaced an older reply from the same guest, which counts again once they’re gone: {listOf(sinceBrings)}.</p>}
+        <NameList names={sinceCheck.replies.map((o) => o.name)} max={20} />
+        <p>This can’t be undone. A reply sent after you opened this check stays.</p>
+        {sinceBrings.length > 0 && <><p>Some of these replaced an older reply from the same guest, which counts again once they’re gone:</p><NameList names={sinceBrings} max={20} /></>}
         <form method="post">
           <input type="hidden" name="action" value="open-since" /><input type="hidden" name="since" value={sinceCheck.local} /><input type="hidden" name="ids" value={sinceCheck.replies.map((o) => o.id).join(',')} />
           <div class="actions"><button class="mini" type="submit">Remove {sinceCheck.replies.length === 1 ? 'it' : 'them'}</button><a class="mini" href="/admin/">Cancel</a></div>
@@ -111,8 +124,14 @@ const sinceBrings = sinceCheck ? comesBack(sinceCheck.replies.map((o) => o.id)) 
       ))}
     </div>
 
-    <h2 class="heading">Households</h2>
+    <h2 class="heading" id="households">Households</h2>
     {s.households.length > 0 && <p>{tally('Coming')} coming, {tally('Partly')} partly, {tally('Not coming')} not coming, {tally('Needs to finish')} still need to finish, {tally('No reply')} no reply yet</p>}
+    {s.households.length > 0 && (
+      <nav class="filters" aria-label="Which households to show">
+        {filters.map((f) => <a class="mini" href={`/admin/${f.show ? `?show=${f.show}` : ''}#households`} aria-current={f === filter ? 'page' : undefined}>{f.label} ({f.status ? tally(f.status) : s.households.length})</a>)}
+      </nav>
+    )}
+    {filter.show === 'no-reply' && rows.length > 0 && <p class="note">{unopenedCount} {unopenedCount === 1 ? 'hasn’t' : 'haven’t'} opened {unopenedCount === 1 ? 'its' : 'their'} personal link yet, so check it reached them. They’re listed first. {rows.length - unopenedCount} opened it but {rows.length - unopenedCount === 1 ? 'hasn’t' : 'haven’t'} replied.</p>}
     <p class="note">Times are {site.timeZone} time. <a href="/admin/export/households.csv">Download all households</a> · <a href="/admin/guest-list/">Import or update the guest list</a></p>
     {/* The phone layout turns these tables into cards with display: block, which drops table meaning in some browsers. The roles keep it. */}
     <div class="table-wrap">
@@ -120,23 +139,37 @@ const sinceBrings = sinceCheck ? comesBack(sinceCheck.replies.map((o) => o.id)) 
         <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Household</th><th role="columnheader" scope="col">Personal link opened</th><th role="columnheader" scope="col">Reply</th><th role="columnheader" scope="col">Last change</th><th role="columnheader" scope="col">Accommodations</th><th role="columnheader" scope="col">Note</th><th role="columnheader" scope="col">Email</th><th role="columnheader" scope="col">Phone</th></tr></thead>
         <tbody role="rowgroup">
           {s.households.length === 0 && <tr role="row"><td role="cell" colspan="8">Your guest list is empty. <a href="/admin/guest-list/">Import your sheet on the Guest list page.</a></td></tr>}
-          {s.households.map((h, i) => (
+          {s.households.length > 0 && rows.length === 0 && <tr role="row"><td role="cell" colspan="8">{filter.show === 'no-reply' ? 'Every household has replied.' : 'No household needs to finish its reply.'} <a href="/admin/#households">Show all households</a></td></tr>}
+          {rows.map(({ household: h, status }) => {
+            const answers = householdAnswers(h, peopleOf.get(h.id) ?? [], s);
+            return (
             <tr role="row">
               <th role="rowheader" scope="row">{h.name}{h.is_test ? ' (test)' : ''}</th>
               <td role="cell" data-label="Personal link opened">{h.opened_at ? fmt(h.opened_at) : 'Not yet'}</td>
-              <td role="cell" data-label="Reply">{statuses[i]}{h.needs_reconfirm ? ', asked again for its note and accommodations' : ''}</td>
+              {/* One wrapper, so on a phone the answers stay in the value column of the card's grid. */}
+              <td role="cell" data-label="Reply"><div>
+                {status}{h.needs_reconfirm ? ', asked again for its note and accommodations' : ''}
+                {status !== 'No reply' && answers.length > 0 && (
+                  <details class="answers">
+                    <summary>Who’s coming<span class="visually-hidden"> from {h.name}</span></summary>
+                    <ul>{answers.map((e) => <li><b>{e.title}</b>: {e.text}</li>)}</ul>
+                  </details>
+                )}
+              </div></td>
               <td role="cell" data-label="Last change">{h.changed_at ? `${answererName(h, peopleOf.get(h.id) ?? [])} ${fmt(h.changed_at)}`.trim() : ''}</td>
               <td role="cell" data-label="Accommodations">{h.access_note}</td>
               <td role="cell" data-label="Note" class="pre">{h.note}</td>
               <td role="cell" data-label="Email">{h.email}</td><td role="cell" data-label="Phone">{h.phone}</td>
             </tr>
-          ))}
+            );
+          })}
         </tbody>
       </table>
     </div>
 
     {showOpen && <h2 class="heading">Replies from the shared password</h2>}
     {showOpen && <p class="note">{openRsvpEvent ? `For ${theEvent(openRsvpEvent.title)}, from` : 'From'} people who signed in with the shared password. Anyone with the password can reply here, so check names you don’t recognize. If someone replies again with the same email or phone, only the newer reply counts, even when it gives another name. The older one stays here, marked with the name on the reply that replaced it, so you can spot a mix-up or a prank. Times are {site.timeZone} time. <a href="/admin/export/open.csv">Download the shared-password replies</a></p>}
+    {s.openElsewhere.map((x) => <p class="note">{n(x.replies, 'reply', 'replies')} here {x.replies === 1 ? 'was' : 'were'} sent for {theEvent(x.title)}, which doesn’t take shared-password replies now, so {x.replies === 1 ? 'it isn’t' : 'they aren’t'} counted{openRsvpEvent ? ` for ${theEvent(openRsvpEvent.title)}` : ''}. The shared-password download says which. If openRsvp moved in event.config.ts by mistake, move it back and {x.replies === 1 ? 'it counts' : 'they count'} again.</p>)}
     {showOpen && <div class="table-wrap">
       <table role="table">
         <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Name</th><th role="columnheader" scope="col">Reply</th><th role="columnheader" scope="col">Adults</th><th role="columnheader" scope="col">Children</th><th role="columnheader" scope="col">Accommodations</th><th role="columnheader" scope="col">Contact</th><th role="columnheader" scope="col">Note</th><th role="columnheader" scope="col" class="remove-col"><span class="visually-hidden">Actions</span></th></tr></thead>
@@ -185,6 +218,13 @@ const sinceBrings = sinceCheck ? comesBack(sinceCheck.replies.map((o) => o.id)) 
   .panel { border: 1px solid color-mix(in srgb, var(--ornament) 60%, transparent); padding: var(--space-4); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); overflow-wrap: anywhere; }
   .actions { display: flex; gap: var(--space-2); flex-wrap: wrap; align-items: center; }
   .pre { white-space: pre-line; }
+  .filters { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+  /* The chosen filter reads as chosen without color alone. */
+  .filters a[aria-current] { font-weight: var(--text-strong); border-width: 2px; }
+  .answers { margin-top: var(--space-1); }
+  .answers summary { cursor: pointer; text-decoration: underline; min-height: 1.5rem; }
+  .answers ul { margin: var(--space-1) 0 0; padding-left: 1.1rem; }
+  .answers li + li { margin-top: .2rem; }
   /* Its own line under the name, so the warning isn't read as part of the name. */
   .on-list { display: block; font-weight: var(--text-weight); }
   .field__label { font-weight: var(--text-strong); }
@@ -232,5 +272,7 @@ const sinceBrings = sinceCheck ? comesBack(sinceCheck.replies.map((o) => o.id)) 
        wide as its longest word. */
     .table-wrap td[data-label='Reply'] { overflow-wrap: break-word; }
     .panel, form { display: none; }
+    /* A closed list of who's coming would print only its "Who's coming" line, so it prints only when opened. The filter links do nothing on paper. */
+    .answers:not([open]), .filters { display: none; }
   }
 </style>

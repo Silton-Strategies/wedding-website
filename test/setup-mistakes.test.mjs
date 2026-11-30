@@ -49,6 +49,8 @@ test('curly quote marks around words get advice about curly quotes, and an apost
     assert.equal(curly.code, 1, curly.out);
     assert.match(curly.out, /start or end with curly quote marks \(‘ ’ or “ ”\) where straight ones \(' or "\) belong/);
     assert.doesNotMatch(curly.out, /Type a curly apostrophe/);
+    // GitHub's website keeps quote marks straight only on a computer, so the phone setting is named too.
+    assert.match(curly.out, /on GitHub's website on a computer, which keep them straight\. An iPhone or iPad keyboard types curly ones even on GitHub's website, unless Smart Punctuation is off/);
     writeFileSync(join(site, 'event.config.ts'), "export default {\n  siteName: 'Lee and Morgan's party',\n};\n");
     const apostrophe = await check();
     assert.equal(apostrophe.code, 1, apostrophe.out);
@@ -60,7 +62,7 @@ test('curly quote marks around words get advice about curly quotes, and an apost
   writeFileSync(quoted, '{ “name”: “spring-party” }');
   const r = await check(['--config', quoted]);
   assert.equal(r.code, 1, r.out);
-  assert.match(r.out, /It has curly quote marks \(“ or ”\)/);
+  assert.match(r.out, /It has curly quote marks \(“ or ”\), which an editor like TextEdit, Word or Notes, or an iPhone or iPad keyboard with Smart Punctuation on, types/);
 });
 
 test('a page\'s settings the build can\'t read stop the check with the file and line, in plain words', async () => {

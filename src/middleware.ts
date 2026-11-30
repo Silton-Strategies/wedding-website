@@ -1,6 +1,7 @@
 import { defineMiddleware } from 'astro:middleware';
 import { ensureSchema } from './lib/db';
-import { IN_PLACE, isAdminPath, isForeignPost, readSession, safeReturnPath, type Session } from './lib/auth';
+import { IN_PLACE, isAdminPath, isForeignPost, readSession, safeReturnPath, sessionWithoutDatabase, type Session } from './lib/auth';
+import { blankPrivate, hideLinkCodes } from './lib/log';
 
 /** Addresses of the computer the site is being tried out on, where there is no https. */
 const LOCAL = ['localhost', '127.0.0.1', '[::1]'];
@@ -9,6 +10,12 @@ const LOCAL = ['localhost', '127.0.0.1', '[::1]'];
 const LINK_STEP = /^\/invitation\/[^/]+\/?$/;
 /** Pages anyone can reach: the sign-in doors, a personal link's "Open your invitation" step, the help and contact page and robots.txt. */
 const OPEN = [/^\/sign-in\/?$/, LINK_STEP, /^\/lost-link\/?$/, /^\/admin\/sign-in\/?$/, /^\/robots\.txt$/];
+/**
+ * Pages built from the site's own files that, for a shared-password guest, read nothing from the database:
+ * the home page, the pages in content/pages, the not-found page and calendar files. They still show to a
+ * signed-in visitor while the database isn't answering, so a guest on the way can find the time and place.
+ */
+const WITHOUT_DATABASE = ['/', '/[page]', '/404', '/calendar/[slug].ics'];
 
 /**
  * An address as a page might be picked from it: decoded (twice over, for "%2561" written for "%61"),
@@ -56,8 +63,9 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
   }
 
   // A form sent from another website (a trick page that posts to this one) is refused before it is read.
-  // This is the check that counts, so keep it even though astro.config.mjs turns on Astro's own. Astro's
-  // looks only at bodies a form can send, so anything else sent from another site reaches the page. A
+  // Astro's own check (astro.config.mjs) refuses such a form before this code runs, with a short answer of
+  // its own that holds nothing private. Astro's looks only at bodies a form can send, so this one refuses
+  // anything else sent from another site, like JSON, and that answer carries every header below. A
   // request with neither Sec-Fetch-Site nor Origin gets past both checks. That is a program, not a
   // browser, because current browsers send at least one of them with every form, and the sign-in cookies are
   // SameSite=Lax, so a browser doesn't attach them to another site's POST anyway.
@@ -73,6 +81,23 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
     // when the database fails, and writes no log line. The button sends the code in the form, to an
     // address without it, and a failure there is logged as usual.
     if (LINK_STEP.test(url.pathname) && (ctx.request.method === 'GET' || ctx.request.method === 'HEAD')) {
+      ctx.locals.session = null;
+      return withHeaders(await next(), false);
+    }
+    // A setup mistake is never covered over, so the hosts see what to change.
+    const setup = err instanceof Error && (err.name === 'SiteSetupError' || (err.cause instanceof Error && err.cause.name === 'SiteSetupError'));
+    const shared = !setup && (ctx.request.method === 'GET' || ctx.request.method === 'HEAD') && WITHOUT_DATABASE.includes(ctx.routePattern)
+      && !isAdminPath(plainPath(url.pathname)) ? await sessionWithoutDatabase(ctx.cookies, url) : null;
+    if (shared) {
+      const said = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+      console.error(JSON.stringify({ page: hideLinkCodes(url.pathname), error: `Shown without the database: ${blankPrivate(hideLinkCodes(said.slice(0, 300)))}` }));
+      ctx.locals.session = shared;
+      ctx.locals.withoutDatabase = true;
+      return withHeaders(await next(), false);
+    }
+    // Those pages offer Sign out, which only clears this browser's cookie, so a guest on a borrowed
+    // device can still sign out while the database isn't answering.
+    if (ctx.routePattern === '/sign-out' && ctx.request.method === 'POST') {
       ctx.locals.session = null;
       return withHeaders(await next(), false);
     }
