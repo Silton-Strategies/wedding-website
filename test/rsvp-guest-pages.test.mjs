@@ -132,7 +132,7 @@ test('without JavaScript, a yes to a second guest keeps both guests instead of d
   assert.equal((await render('rsvp', { path: '/rsvp/', method: 'POST', session: household('H1'), form })).res.status, 303);
   const guests = (await loadHousehold('H1')).people.filter((p) => p.plus_one_of);
   assert.equal(guests.length, 2);
-  assert.ok(guests.some((g) => g.first === 'Taylor' && g.last === 'Quinn'));
+  assert.ok(guests.some((g) => g.first === 'Taylor Quinn' && g.last === ''));
 });
 
 // Without JavaScript every guest question shows at once, so a guest can say no to the first and yes to the

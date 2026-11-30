@@ -7,7 +7,7 @@ import Site from '../../layouts/Site.astro';
 import SectionHeading from '../../components/SectionHeading.astro';
 import NameList from '../../components/NameList.astro';
 import Button from '../../components/Button.astro';
-import { importGuests, linksShown, newLink, newLinksForUnopened, deleteHousehold, erasePerson, typedNameAfterErase, householdMark, personMark, peopleTakenOff, LinksMadeAlready, removeHousehold, openRepliesOf, orphanedEvents, sheetColumns, sheetTemplate, toCsv, type ImportResult, type NotConfirmed } from '../../lib/admin';
+import { importGuests, linksShown, newLink, newLinksForUnopened, deleteHousehold, erasePerson, typedNameAfterErase, householdMark, personMark, peopleTakenOff, LinksMadeAlready, LinkChanged, removeHousehold, openRepliesOf, orphanedEvents, sheetColumns, sheetTemplate, toCsv, type ImportResult, type NotConfirmed } from '../../lib/admin';
 import { randomToken } from '../../lib/auth';
 import { db, type Household } from '../../lib/db';
 import { site } from '../../lib/config';
@@ -34,13 +34,25 @@ const utf16Of = (b: Uint8Array): 'utf-16le' | 'utf-16be' | null => {
 // looks like a file in the wrong encoding, so the host would be told to fix something that isn't the problem.
 const workbook = (b: Uint8Array) => (b[0] === 0x50 && b[1] === 0x4b && b[2] === 0x03 && b[3] === 0x04)
   || (b[0] === 0xd0 && b[1] === 0xcf && b[2] === 0x11 && b[3] === 0xe0);
-const readSheet = (bytes: ArrayBuffer): { text: string; notUtf8: string | null; workbook?: boolean } => {
+// A CSV UTF-8 file can still hold a byte or two that isn't UTF-8, like a curly quote pasted in from another
+// file. Telling that host the file wasn't saved as CSV UTF-8 would send them to fix the wrong thing, so the line
+// with the odd character is named instead. A file with no real UTF-8 letters in it is read as Excel's own.
+const strayIn = (bytes: ArrayBuffer): { row: number; line: string; count: number } | null => {
+  const loose = new TextDecoder('utf-8').decode(bytes);
+  if (!/[^\x00-\x7f\ufffd]/.test(loose)) return null;
+  const lines = loose.split(/\r\n?|\n/);
+  const at = lines.findIndex((line) => line.includes('\ufffd'));
+  return { row: at + 1, line: lines[at].trim().slice(0, 80), count: loose.split('\ufffd').length - 1 };
+};
+const readSheet = (bytes: ArrayBuffer): { text: string; notUtf8: string | null; stray?: { row: number; line: string; count: number } | null; workbook?: boolean } => {
   if (workbook(new Uint8Array(bytes))) return { text: '', notUtf8: null, workbook: true };
   const utf16 = utf16Of(new Uint8Array(bytes));
   if (utf16) return { text: new TextDecoder(utf16).decode(bytes), notUtf8: null };
   try { return { text: new TextDecoder('utf-8', { fatal: true }).decode(bytes), notUtf8: null }; } catch {
-    const text = new TextDecoder('windows-1252').decode(bytes);
-    return { text, notUtf8: text.split('\n').slice(1).find((line) => /[^\x00-\x7f]/.test(line))?.trim().slice(0, 80) ?? '' };
+    // The mark that starts every CSV UTF-8 file would read as three odd letters in front of household_id.
+    const b = new Uint8Array(bytes);
+    const text = new TextDecoder('windows-1252').decode(b[0] === 0xef && b[1] === 0xbb && b[2] === 0xbf ? b.subarray(3) : b);
+    return { text, notUtf8: text.split('\n').slice(1).find((line) => /[^\x00-\x7f]/.test(line))?.trim().slice(0, 80) ?? '', stray: strayIn(bytes) };
   }
 };
 let result: ImportResult | null = null;
@@ -48,8 +60,10 @@ let sheetText = '';
 let single: { name: string; url: string } | null = null;
 let message = '';
 /** Households about to get new links because they haven't opened theirs, shown for a yes before anything changes. */
-let unopenedCheck: { id: string; name: string }[] | null = null;
-let unopened: { links: ImportResult['links']; skipped: number } | null = null;
+let unopenedCheck: { id: string; name: string; seen: string }[] | null = null;
+/** Every invited household, about to get a new link because the links file was seen by someone else. */
+let everyCheck: { id: string; name: string; seen: string }[] | null = null;
+let unopened: { links: ImportResult['links']; skipped: number; stopped: boolean; every?: boolean } | null = null;
 let eraseCheck: { id: string; name: string; mark: string } | null = null;
 /** The household's people, offered one by one in the Erase question, for a guest who asks to be erased alone. */
 let erasePeople: { id: string; first: string; last: string; plus_one_of: string | null; status: string }[] = [];
@@ -57,7 +71,7 @@ let eraseCounted = false;
 /** One person about to be erased, shown for a yes first. */
 let personCheck: { id: string; name: string; mark: string; household: string; guest: boolean; guests: string[]; typedName: { now: string; rebuilt: string } | null } | null = null;
 /** A household about to get a new link, or to be removed, shown for a yes first, so one press never does either. */
-let linkCheck: { id: string; name: string } | null = null;
+let linkCheck: { id: string; name: string; mark: string } | null = null;
 let removeCheck: { id: string; name: string; mark: string } | null = null;
 /** Shared-password replies with the household's email or phone, which Erase offers to delete too. */
 let eraseReplies: { id: string; name: string; created_at: string }[] = [];
@@ -87,7 +101,9 @@ if (form && isDemo() && action !== 'preview') {
     else if (!sheetText.trim()) message = 'Choose the CSV file or paste the sheet first.';
     else if (action === 'preview') {
       result = await importGuests(sheetText, Astro.url.origin, { preview: true, keepFor });
-      if (read.notUtf8 !== null) result.problems.unshift(`This file wasn’t saved as CSV UTF-8, so it was read as Western European text, the way Excel on Windows saves it in English. Names in another alphabet, or with letters like ł, ğ or ő, may have come out garbled.${read.notUtf8 ? ` For example, one row reads “${read.notUtf8}”.` : ''} If any name looks wrong, save the sheet again as CSV UTF-8 and import that file. In Excel, that’s File, then Save As, then CSV UTF-8 (Comma delimited).`);
+      const stray = 'stray' in read ? read.stray : null;
+      if (stray) result.problems.unshift(`This file is CSV UTF-8 except for ${stray.count === 1 ? 'one character that isn’t' : `${stray.count} characters that aren’t`}, often one pasted in from a web page or another file. Because of ${stray.count === 1 ? 'it' : 'them'}, the whole file was read as Western European text, so accented names below may look garbled. Row ${stray.row} reads “${stray.line}”, with � where the odd character is. Type that cell again, or delete the character, then save the sheet as CSV UTF-8 and import that file.`);
+      else if (read.notUtf8 !== null) result.problems.unshift(`This file wasn’t saved as CSV UTF-8, so it was read as Western European text, the way Excel on Windows saves it in English. Names in another alphabet, or with letters like ł, ğ or ő, may have come out garbled.${read.notUtf8 ? ` For example, one row reads “${read.notUtf8}”.` : ''} If any name looks wrong, save the sheet again as CSV UTF-8 and import that file. In Excel, that’s File, then Save As, then CSV UTF-8 (Comma delimited).`);
     } else {
       result = await importGuests(sheetText, Astro.url.origin, {
         expectPlan: String(form.get('plan') ?? ''), token: String(form.get('token') ?? ''),
@@ -116,18 +132,20 @@ if (form && isDemo() && action !== 'preview') {
     // The question is asked on its own page, so it works without JavaScript too.
     const h = await db().prepare("SELECT id, name FROM households WHERE id = ? AND status = 'invited'").bind(String(form.get('id'))).first<{ id: string; name: string }>();
     if (!h) message = 'That household isn’t on the guest list any more, so nothing changed.';
-    else if (action === 'link-check') linkCheck = h;
+    else if (action === 'link-check') linkCheck = { ...h, mark: (await householdMark(h.id)) ?? '' };
     else removeCheck = { ...h, mark: (await householdMark(h.id)) ?? '' };
   } else if (action === 'link') {
     const id = String(form.get('id'));
     try {
-      const url = await newLink(id, Astro.url.origin, String(form.get('token') ?? ''));
+      // A question page from before the link was checked carries no mark, and is answered as it was then.
+      const url = await newLink(id, Astro.url.origin, String(form.get('token') ?? ''), form.has('mark') ? String(form.get('mark')) : undefined);
       const h = await db().prepare('SELECT name FROM households WHERE id = ?').bind(id).first<{ name: string }>();
       if (url && h) single = { name: h.name, url };
       else message = 'That household isn’t on the guest list any more, so no new link was made.';
     } catch (err) {
-      if (!(err instanceof LinksMadeAlready)) throw err;
-      message = 'This new link was made already, so nothing changed this time. A refresh or a second press of Make a new link sends it again. The link showed once, on the page after the first press, and it still works. If you didn’t save it, use New link beside the household again.';
+      if (err instanceof LinkChanged) message = 'That household changed since you asked, so no new link was made. Someone else may have made it a new link already, from another tab or signed in as admin, or an import changed it. Check the list below and select New link again if you still mean to.';
+      else if (!(err instanceof LinksMadeAlready)) throw err;
+      else message = 'This new link was made already, so nothing changed this time. A refresh or a second press of Make a new link sends it again. The link showed once, on the page after the first press, and it still works. If you didn’t save it, use New link beside the household again.';
     }
   } else if (action === 'remove') {
     const r = await removeHousehold(String(form.get('id')), confirmation());
@@ -135,13 +153,20 @@ if (form && isDemo() && action !== 'preview') {
   } else if (action === 'unopened-check') {
     unopenedCheck = (await newLinksForUnopened(Astro.url.origin, { preview: true })).households;
     if (!unopenedCheck.length) { message = 'Every household has opened its personal link, so there’s nothing to replace.'; unopenedCheck = null; }
-  } else if (action === 'unopened' || action === 'unshown') {
-    // Only the households the question listed, and only once, so a refresh can't replace links just shown.
+  } else if (action === 'every-check') {
+    everyCheck = (await newLinksForUnopened(Astro.url.origin, { preview: true, every: true })).households;
+    if (!everyCheck.length) { message = 'No household is invited yet, so there are no links to replace.'; everyCheck = null; }
+  } else if (action === 'unopened' || action === 'unshown' || action === 'every') {
+    // Only the households the question listed, only while each still has the link it had then, and only once,
+    // so a refresh can't replace links just shown, and a link a co-host just made and sent keeps working.
     const listed = form.getAll('household').map(String);
-    const made = await newLinksForUnopened(Astro.url.origin, { unshown: action === 'unshown', only: listed.length ? listed : undefined, token: String(form.get('token') ?? '') });
+    const seen = form.getAll('seen').map(String);
+    const made = await newLinksForUnopened(Astro.url.origin, {
+      unshown: action === 'unshown', every: action === 'every', only: listed.length ? listed : undefined, seen: seen.length ? seen : undefined, token: String(form.get('token') ?? ''),
+    });
     if (made.already) message = 'These new links were made already, so nothing changed this time. A refresh or a second press sends the same request again. The links showed once, on the page after the first press, and they still work. If you didn’t save them, use New link beside each household that needs one.';
     else {
-      unopened = made;
+      unopened = { ...made, every: action === 'every' };
       if (action === 'unshown') unshownCheck = made.stopped ? await unshownNow() : [];
       else if (made.stopped) unshownCheck = await unshownNow();
     }
@@ -370,7 +395,22 @@ const ageLines = (['child', 'adult'] as const).map((to) => {
         <form method="post" data-once="Making links…">
           <input type="hidden" name="action" value="unopened" /><input type="hidden" name="token" value={onceToken} />
           {unopenedCheck.map((h) => <input type="hidden" name="household" value={h.id} />)}
+          {unopenedCheck.map((h) => <input type="hidden" name="seen" value={`${h.seen}:${h.id}`} />)}
           <div class="actions"><Button type="submit">Make new links</Button><Button href="/admin/guest-list/" variant="outline">Cancel</Button></div>
+        </form>
+      </div>
+    )}
+    {everyCheck && (
+      <div class="panel" id="every-check" tabindex="-1">
+        <h2 class="heading">Make new links for all {n(everyCheck.length, 'household')}?</h2>
+        <p>Every personal link stops working at once, including links households already opened, and everyone signed in with one is signed out. Each household then needs its new link sent again. Their replies, notes and contact details stay saved. Guests who sign in with the shared password aren’t affected.</p>
+        <p class="note">The new links show once, on the next page, with a download. Keep that file somewhere only you can open.</p>
+        <NameList names={everyCheck.map((h) => h.name)} />
+        <form method="post" data-once="Making links…">
+          <input type="hidden" name="action" value="every" /><input type="hidden" name="token" value={onceToken} />
+          {everyCheck.map((h) => <input type="hidden" name="household" value={h.id} />)}
+          {everyCheck.map((h) => <input type="hidden" name="seen" value={`${h.seen}:${h.id}`} />)}
+          <div class="actions"><Button type="submit">Make new links for every household</Button><Button href="/admin/guest-list/" variant="outline">Cancel</Button></div>
         </form>
       </div>
     )}
@@ -378,7 +418,9 @@ const ageLines = (['child', 'adult'] as const).map((to) => {
       <div class="panel" id="unopened-result" tabindex="-1">
         <h2 class="heading" id="unopened-title">{n(unopened.links.length, 'new personal link')}</h2>
         {unopened.stopped && <p class="note">Making links stopped partway.{unopened.links.length > 0 && ' The personal links below were saved and work now, so keep them.'} Others may have been saved without showing here, so nobody has them yet. Use New links for the import that didn’t finish, below, so those households get links you can see.</p>}
-        {unopened.skipped > 0 && <p class="note">{n(unopened.skipped, 'household')} opened {unopened.skipped === 1 ? 'its link' : 'their links'} or got a new one meanwhile, so {unopened.skipped === 1 ? 'it keeps it' : 'they keep theirs'}.</p>}
+        {unopened.skipped > 0 && <p class="note">{unopened.every
+          ? `${n(unopened.skipped, 'household')} changed since you asked, like getting a new link from another tab or being removed, so ${unopened.skipped === 1 ? 'it was' : 'they were'} left as ${unopened.skipped === 1 ? 'it is' : 'they are'}. Use New link beside any that still needs one.`
+          : `${n(unopened.skipped, 'household')} opened ${unopened.skipped === 1 ? 'its link' : 'their links'}, or ${unopened.skipped === 1 ? 'its link' : 'their links'} changed since you asked, so ${unopened.skipped === 1 ? 'it keeps the link it has' : 'they keep the links they have'}.`}</p>}
         {unopened.links.length > 0 && (
           <>
             <p><b>Save these personal links now.</b> They show only once. The old links for these households no longer work.</p>
@@ -401,7 +443,7 @@ const ageLines = (['child', 'adult'] as const).map((to) => {
         <h2 class="heading">Make a new personal link for {linkCheck.name}?</h2>
         <p>The link they have now stops working, and anyone signed in with it is signed out on every device. Send the new link to the people still in this household.</p>
         <form method="post">
-          <input type="hidden" name="action" value="link" /><input type="hidden" name="id" value={linkCheck.id} /><input type="hidden" name="token" value={onceToken} />
+          <input type="hidden" name="action" value="link" /><input type="hidden" name="id" value={linkCheck.id} /><input type="hidden" name="mark" value={linkCheck.mark} /><input type="hidden" name="token" value={onceToken} />
           <div class="actions"><Button type="submit">Make a new link</Button><Button href="/admin/guest-list/" variant="outline">Cancel</Button></div>
         </form>
       </div>
@@ -420,7 +462,7 @@ const ageLines = (['child', 'adult'] as const).map((to) => {
       <div class="panel" id="erase-check" tabindex="-1">
         <h2 class="heading">Erase {eraseCheck.name} for good?</h2>
         <p>This deletes the household, its people, the guests they named, their answers, its note, dietary or access needs and contact details. It can’t be undone from the site. Use it when a guest asks you to erase their details. Remove is enough when they’re simply not coming.</p>
-        <p class="note">Two copies stay after Erase. Cloudflare keeps a history of the database, called Time Travel, for 7 days on the Free plan and 30 days on paid plans. And any list you downloaded still holds the household, so delete or edit those files too.</p>
+        <p class="note">Two copies stay after Erase. Cloudflare keeps a history of the database, called Time Travel, for 7 days on the Free plan and 30 days on paid plans. And any list you downloaded still holds the household, so delete or edit those files too. If you ever imported your guest list into the site on your own computer, with npm run dev, delete the .wrangler/state folder there too, which holds a third copy.</p>
         <form method="post">
           <input type="hidden" name="action" value="erase" /><input type="hidden" name="id" value={eraseCheck.id} /><input type="hidden" name="mark" value={eraseCheck.mark} /><input type="hidden" name="token" value={onceToken} />
           {eraseReplies.length > 0 && (
@@ -450,7 +492,7 @@ const ageLines = (['child', 'adult'] as const).map((to) => {
           ? `This deletes ${personCheck.name}, a guest named in ${personCheck.household}’s reply, and their answers. They no longer count. The rest of the household stays as it is.`
           : `This deletes ${personCheck.name} and every answer they gave${personCheck.guests.length ? `, with the ${personCheck.guests.length === 1 ? 'guest' : 'guests'} they named (${personCheck.guests.join(', ')})` : ''}. If they sent ${personCheck.household}’s last reply, the note and dietary or access needs it carried go too, even if someone else in the household wrote them first, and the household is asked to finish its reply again. ${personCheck.household} stays on the guest list with everyone else in it, and keeps its personal link, email and phone.`} It can’t be undone from the site. Use it when a guest asks you to erase their details.</p>
         <p class="note">A reply they sent with the shared password isn’t part of the household, so Erase leaves it. Look for their name on the <a href="/admin/">Replies</a> page and select Remove next to it.</p>
-        <p class="note">Two copies stay after Erase. Cloudflare keeps a history of the database, called Time Travel, for 7 days on the Free plan and 30 days on paid plans. And any list you downloaded still holds them, so delete or edit those files too. If they’re in your sheet, take them out, or the next import adds them again.</p>
+        <p class="note">Two copies stay after Erase. Cloudflare keeps a history of the database, called Time Travel, for 7 days on the Free plan and 30 days on paid plans. And any list you downloaded still holds them, so delete or edit those files too. If you ever imported your guest list into the site on your own computer, with npm run dev, delete the .wrangler/state folder there too, which holds a third copy. If they’re in your sheet, take them out, or the next import adds them again.</p>
         <form method="post">
           <input type="hidden" name="action" value="erase-person" /><input type="hidden" name="person" value={personCheck.id} /><input type="hidden" name="mark" value={personCheck.mark} /><input type="hidden" name="token" value={onceToken} />
           {personCheck.typedName && <p class="note">The name you gave this household, {personCheck.typedName.now}, holds their name, so it would keep showing on the household’s greeting and in every download. Leave the box checked to change it.</p>}
@@ -504,6 +546,13 @@ const ageLines = (['child', 'adult'] as const).map((to) => {
       <div><Button type="submit" variant="outline">New links for households that haven’t opened theirs</Button></div>
     </form>
 
+    <form method="post" class="panel">
+      <input type="hidden" name="action" value="every-check" />
+      <h2 class="heading">Links file seen by someone else?</h2>
+      <p>If the links file, or a list of personal links, reached someone it wasn’t meant for, make new links for every household at once. Every link stops working, even ones already opened, so send each household its new link. You’ll see which households first.</p>
+      <div><Button type="submit" variant="outline">New links for every household</Button></div>
+    </form>
+
     {!showList && <p><a href="/admin/guest-list/">Back to the guest list</a></p>}
     {showList && <h2 class="heading" id="households-title">Households ({households.length})</h2>}
     {showList && <div class="table-wrap">
@@ -548,7 +597,7 @@ const ageLines = (['child', 'adult'] as const).map((to) => {
 <script>
   // The preview or a question replaces the page, so move focus to it and keyboard and screen reader users start there.
   // A message alone is focused too, because a status already on the page when it loads often isn't read out.
-  (['import-preview', 'import-result', 'single-link', 'unopened-check', 'unopened-result', 'link-check', 'remove-check', 'erase-check', 'person-check', 'page-message'].map((id) => document.getElementById(id)).find(Boolean))?.focus();
+  (['import-preview', 'import-result', 'single-link', 'unopened-check', 'every-check', 'unopened-result', 'link-check', 'remove-check', 'erase-check', 'person-check', 'page-message'].map((id) => document.getElementById(id)).find(Boolean))?.focus();
   // The new link shows once, so it can be copied straight into a message without selecting it by hand.
   document.querySelectorAll<HTMLButtonElement>('button[data-copy]').forEach((b) => b.addEventListener('click', async () => {
     const said = b.parentElement?.querySelector<HTMLElement>('[data-copied]');

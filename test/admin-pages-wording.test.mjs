@@ -164,3 +164,19 @@ test('uploading an Excel or Numbers workbook says to save it as CSV UTF-8, not t
   assert.match(page, /This is an Excel or Numbers workbook, not a CSV file, so nothing was read\. Save it as CSV UTF-8 first/);
   assert.doesNotMatch(page, /wasn’t saved as CSV UTF-8/);
 });
+
+test('the Replies page names the event’s time zone the way people say it, not by its id', async () => {
+  await site();
+  await importGuests(csv, origin);
+  const page = text(await render(repliesPage, '/admin/'));
+  const name = new Intl.DateTimeFormat('en-US', { timeZone: config.timeZone, timeZoneName: 'longGeneric' }).formatToParts(new Date()).find((x) => x.type === 'timeZoneName').value;
+  assert.match(page, new RegExp(`Times are ${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\.`));
+  if (!name.startsWith('GMT')) assert.ok(!page.includes(`${config.timeZone} time`), page);
+});
+
+test('the Settings page doesn’t promise Cloudflare’s restorable copy ends when the database is deleted', async () => {
+  const { readFileSync } = await import('node:fs');
+  const page = readFileSync(new URL('../src/pages/admin/settings.astro', import.meta.url), 'utf8');
+  assert.doesNotMatch(page, /until you delete the database/);
+  assert.match(page, /Cloudflare’s documents don’t say whether that copy goes at the same moment, so count on it lasting the 7 or 30 days/);
+});

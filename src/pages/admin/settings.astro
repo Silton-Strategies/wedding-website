@@ -120,7 +120,7 @@ const savedContact = done ? '' : await contactValue();
       <input type="hidden" name="action" value="delete-everything" />
       <h2 class="heading">After the event: delete everything</h2>
       <p>When the event is over, this removes every guest, reply and private address from the site, and how guests can reach you, signs everyone out and closes replies. You can open replies again by unchecking Close replies above.</p>
-      <p><b>You can’t undo this from the site.</b> Download the lists from the Replies page first. Cloudflare still keeps a copy it can restore, for 7 days on the Free plan or 30 days on paid plans, until you delete the database (guides/09-privacy-and-after.md, step 3).</p>
+      <p><b>You can’t undo this from the site.</b> Download the lists from the Replies page first. Cloudflare still keeps a copy it can restore, for 7 days on the Free plan or 30 days on paid plans. Deleting the database afterwards removes the database itself, but Cloudflare’s documents don’t say whether that copy goes at the same moment, so count on it lasting the 7 or 30 days (guides/09-privacy-and-after.md, step 3).</p>
       <Field label="Type DELETE to confirm" name="confirm" autocomplete="off" error={confirmError || undefined} autofocus={!!confirmError} />
       <div><button class="danger__btn" type="submit">Delete everything</button></div>
     </form>

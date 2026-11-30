@@ -391,14 +391,15 @@ test('a deploy from a computer stops off main or with uncommitted changes, unles
 
 test('the sample\'s text stops a deploy, but not a plain check or the demo', async () => {
   // A copy of this site with one page of the sample's text added, so the test holds in a host's own copy,
-  // whose own pages no longer have any.
+  // whose own pages no longer have any. It is marked as the sample's, as every sample page is, since the demo
+  // runs only where every page is.
   const copy = copySite(mkdtempSync(join(tmpdir(), 'check-config-site-')));
   try {
     const { SAMPLE_WORDS } = await import(pathToFileURL(join(copy, 'scripts/sample-check.mjs')).href);
     const word = SAMPLE_WORDS.find((w) => !w.includes('.'));
     // A host's copy may have no pages folder at all.
     mkdirSync(join(copy, 'content/pages'), { recursive: true });
-    writeFileSync(join(copy, 'content/pages/zz-leftover.md'), `---\ntitle: Getting there\n---\n\nStay near ${word}.\n`);
+    writeFileSync(join(copy, 'content/pages/zz-leftover.md'), `---\nsample: true\ntitle: Getting there\n---\n\nStay near ${word}.\n`);
     const using = join(copy, 'scripts/check-config.mjs');
     const r = await check(site(), { args: ['--deploy'], sample: true, using });
     assert.equal(r.code, 1);

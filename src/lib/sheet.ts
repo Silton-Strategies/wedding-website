@@ -469,6 +469,12 @@ export function planImport(rows: SheetRow[], existing: ExistingPerson[], eventKe
   const needed = ['household_id', ...(has('family_size') ? [] : ['first'])].filter((k) => rows.length && !has(k));
   if (needed.length) blockers.push(`The sheet has no ${needed.join(' or ')} column, so no row says who a guest is. The header row needs household_id, first and last, or family_size for a family listed by size, spelled as in the sheet template. Fix the header row, or copy your guests into the template.`);
   const skipped: number[] = [];
+  /**
+   * Rows that name a guest but would be skipped. A Google Sheet with a family's household_id cell merged across
+   * its rows downloads with the id on the first row only, and the rest of the family would quietly be left off.
+   */
+  const noHousehold: number[] = [];
+  const noFirst: { row: number; id: string }[] = [];
   const known = new Map(existing.map((p) => [p.id, p]));
   const full = (first: string, last: string) => [first, last].filter(Boolean).join(' ');
   const taken = new Set(existing.map((p) => p.id));
@@ -520,7 +526,9 @@ export function planImport(rows: SheetRow[], existing: ExistingPerson[], eventKe
     const hid = c.household_id ?? '';
     const size = Math.floor(Number(c.family_size) || 0);
     if (!hid || (!c.first && size <= 0)) {
-      skipped.push(r.row);
+      if (!hid && (c.first || c.person_id)) noHousehold.push(r.row);
+      else if (hid && c.person_id) noFirst.push({ row: r.row, id: c.person_id });
+      else skipped.push(r.row);
       continue;
     }
     if (mixed.has(hid)) continue;
@@ -628,6 +636,14 @@ export function planImport(rows: SheetRow[], existing: ExistingPerson[], eventKe
     h.rows.push(r);
     drafts.set(hid, h);
   }
+  if (noHousehold.length && !needed.length) {
+    const one = noHousehold.length === 1;
+    blockers.push(`${rowList(noHousehold)} ${one ? 'has a guest' : 'have guests'} but no household_id, so ${one ? 'that guest' : 'those guests'} would be left off the guest list. When a family’s household_id is typed only on its first row, or its cells are merged across the family’s rows, the rows under it come out empty. Fill the household_id down into every row of the family, then import again.`);
+  }
+  if (noFirst.length && !needed.length) {
+    const one = noFirst.length === 1;
+    blockers.push(`${rowList(noFirst.map((x) => x.row))} ${one ? `has the person_id ${noFirst[0].id}` : 'have a person_id'} but no first name, so ${one ? 'that person' : 'those people'} would be skipped. Put the first name back, or delete the ${one ? 'row' : 'rows'} to take ${one ? 'them' : 'those people'} off the guest list.`);
+  }
   if (skipped.length && !needed.length) {
     problems.unshift(`${rowList(skipped)} ${skipped.length === 1 ? 'needs' : 'need'} a household_id and a first name (or a family_size), so ${skipped.length === 1 ? 'it was' : 'they were'} skipped.`);
   }
@@ -699,7 +715,7 @@ export function planImport(rows: SheetRow[], existing: ExistingPerson[], eventKe
     const shown = differing.length > 8 ? [...differing.slice(0, 8), `There are ${differing.length - 8} more like that`] : differing;
     problems.push(`${shown.join('. ')}. The site uses the one on the earlier row and drops the other. If the later one is right, put it on the earlier row instead, then import again.`);
   }
-  if (twice.length) problems.push(`${twice.join('. ')}. Each row counts as a person, so ${twice.length === 1 ? 'that guest is' : 'each of them is'} counted twice. If it’s one person, delete the extra row. If they’re two people with the same name, nothing needs to change.`);
+  if (twice.length) problems.push(`${twice.join('. ')}. Each row counts as a person, so ${twice.length === 1 ? 'that guest is' : 'each of them is'} counted twice. If it’s one person, delete the extra row. If they’re two people with the same name, like a parent and child, make their names different, like Jr. on one of them, a middle initial or a nickname. Otherwise the household sees the same name twice when it replies and can’t tell which answer is whose.`);
   for (const h of households) h.dropped = (listedIn.get(h.id) ?? []).filter((p) => !claimed.has(p.id));
   // An id like 1-1 reads as a date to a spreadsheet, which changes it the next time the sheet is saved. Only a
   // household new to the guest list is named, because changing the id of one that has a link could cost it its reply.

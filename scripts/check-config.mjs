@@ -2,7 +2,9 @@
  * Stops the build when event.config.ts or a page's settings has a mistake, such as a misspelled
  * theme, a date that doesn't exist or a page for an event that isn't there. Without this, the
  * site would build and then show an error page to every guest. It also checks that wrangler.jsonc
- * gives this site its own database, so two sites in one Cloudflare account never share guests.
+ * gives this site its own database, so two sites in one Cloudflare account never share guests, and
+ * holds no password or livestream setting under "vars". It stops any build on Cloudflare Pages, Netlify
+ * or Vercel, which would publish the site's private files for anyone to read.
  *
  * Before a deploy, from your computer or from Cloudflare's GitHub deploys, it also stops when the
  * repository is public or GitHub can't say, and when the sample's made-up names and places are still
@@ -43,9 +45,10 @@ if (major < 22 || (major === 22 && (minor < 23 || (minor === 23 && patch < 4))) 
   console.error(`This site needs Node.js 22.23.4 or newer${major === 23 ? ' (in version 23, 23.6 or newer)' : ''}, and this terminal has Node.js ${process.versions.node}. Install Node.js 24, or the newest LTS version, from nodejs.org, then close this terminal, open a new one in the same folder and try again (START-HERE.md, step 8B).`);
   process.exit(1);
 }
-const { validateConfig, configWarnings, privateAddressLeft, privateAddressMessage, privatePlaceLeft, privatePlaceMessage, holdsStreetAddress, parseJsonc, readPageFor, readPageKeys, readPageTitle, pageSettings, pageSettingProblems, unquotedColonProblems, pageApostropheProblems, RESERVED_PAGES } = await import('../src/lib/validate.ts');
-const { configText, describeLeftovers, findSampleLeftovers, holdsSample, visibleText, SAMPLE_FLAG } = await import('./sample-check.mjs');
+const { validateConfig, configWarnings, privateAddressLeft, privateAddressMessage, privatePlaceLeft, privatePlaceMessage, privateNoteLeft, privateNoteMessage, holdsStreetAddress, parseJsonc, readPageFor, readPageKeys, readPageTitle, pageSettings, pageSettingProblems, unquotedColonProblems, pageApostropheProblems, RESERVED_PAGES } = await import('../src/lib/validate.ts');
+const { configText, describeLeftovers, findSampleLeftovers, holdsSample, ownContent, samplePage, visibleText, SAMPLE_FLAG, SAMPLE_PHOTO } = await import('./sample-check.mjs');
 const { uncommittedFiles } = await import('./site-name.mjs');
+const { deployWaivers } = await import('./waivers.mjs');
 
 /** The one branch Cloudflare's GitHub deploys publish. Every other branch, main included, is a draft. */
 const LIVE_BRANCH = 'live';
@@ -126,6 +129,17 @@ if (fromWrangler) {
   // Cloudflare's GitHub deploys and `npm run deploy` ran every other check before the build.
   if (ci || process.env.npm_lifecycle_event === 'deploy') process.exit(0);
   args.push('--deploy');
+}
+// Cloudflare Pages, Netlify and Vercel publish the whole build folder as plain files. Every page, the event's
+// details and the photos are built into the Worker's own files in dist/server, which only a Worker keeps
+// private, so a host like these would hand them to anyone, with no password and no deploy check.
+const staticHost = [['CF_PAGES', '1', 'Cloudflare Pages'], ['NETLIFY', 'true', 'Netlify'], ['VERCEL', '1', 'Vercel']].find(([k, v]) => process.env[k] === v)?.[2];
+if (staticHost) {
+  const how = staticHost === 'Cloudflare Pages'
+    ? 'Use Workers, never Pages. In the Cloudflare dashboard, open Workers & Pages, delete this Pages project, then connect your repository as a Worker, as START-HERE.md, step 8A-2 says.'
+    : `Delete the site on ${staticHost}, then publish it as a Cloudflare Worker, as START-HERE.md, step 8A-2 says.`;
+  console.error(`Nothing was built, because this build runs on ${staticHost}. It would publish the site's private files as plain files, with every page, the event's details and the photos, so anyone could open them without a password. This site runs only as a Cloudflare Worker, which keeps those files private. ${how}`);
+  process.exit(1);
 }
 const at = args.indexOf('--config');
 if (at !== -1 && !args[at + 1]) {
@@ -322,6 +336,19 @@ const demo = demoMode === 'true';
 // The site compares DEMO_MODE with the text "true", so an unquoted true would quietly run as a real site.
 if (demoMode !== undefined && demoMode !== 'true' && demoMode !== 'false') problems.push(`${file}: DEMO_MODE should be "false", in quotes, for your event (only the kit's demo uses "true"), not ${JSON.stringify(demoMode)}.`);
 if (dbName && dbName !== name) problems.push(`${file}: "database_name" (${dbName}) should match "name" (${name}), so this site keeps its own guest list.`);
+// The site reads its passwords and livestream link from what Cloudflare hands the Worker, where a plain variable
+// works the same as a Secret, so one written under "vars" goes live and no other check says a word. But that
+// file is in the repository, and Cloudflare shows a plain variable as text in the dashboard and in every build log.
+const SECRETS = ['GUEST_PASSWORD', 'ADMIN_PASSWORD', 'LIVESTREAM_LINK', 'LIVESTREAM_NOTE'];
+const varLists = [['', wrangler.vars], ...Object.entries(wrangler.env && typeof wrangler.env === 'object' ? wrangler.env : {}).map(([k, v]) => [` under "env", "${k}"`, v?.vars])];
+for (const [where, vars] of varLists) {
+  const found = Object.keys(vars && typeof vars === 'object' ? vars : {}).filter((k) => SECRETS.includes(k.toUpperCase()));
+  if (!found.length) continue;
+  const one = found.length === 1;
+  const names = found.join(' and ').replace(/ and (?=.* and )/g, ', ');
+  const passwords = found.some((k) => /PASSWORD/i.test(k));
+  problems.push(`${file}: "vars"${where} holds ${names}. Everything in ${file} is in your code on GitHub, and Cloudflare shows a value under "vars" as plain text in the dashboard and in every build log, so ${one ? 'it isn\'t' : 'they aren\'t'} secret there. Delete ${one ? 'that line' : 'those lines'} from ${file}, and ask your assistant to take ${one ? 'it' : 'them'} out of your Git history too, since older commits still hold ${one ? 'it' : 'them'}. Then add ${one ? 'it' : 'each one'} as a Secret: in the Cloudflare dashboard, open Workers & Pages, then your Worker, then Settings, Variables and Secrets (START-HERE.md, step 9).${passwords ? ' Pick a new password while you\'re there, since the old one may have been seen.' : ''}`);
+}
 
 // Cloudflare's GitHub deploys set WORKERS_CI, and `npm run deploy` passes --deploy.
 const ci = process.env.WORKERS_CI === '1';
@@ -329,15 +356,7 @@ const deploying = args.includes('--deploy') || ci;
 // A variable set under Cloudflare's Build variables stays set for every later build, and a forgotten one
 // keeps its check off without anyone noticing, so each one that is on is named before anything else. From a
 // computer each one is typed for one deploy, so it isn't repeated there.
-const WAIVERS = {
-  REPO_PRIVATE_CONFIRMED: 'the check that GitHub says the repository is private',
-  DEPLOY_OUTSIDE_MAIN: 'the checks that this folder is on main with every change committed',
-  DEPLOY_FROM_COMPUTER: `the check that the site doesn't publish from the ${LIVE_BRANCH} branch on Cloudflare`,
-  EXISTING_NAME_CONFIRMED: 'the check that no database or Worker in the Cloudflare account already has this site\'s name',
-  KEEP_SAMPLE_WORDS: 'the check for the sample\'s made-up names and places',
-  ALLOW_UNKNOWN_BRANCH: `the check that Cloudflare says the build is for the ${LIVE_BRANCH} branch`,
-  ALLOW_LIVE_NOT_ON_MAIN: `the check that the ${LIVE_BRANCH} branch holds only what main holds`,
-};
+const WAIVERS = deployWaivers(LIVE_BRANCH);
 // Typed in Command Prompt as set KEEP_SAMPLE_WORDS="Quillmere", or pasted with its quote marks into Cloudflare's
 // Build variables, the value keeps its quote marks, and a word with them never matches the sample's.
 const QUOTES = /^["'“”‘’]+|["'“”‘’]+$/g;
@@ -368,9 +387,10 @@ if (deploying) {
 // A home address left in event.config.ts next to privateAddress: true is never shown, so a build and a check
 // only warn while the hosts work on their copy. Publishing is the step that says the copy is ready, and the
 // address is then in the repository for good, so a deploy stops on it.
-// A street address typed as such an event's place is shown to its guests and committed the same way.
+// A street address typed as such an event's place or note, or spelled by a map link in the note, is shown to
+// its guests and committed the same way.
 if (deploying && !demo && Array.isArray(config?.events)) {
-  const said = [...config.events.filter(privatePlaceLeft).map(privatePlaceMessage), ...config.events.filter(privateAddressLeft).map(privateAddressMessage)];
+  const said = [...config.events.filter(privatePlaceLeft).map(privatePlaceMessage), ...config.events.filter(privateNoteLeft).map(privateNoteMessage), ...config.events.filter(privateAddressLeft).map(privateAddressMessage)];
   for (const message of said) {
     const at = warnings.indexOf(message);
     if (at !== -1) warnings.splice(at, 1);
@@ -413,6 +433,15 @@ if (deploying && !demo && Array.isArray(config?.events)) {
 // show that event to anyone who found its address. The site refuses at run time too (src/demo/seed.ts), and
 // this stops the build before anything is published. The kit's own previews build the untouched sample.
 if (demo && config && !holdsSample(config)) problems.push(`${file}: DEMO_MODE is "true", but event.config.ts holds your own event: the line "sample: true" is gone, or the names, events, dates or places differ from the kit's sample. Demo mode prints its passwords on the door for anyone, so it runs only on the kit's untouched sample. Set DEMO_MODE to "false" in ${file} for your own site.`);
+// Every page and photo shows next to those passwords too, so a page or photo of the hosts' own stops it as well.
+if (demo) {
+  const photosDir = join(root, 'content/photos');
+  const own = ownContent({
+    pages: Object.fromEntries(Object.entries(pageText).map(([f, text]) => [f, samplePage(text)])),
+    photos: existsSync(photosDir) ? readdirSync(photosDir) : [],
+  });
+  if (own.length) problems.push(`${file}: DEMO_MODE is "true", but content/ holds your own pages or photos: ${own.join(', ')}. Each page there without the line "sample: true", and each photo but the sample's ${SAMPLE_PHOTO}, would show next to the demo's published passwords, so demo mode runs only on the kit's untouched sample. Set DEMO_MODE to "false" in ${file} for your own site.`);
+}
 
 // The demo shows the sample and lives in the kit's own public repository on purpose.
 const notReady = [];

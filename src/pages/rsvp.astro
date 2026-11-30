@@ -18,7 +18,7 @@ import { theEvent } from '../components/event-title';
 import { phoneMatchesAlone } from '../lib/sheet';
 import { rsvpBy, site, clock, weekday, openRsvpEvent, longDate, shortDate } from '../lib/config';
 import { visibleFor, invitedTo } from '../lib/events';
-import { saveHouseholdReply, saveOpenReply, rsvpOpen, replyLines, accessDetail, accessNote, replyByPassed, nameIn, joinNames, clean, MAX, OPEN_REPLY_MAX, repliedNote, repliedValue, readReplied, lastOpenReplyFrom, keepsFor, nothingToAnswer, type HouseholdSave, type SentOpenReply } from '../lib/rsvp';
+import { saveHouseholdReply, saveOpenReply, rsvpOpen, replyLines, accessDetail, accessNote, replyByPassed, nameIn, joinNames, clean, MAX, OPEN_REPLY_MAX, repliedNote, repliedValue, readReplied, lastOpenReplyFrom, keepsFor, nothingToAnswer, partEmail, partPhone, type HouseholdSave, type SentOpenReply } from '../lib/rsvp';
 import { giveBackReplySave, openReplyTry, takeReplySave } from '../lib/auth';
 import { isDemo } from '../lib/env';
 import { readContact } from '../lib/contact';
@@ -441,12 +441,18 @@ const sentLines = lastSent && openRsvpEvent ? [
     ? joinNames([lastSent.adults || !lastSent.children ? `${lastSent.adults} ${lastSent.adults === 1 ? 'adult' : 'adults'}` : '', lastSent.children ? `${lastSent.children} ${lastSent.children === 1 ? 'child' : 'children'}` : ''].filter(Boolean))
     : `${lastSent.adults} ${lastSent.adults === 1 ? 'person' : 'people'}`} coming` : 'No'}`,
   `Name: ${lastSent.name}`,
-  lastSent.email && `Email: ${lastSent.email}`,
-  lastSent.phone && `Phone: ${lastSent.phone}`,
+  lastSent.email && `Email: ${partEmail(lastSent.email)}`,
+  lastSent.phone && `Phone: ${partPhone(lastSent.phone)}`,
   lastSent.access_note && 'Dietary or accessibility need: saved',
   lastSent.note && 'Your note: saved',
 ].filter((l): l is string => !!l) : [];
 const sentPrivate = !!(lastSent?.access_note || lastSent?.note);
+// What the summary leaves out, in case someone else uses this device. "Change this reply" fills the form with
+// the whole email and phone, because a changed reply needs them to replace this one, so the page says so
+// instead of promising they're hidden.
+const sentContact = !lastSent ? '' : lastSent.email && lastSent.phone ? 'your email and phone' : lastSent.email ? 'your email' : lastSent.phone ? 'your phone' : '';
+const sentLeftOut = [sentContact && `show only part of ${sentContact}`, sentPrivate && 'don’t show the need or the note again'].filter(Boolean);
+const sentHidden = sentLeftOut.length ? `In case someone else uses this device, we ${sentLeftOut.join(', and we ')} here.` : '';
 // What "Keep" on a changed reply carries forward: from the reply shown, or from the one a form sent back with a question still open used.
 const keepable = changing ? lastSent : keptFrom;
 // Without JavaScript nothing moves focus to the message above the form, so the tab's title is what a
@@ -484,7 +490,7 @@ const keepWhat = keepable ? joinNames([keepable.access_note ? 'dietary or access
           <div class="saved-reply">
             <h2 class="heading">Your reply</h2>
             <ul class="summary typed">{sentLines.map((l) => <li>{l}</li>)}</ul>
-            {sentPrivate && <p class="note">We don’t show the need or the note again here, in case someone else uses this device.</p>}
+            {sentHidden && <p class="note">{sentHidden}</p>}
           </div>
         )}
         {unsentLines.length > 0 && (
@@ -499,6 +505,8 @@ const keepWhat = keepable ? joinNames([keepable.access_note ? 'dietary or access
 
     {saved && (
       <div class="thanks center" id="thanks" tabindex="-1">
+        {/* Focus lands here after a save, so the first words a screen reader hears say the reply was saved. */}
+        {household && <p>{isDemo() ? 'Here is your reply.' : 'We have your reply.'}</p>}
         {household && coming === 1 && (
           <ul class="summary">{summaryLines.map((l) => <li><b>{l.title}:</b> {l.text}</li>)}</ul>
         )}
@@ -664,7 +672,7 @@ const keepWhat = keepable ? joinNames([keepable.access_note ? 'dietary or access
       <form method="post" class="form" novalidate data-once="Sending…">
         {limited && <p class="form-error" id="form-error" tabindex="-1" role="alert">{siteFull === 'soon' ? <>We’ve had a lot of replies in the last few minutes, more than we expected, so this one wasn’t saved. Please try again in a few minutes, or get in touch with {reach ? <HostContact reach={reach} /> : 'us'}.</>
           : siteFull === 'today' ? <>We’ve had more replies today than we expected, so this one wasn’t saved. Please try again tomorrow, or get in touch with {reach ? <HostContact reach={reach} /> : 'us'}.</>
-          : 'Too many new replies came from this connection or this sign-in today, so this one wasn’t saved. Please try again tomorrow.'}</p>}
+          : <>Too many new replies came from this connection or this sign-in today, so this one wasn’t saved. Please try again tomorrow, or get in touch with {reach ? <HostContact reach={reach} /> : 'us'}.</>}</p>}
         {missing.length > 0 && (
           <div class="form-error" id="form-error" tabindex="-1" role="alert" data-missing>
             <p>Almost there. Please add:</p>
@@ -683,10 +691,10 @@ const keepWhat = keepable ? joinNames([keepable.access_note ? 'dietary or access
           <div class="saved-reply">
             <h2 class="heading">{changing ? 'Your reply, ready to change' : 'What you sent'}</h2>
             <ul class="summary typed">{sentLines.map((l) => <li>{l}</li>)}</ul>
-            {sentPrivate && <p class="note">We don’t show the need or the note again here, in case someone else uses this device.</p>}
+            {sentHidden && <p class="note">{sentHidden}</p>}
             {changing
-              ? <p>Change anything below and send it again. To reply for someone else instead, <a href="/rsvp/">start with a blank form</a>.</p>
-              : <p><a href="/rsvp/?change=1">Change this reply</a> to fill in the form below with it.</p>}
+              ? <p>Change anything below and send it again.{sentContact && ` We filled in ${sentContact} in full, so your change replaces this reply.`} To reply for someone else instead, <a href="/rsvp/">start with a blank form</a>.</p>
+              : <p><a href="/rsvp/?change=1">Change this reply</a> to fill in the form below with it{sentContact && `, including ${sentContact.replace('your ', 'your whole ')}`}.</p>}
           </div>
         )}
         {openIntro && <p class="center">{openIntro}</p>}

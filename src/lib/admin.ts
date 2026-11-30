@@ -1072,6 +1072,35 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
   if (twins.length >= 3 && twins.length * 2 > newInvited) {
     blockers.push(`${twins.length} of the ${newInvited} households new to the guest list have the same name as a household that’s still invited and isn’t in this sheet, like households ${twins[0]}. Applying it would add each of them a second time, with its own link, and count them twice. That usually means a spreadsheet changed the ids, for example turning 001 into 1 or 1-1 into a date. Use the ids from your last import. Download the guest list sheet on the Guest list page to get them.`);
   }
+  // Two households in the sheet with one name, or with one email and a last name in common, are most often one
+  // family listed twice, as when both sides' lists are pasted together. Each would get a link and count. Only a
+  // pair with a household new to the list is named, because two already on it were seen at an earlier import.
+  // Grouped by name and by email first, because comparing every pair would take too long on a long guest list.
+  const inSheet = plan.households.filter((h) => h.status === 'invited').map((h) => ({
+    h, name: normName(h.name), email: normEmail(h.email ?? byId.get(h.id)?.email ?? ''), lasts: new Set(h.people.map((m) => normName(m.last)).filter(Boolean)),
+  }));
+  const pairs = new Map<string, [typeof inSheet[number], typeof inSheet[number]]>();
+  for (const by of ['name', 'email'] as const) {
+    const groups = new Map<string, typeof inSheet>();
+    for (const x of inSheet) if (x[by]) groups.set(x[by], [...(groups.get(x[by]) ?? []), x]);
+    // Dozens of households under one email, like the host's own, are a choice, not one family listed twice.
+    for (const group of [...groups.values()].filter((g) => g.length <= 12)) {
+      for (let i = 0; i < group.length; i++) {
+        for (let j = i + 1; j < group.length; j++) pairs.set(`${group[i].h.id}\u0000${group[j].h.id}`, [group[i], group[j]]);
+      }
+    }
+  }
+  const doubles: string[] = [];
+  for (const [a, b] of pairs.values()) {
+    if (byId.has(a.h.id) && byId.has(b.h.id)) continue;
+    const sameName = a.name === b.name;
+    const sameEmail = !!a.email && a.email === b.email && [...a.lasts].some((w) => b.lasts.has(w));
+    if (sameName || sameEmail) doubles.push(`Households ${a.h.id} (${a.h.name}) and ${b.h.id} (${b.h.name}) have ${sameName && sameEmail ? 'the same name and email' : sameName ? 'the same name' : 'the same email and last name'}.`);
+  }
+  if (doubles.length) {
+    const shown = doubles.length > 8 ? [...doubles.slice(0, 8), `There ${doubles.length - 8 === 1 ? 'is 1 more pair' : `are ${doubles.length - 8} more pairs`} like that.`] : doubles;
+    problems.push(`${doubles.length === 1 ? 'Two households' : 'Some households'} in this sheet may be one family listed twice. ${shown.join(' ')} If ${doubles.length === 1 ? 'they’re' : 'a pair is'} one household, give all its people one household_id. Otherwise each gets its own personal link, and both count.`);
+  }
   if (known.some((k) => k.status === 'invited' && !sheetIds.has(k.id) && !emptiedIds.has(k.id))) problems.push('Households not in this sheet are left as they are. Use Remove on the guest list to take one off.');
 
   // Everything the preview tells the host, in a fixed order. A choice made on the Apply form, like a new link
@@ -1085,7 +1114,13 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
     return k && [k.name, k.status, k.email, k.phone, k.grouping, k.headcount,
       (listedIn.get(h.id) ?? []).map((p) => [p.id, p.first, p.last, p.status, (p as Stored).is_child, (p as Stored).plus_ones, [...(invitedNow.get(p.id) ?? [])].sort()])];
   });
+  // The households outside the sheet are part of it too. The warning about a new household with the same name
+  // as one already invited is read from them, so an import from a second tab that adds that household meanwhile
+  // must send the host back to a preview that warns, not let this one add the family a second time.
+  const elsewhere = known.filter((k) => !sheetIds.has(k.id)).sort((a, b) => (a.id < b.id ? -1 : 1)).map((k) => [k.id, k.name, k.status, k.email, k.phone, k.grouping, k.headcount,
+    (listedIn.get(k.id) ?? []).map((p) => [p.id, p.first, p.last, p.status, [...(invitedNow.get(p.id) ?? [])].sort()])]);
   result.plan = (await sha256(JSON.stringify([
+    elsewhere,
     plan.households.map((h) => [h.id, h.name, h.status, h.email, h.phone, h.group, h.headcount,
       h.people.map((m) => [m.id, m.first, m.last, m.status, m.isChild, m.plusOnes, eventsOf(m)])]),
     stored, deletedMark, erasedMark, result.removedNames, result.addedNames, result.addedUninvited, result.addedPeople, result.moves, result.renames, result.householdRenames, result.toCounted, result.restarted, result.newFamily,
@@ -1289,13 +1324,22 @@ export async function removeHousehold(id: string, check?: Confirmation): Promise
  * day's count of the household's reply saves (takeReplySave in auth.ts), because
  * someone holding a forwarded link may have used them all up, and the family with the new link must be able to reply.
  */
-export async function newLink(householdId: string, origin: string, token = ''): Promise<string | null> {
+export async function newLink(householdId: string, origin: string, token = '', mark?: string): Promise<string | null> {
   if (await linksMade(token)) throw new LinksMadeAlready();
   const code = randomToken(16);
   const hash = await sha256(`link:${code}`);
   const d = db();
+  // With `mark`, from householdMark when the host was asked, the link is replaced only while it is still the one
+  // the question was about. Two hosts answering one "my link doesn't work" message would otherwise each send a
+  // link, and the first one sent would already be dead.
+  let held: { code_hash: string | null } | null = null;
+  if (mark !== undefined) {
+    held = await d.prepare("SELECT code_hash FROM households WHERE id = ? AND status = 'invited'").bind(householdId).first<{ code_hash: string | null }>();
+    if (!held) return null;
+    if ((await householdMark(householdId)) !== mark) throw new LinkChanged();
+  }
   const [res] = await d.batch([
-    d.prepare("UPDATE households SET code_hash = ?, opened_at = NULL, link_batch = NULL WHERE id = ? AND status = 'invited'").bind(hash, householdId),
+    d.prepare(`UPDATE households SET code_hash = ?, opened_at = NULL, link_batch = NULL WHERE id = ? AND status = 'invited'${held ? ' AND code_hash IS ?' : ''}`).bind(hash, householdId, ...(held ? [held.code_hash] : [])),
     replySavesReset(d, householdId, hash),
     newVersion(d),
     ...(token ? [useLinksToken(d, token)] : []),
@@ -1303,8 +1347,16 @@ export async function newLink(householdId: string, origin: string, token = ''): 
     if (await linksMade(token)) throw new LinksMadeAlready();
     throw err;
   });
+  if (!res.meta.changes && held && await d.prepare("SELECT 1 AS x FROM households WHERE id = ? AND status = 'invited'").bind(householdId).first()) throw new LinkChanged();
   return res.meta.changes ? `${origin}/invitation/${code}` : null;
 }
+/** Thrown when a household's link changed after the host was asked about a new one, so that link stays. */
+export class LinkChanged extends Error {}
+/**
+ * A short mark of a household's link as a question page showed it, so the answer can tell when the link changed
+ * since. Made from the link's fingerprint, never the link, so the page holds nothing that opens anything.
+ */
+export const linkSeen = async (codeHash: string | null) => (await sha256(`seen:${codeHash ?? ''}`)).slice(0, 12);
 
 /**
  * Each page that asks before making new links carries a one-time mark, saved with the first links it makes. A
@@ -1325,20 +1377,26 @@ export class LinksMadeAlready extends Error {}
  * With `unshown`, only the households whose links an Apply saved but never showed, because it stopped first.
  * Links already sent that nobody has opened yet are left alone then. `stopped` says the database stopped
  * answering partway: the links returned were saved, and any others may have been saved unseen.
+ * With `every`, every invited household gets a new link, opened or not, for a links file someone else saw.
+ * `seen` holds the linkSeen mark the question showed for each household, as `mark:id`. A household whose link
+ * changed since, like one a co-host just gave a new link and sent, keeps it.
  */
-export async function newLinksForUnopened(origin: string, opts: { preview?: boolean; unshown?: boolean; only?: string[]; token?: string } = {}) {
+export async function newLinksForUnopened(origin: string, opts: { preview?: boolean; unshown?: boolean; every?: boolean; only?: string[]; seen?: string[]; token?: string } = {}) {
   const d = db();
   // An invited household with no link at all is always offered, because an Apply that stopped before saving
   // its link leaves nothing anyone could have been sent.
   const only = opts.unshown ? ` AND link_batch IN (SELECT substr(key, ${UNSHOWN.length + 1}) FROM settings WHERE key LIKE '${UNSHOWN}%')` : '';
-  const { results } = await d.prepare(`SELECT id, name, email, phone, code_hash FROM households WHERE status = 'invited' AND (code_hash IS NULL OR opened_at IS NULL${only}) ORDER BY name`)
+  const unopened = opts.every ? '' : ` AND (code_hash IS NULL OR opened_at IS NULL${only})`;
+  const { results } = await d.prepare(`SELECT id, name, email, phone, code_hash FROM households WHERE status = 'invited'${unopened} ORDER BY name`)
     .all<{ id: string; name: string; email: string | null; phone: string | null; code_hash: string | null }>();
   const links: ImportResult['links'] = [];
   // Only the households the host was shown, so one added or given a link since keeps the link it has.
   const shown = opts.only ? new Set(opts.only) : null;
-  const chosen = shown ? results.filter((h) => shown.has(h.id)) : results;
+  const seenBefore = opts.seen ? new Map(opts.seen.map((x) => [x.slice(x.indexOf(':') + 1), x.slice(0, x.indexOf(':'))])) : null;
+  const marks = await Promise.all(results.map((h) => linkSeen(h.code_hash)));
+  const chosen = results.map((h, i) => ({ ...h, seen: marks[i] })).filter((h) => (!shown || shown.has(h.id)) && (!seenBefore || seenBefore.get(h.id) === h.seen));
   let skipped = shown ? shown.size - chosen.length : 0;
-  const households = chosen.map((h) => ({ id: h.id, name: h.name }));
+  const households = chosen.map((h) => ({ id: h.id, name: h.name, seen: h.seen }));
   if (opts.preview) return { households, links, skipped, stopped: false, already: false };
   if (await linksMade(opts.token ?? '')) return { households, links, skipped: 0, stopped: false, already: true };
   // Each part is saved with a mark of its own, because a save that runs out of time may still finish. A part
@@ -1354,7 +1412,7 @@ export async function newLinksForUnopened(origin: string, opts: { preview?: bool
         const code = randomToken(16);
         const hash = await sha256(`link:${code}`);
         return {
-          stmt: d.prepare("UPDATE households SET code_hash = ?, opened_at = NULL, link_batch = ? WHERE id = ? AND status = 'invited' AND (code_hash IS NULL OR opened_at IS NULL) AND code_hash IS ?").bind(hash, tag, h.id, h.code_hash),
+          stmt: d.prepare(`UPDATE households SET code_hash = ?, opened_at = NULL, link_batch = ? WHERE id = ? AND status = 'invited'${opts.every ? '' : ' AND (code_hash IS NULL OR opened_at IS NULL)'} AND code_hash IS ?`).bind(hash, tag, h.id, h.code_hash),
           reset: replySavesReset(d, h.id, hash),
           link: { id: h.id, name: h.name, email: h.email ?? '', phone: h.phone ?? '', url: `${origin}/invitation/${code}` },
         };

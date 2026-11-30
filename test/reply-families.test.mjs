@@ -141,7 +141,9 @@ test('a shared-password guest still sees their own reply after replies close', a
   const page = text((await render('rsvp', { path: '/rsvp/', session: guest(), cookie: note })).html);
   assert.match(page, /Replies are closed now/);
   assert.match(page, /Your reply .*Name: Robin Example/);
-  assert.match(page, /Email: robin@example\.com/);
+  // A family or office browser may pass to someone else before the sign-in ends, so the contact shows only in part.
+  assert.match(page, /Email: r…@example\.com/);
+  assert.doesNotMatch(page, /robin@example\.com/);
   assert.doesNotMatch(page, /Change this reply/);
 });
 

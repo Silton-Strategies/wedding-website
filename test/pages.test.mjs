@@ -106,6 +106,8 @@ test('a thank-you shows only right after a reply is really saved, not from the a
   assert.ok(flag, 'the save sets the thank-you flag');
   const thanks = await render('rsvp', { path: '/rsvp/?saved=1', session: household('H1'), cookie: flag });
   assert.match(thanks.html, /Thank you/);
+  // Focus moves into the thank-you block, so its first words say the reply was saved.
+  assert.match(thanks.html, /id="thanks" tabindex="-1">\s*(?:<!--.*?-->\s*)?<p[^>]*>We have your reply\.<\/p>/);
 
   // The shared-password thank-you needs the flag too, made for the same sign-in (shared-device-replies.test.mjs).
   const signIn = { ...guest, i: 'sign-in-one' };

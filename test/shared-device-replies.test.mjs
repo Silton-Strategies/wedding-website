@@ -1,9 +1,9 @@
 // Guards for replies on a device more than one person uses, and for a reply sent twice. A shared-password
-// guest's dietary or accessibility need and note never reach the next person on the same computer, a double
-// tap on Send ends on the thank-you page, a household told its reply changed sees which answers differ, a
-// household invited to nothing isn't thanked, and a household whose link ended is told why. Runs on this
-// site's own config with one public event open to replies (support/config-shapes.mjs). Each one fails if
-// the problem it guards against comes back.
+// guest's dietary or accessibility need and note never reach the next person on the same computer, their
+// email and phone show there only in part, a double tap on Send ends on the thank-you page, a household
+// told its reply changed sees which answers differ, a household invited to nothing isn't thanked, and a
+// household whose link ended is told why. Runs on this site's own config with one public event open to
+// replies (support/config-shapes.mjs). Each one fails if the problem it guards against comes back.
 import { useConfigShape } from './support/config-fixture.mjs';
 import './support/astro-hooks.mjs';
 import { test } from 'node:test';
@@ -206,4 +206,12 @@ test('an open question keeps its bar in high contrast mode, and a real site load
   // A plain <style> in a component is bundled into every page that uses it, banner shown or not.
   assert.doesNotMatch(banner, /<style>/);
   assert.match(banner, /\{on && \([\s\S]*<style is:inline>/);
+});
+
+test('a shared-password reply shown again names only part of the email and phone', async () => {
+  const { partEmail, partPhone } = await import('../src/lib/rsvp.ts');
+  assert.equal(partEmail('pat.lee@example.com'), 'p…@example.com');
+  assert.equal(partPhone('(555) 555-0100'), 'ending in 0100');
+  assert.equal(partPhone('+44 20 7946 0018'), 'ending in 0018');
+  assert.equal(partPhone('12'), 'saved');
 });

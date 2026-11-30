@@ -14,6 +14,25 @@ export const clean = (v: FormDataEntryValue | null, max = 500) => String(v ?? ''
 export const MAX = { name: 120, guestName: 80, email: 200, phone: 40, text: 1000 } as const;
 const count = (v: FormDataEntryValue | null) => Math.max(0, Math.floor(Number(v) || 0));
 /** A count as people type it: 2, or 2.0 from a number box. A fraction, a minus sign or a word isn't one. */
+/**
+ * A guest's name is typed in one box, so it is kept whole under first, as typed. Splitting it at a space
+ * would put a family name written first, or a two-word first name, in the wrong column of the caterer's list.
+ */
+const guestName = (v: FormDataEntryValue | null) => clean(v, MAX.guestName).replace(/\s+/g, ' ');
+/** A guest saved with the name split into first and last reads the same as one saved whole. */
+const fullName = (p: { first: string; last: string }) => [p.first, p.last].filter(Boolean).join(' ');
+/**
+ * Part of an email or phone, enough for a guest to recognize their own. A shared-password sign-in lasts until
+ * after the events, so a family or office browser can show a reply to whoever uses it next.
+ */
+export const partEmail = (email: string) => {
+  const at = email.lastIndexOf('@');
+  return at > 0 ? `${email.slice(0, 1)}…${email.slice(at)}` : '…';
+};
+export const partPhone = (phone: string) => {
+  const digits = phone.replace(/\D/g, '');
+  return digits.length >= 7 ? `ending in ${digits.slice(-4)}` : digits.length > 2 ? `ending in ${digits.slice(-2)}` : 'saved';
+};
 export const wholeNumber = (v: string) => /^\d+(\.0*)?$/.test(v.trim());
 /** The most people one shared-password reply may count, adults and children together. */
 export const OPEN_REPLY_MAX = 20;
@@ -281,9 +300,8 @@ export async function saveHouseholdReply(
     for (const p of listed) {
       for (let n = 1; n <= p.plus_ones; n++) {
         if (!bringing.get(`${p.id}:${n}`)) continue;
-        const [first, ...rest] = clean(form.get(`plus:${p.id}:${n}`), MAX.guestName).split(/\s+/);
         const id = `${p.id}-g${n}`;
-        guests.push({ ...p, id, first: first ?? '', last: rest.join(' '), is_child: 0, plus_one_of: p.id, plus_ones: 0 });
+        guests.push({ ...p, id, first: guestName(form.get(`plus:${p.id}:${n}`)), last: '', is_child: 0, plus_one_of: p.id, plus_ones: 0 });
         for (const a of answers.filter((x) => x.person === p.id && x.attending)) replies.push({ person_id: id, event: a.event, attending: a.attending });
       }
     }
@@ -311,9 +329,7 @@ export async function saveHouseholdReply(
     for (let n = 1; n <= p.plus_ones; n++) {
       const id = `${p.id}-g${n}`;
       if (!bringing.get(`${p.id}:${n}`) || taken.has(id)) continue;
-      const name = clean(form.get(`plus:${p.id}:${n}`), MAX.guestName);
-      const [first, ...rest] = name ? name.split(/\s+/) : [''];
-      guests.push({ id, host: p.id, n, first, last: rest.join(' ') });
+      guests.push({ id, host: p.id, n, first: guestName(form.get(`plus:${p.id}:${n}`)), last: '' });
       for (const a of answers.filter((x) => x.person === p.id && x.attending)) answers.push({ person: id, event: a.event, attending: a.attending });
     }
   }
@@ -332,7 +348,7 @@ export async function saveHouseholdReply(
     if (saved.filter((x) => !x.plus_one_of).length !== ids.size || !saved.every((x) => x.plus_one_of || ids.has(x.id))) return false;
     const kept = saved.filter((x) => x.plus_one_of && ids.has(x.plus_one_of) && !declining.includes(x.plus_one_of));
     const sameGuests = kept.length === guests.length
-      && guests.every((g) => kept.some((x) => x.id === g.id && x.first === g.first && x.last === g.last));
+      && guests.every((g) => kept.some((x) => x.id === g.id && fullName(x) === g.first));
     const answered = new Set([...ids, ...saved.filter((x) => x.plus_one_of && ids.has(x.plus_one_of)).map((x) => x.id)]);
     const stored = replies.filter((r) => answered.has(r.person_id));
     const sameAnswers = stored.length === answers.length

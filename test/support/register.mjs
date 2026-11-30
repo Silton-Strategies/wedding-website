@@ -1,12 +1,13 @@
 import { registerHooks } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { DEPLOY_CHECK_VARIABLE } from '../../scripts/waivers.mjs';
 
 // Cloudflare's build sets these, and hosts may set the deploy checks' own variables there too, so a build
 // command like `npm run build && npm test` hands them to every test. A check or build a test starts would
 // then run Cloudflare's deploy checks in a throwaway folder and stop. Tests that need one set it themselves.
 // Cloudflare's own variables go too, an account token among them, so no test can reach a real account.
 for (const k of Object.keys(process.env)) {
-  if (/^(WORKERS_CI|WRANGLER_|REPO_PRIVATE_CONFIRMED$|DEPLOY_OUTSIDE_MAIN$|KEEP_SAMPLE_WORDS$|ALLOW_UNKNOWN_BRANCH$|ALLOW_LIVE_NOT_ON_MAIN$|CLOUDFLARE_)/.test(k)) delete process.env[k];
+  if (DEPLOY_CHECK_VARIABLE.test(k)) delete process.env[k];
 }
 // Git Bash on Windows sets MSYSTEM, and the deploy check then words its ways past for Git Bash. The tests
 // read the Command Prompt wording unless they set MSYSTEM themselves, whichever terminal runs them.
@@ -21,8 +22,10 @@ process.env.GIT_CONFIG_GLOBAL = fileURLToPath(new URL('./no-git-settings.gitconf
 process.env.GIT_CONFIG_NOSYSTEM = '1';
 
 // Hosts deploy in the weeks after their reply-by date and after the event too, so the kit's own CI runs
-// every test with the clock moved to those days (test/host-copy.test.mjs). TEST_NOW starts the clock at
+// the tests with the clock moved to those days (test/host-copy.test.mjs). TEST_NOW starts the clock at
 // that moment and it keeps ticking from there, so code that times something still sees time pass.
+// It moves the clock of the tests and of the test database only. Those runs don't build the site, so the
+// built Worker's own test skips, and a Worker started in Wrangler's runtime would keep the real clock anyway.
 // Tests that pin their own time still replace Date.now as before.
 if (process.env.TEST_NOW) {
   const start = Date.parse(process.env.TEST_NOW);

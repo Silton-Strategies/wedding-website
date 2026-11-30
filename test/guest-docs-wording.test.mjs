@@ -26,7 +26,7 @@ test('AGENTS.md says the admin sign-in page doesn’t name the broken password r
 
 test('the guides warn that their example guest passwords are refused', { skip: KIT_ONLY }, () => {
   assert.match(read('guides/01-setup.md'), /`blue kite orchard sunday`, but not those exact words, because the site refuses the guides' examples/);
-  assert.match(read('guides/01-setup.md'), /isn't set, or it's one of the kit's sample passwords: the value in `\.dev\.vars\.example`, or an example from the guides/);
+  assert.match(read('guides/01-setup.md'), /or `GUEST_PASSWORD` is one of the kit's sample passwords: the value in `\.dev\.vars\.example`, or an example from the guides/);
   assert.match(read('guides/03-invitation-links.md'), /password `maple river lantern`\. Pick your own words, because the site refuses the guides' example passwords/);
 });
 

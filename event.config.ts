@@ -42,7 +42,10 @@ export default {
       label: 'Saturday afternoon',
       // The sample dates were picked without checking every faith's calendar. This one is expected to fall
       // in Pitru Paksha, the fortnight for honoring ancestors when many Hindu families don't hold weddings,
-      // so a family that keeps it would check a panchang (Hindu calendar). Check your dates against other
+      // and in Chaturmas, the months many Hindu families, above all in North India, keep free of weddings,
+      // so a family that keeps them would check a panchang (Hindu calendar). It falls in Vassa too, the
+      // rains retreat, when many Theravada Buddhist families don't hold weddings. It is also a Saturday, so
+      // a Jewish ceremony would start after nightfall (guide 6). Check your dates against other
       // faiths' days, like weeks when some families don't hold weddings, with the interfaith calendar
       // guide 6 points to ("Your events").
       date: '2027-09-18',
@@ -60,8 +63,10 @@ export default {
       // Guests invited to the ceremony alone leave as the reception begins. That reads best when the
       // reception is somewhere else or hours later. Here it follows at the same venue, and in many US
       // families those guests would feel sent away. There, invite them to both, or keep ceremony-only
-      // invitations to a courtesy few, like coworkers. In the UK and many other places, separate day and
-      // evening guest lists are usual.
+      // invitations to a courtesy few, like coworkers. Ceremony-only invitations fit best where a whole
+      // congregation is welcome at the service. In the UK, the usual split is the other way round: day
+      // guests come to everything, and evening guests come only to the reception. For that, give evening
+      // guests a Y for the reception alone in the guest list, as the demo's household D08 has.
       note: 'Outdoors in the garden, with chairs for everyone. Please arrive 15 minutes early to find a seat.',
     },
     {

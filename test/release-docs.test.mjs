@@ -161,3 +161,103 @@ test('the wedding sample\'s notes name gift customs besides a registry, and spel
   assert.match(registry, /money dance/);
   assert.match(flat(variant('wedding', 'content/pages/ceremony-guide.md')), /pyebaek \(the Korean family bow, also spelled paebaek\)/);
 });
+
+test('a Path B site moving to Path A keeps its name and database, and 8A-1 sends it there instead of to a new name', { skip: KIT_ONLY }, () => {
+  // Following 8A as written gives a live site a new, empty database and a new name, and every link already sent stops working.
+  const guide = read('guides/01-setup.md');
+  assert.match(guide, /\n## Switching from Path B to Path A\n/);
+  const move = flat(guide.split('## Switching from Path B to Path A')[1].split('\n## ')[0]);
+  assert.match(move, /same `name`, `database_name` and `database_id` your computer deploys with, and change none of them/);
+  assert.match(move, /your site's Worker, then \*\*Settings\*\*, \*\*Build\*\* \(it may say \*\*Builds\*\*\)\. Select \*\*Connect\*\*/);
+  assert.match(move, /Don't use \*\*Create application\*\*/);
+  assert.match(move, /set the production branch to `live`/);
+  // Cloudflare publishes live only once it builds from live, so the branch comes after the setting, as the 1.0.1 steps do.
+  assert.ok(move.indexOf('set the production branch to `live`') < move.indexOf('make a branch named `live` from main'), 'the production branch is set before live is made');
+  const start = read('START-HERE.md');
+  const make = flat(start.slice(start.indexOf('### 8A-1.'), start.indexOf('### 8A-2.')));
+  assert.match(make, /belongs to another site in your account, unless it is this same site's own database from Path B/);
+  assert.match(make, /\(guides\/01-setup\.md#switching-from-path-b-to-path-a\)/);
+  assert.match(flat(start), /It also lets you switch to Path A later \(\[guide 1\]\(guides\/01-setup\.md#switching-from-path-b-to-path-a\)\)/);
+  assert.match(flat(read('AGENTS.md')), /To move a Path B site to Workers Builds \(Path A\), keep all three/);
+});
+
+test('assistants are told the kit\'s own wording in src is pinned by its tests, so they keep to themes and styles', { skip: KIT_ONLY }, () => {
+  // A reworded sign-in sentence fails the tests that every publish runs, so the site can't be published until it's undone.
+  const agents = flat(read('AGENTS.md'));
+  assert.match(agents, /\*\*The site's own wording and markup in `src\/` are covered by the kit's tests\.\*\*/);
+  assert.match(agents, /nothing can be published until the change is undone/);
+  assert.match(agents, /the next update from the kit copies `test\/` whole/);
+  assert.match(agents, /the look in `src\/themes\/` and `src\/styles\/global\.css`/);
+  assert.match(flat(read('START-HERE.md')), /The sentences and buttons the kit itself shows, like those on the sign-in page and the RSVP form, are fixed: the kit's tests check them, and changing one stops every publish/);
+  // The sign-in door's help sentence, the example the docs give, really is one the tests check.
+  assert.match(read('test/help-page.test.mjs'), /Lost your personal link\?/);
+});
+
+test('START-HERE and AGENTS.md say to use Workers, never Pages', { skip: KIT_ONLY }, () => {
+  const start = read('START-HERE.md');
+  const connect = flat(start.slice(start.indexOf('### 8A-2.'), start.indexOf('### 8A-3.')));
+  assert.match(connect, /Use Workers, never Pages\./);
+  assert.match(flat(read('AGENTS.md')), /- Use Workers, never Pages\./);
+});
+
+test('START-HERE\'s Path B publish is split into the normal publish and a list of stops', { skip: KIT_ONLY }, () => {
+  const start = read('START-HERE.md');
+  const pathB = start.slice(start.indexOf('## Step 8, Path B.'), start.indexOf('**You\'ll see:** The first `npm run deploy`'));
+  assert.match(pathB, /\*\*Normal publish\.\*\*/);
+  assert.match(pathB, /\*\*If the deploy stops\.\*\*/);
+  const stops = pathB.split('**If the deploy stops.**')[1];
+  for (const stop of ['behind or ahead of main', 'public, or GitHub can\'t say', 'has a `live` branch', 'Git won\'t open this folder']) {
+    assert.match(stops, new RegExp(`\\n   - [^\\n]*${stop.replace(/[.*+?^${}()|[\]\\`]/g, '\\$&')}`), stop);
+  }
+  // No paragraph of the publish part is a wall of text again.
+  const publish = pathB.slice(pathB.indexOf('`npm ci` downloads the exact tools'));
+  for (const para of publish.split(/\n\s*\n/)) assert.ok(para.length < 1200, `a paragraph of ${para.length} characters: ${para.slice(0, 80)}`);
+});
+
+test('guide 1 says guests with only the guest password have no way in during a flood, and what the hosts can do', { skip: KIT_ONLY }, () => {
+  const closed = flat(read('guides/01-setup.md')).split('**A stranger can keep the guest password closed.**')[1]?.split(' - **')[0] ?? '';
+  assert.match(closed, /Guests who were given only the guest password, .* have no other way in while it lasts/);
+  assert.match(closed, /send a personal link to every household you can/);
+  assert.match(closed, /Put a way to reach you, like an email address or phone number, in the bulletin, card or message that carries the guest password/);
+});
+
+test('the docs say a site can run on personal links alone, with GUEST_PASSWORD unset', { skip: KIT_ONLY }, () => {
+  const start = read('START-HERE.md');
+  const step9 = flat(start.slice(start.indexOf('## Step 9.'), start.indexOf('## Step 10.')));
+  assert.match(step9, /\*\*Personal links only, if you like\.\*\* The guest password is optional\./);
+  assert.match(step9, /set only `ADMIN_PASSWORD` and leave `GUEST_PASSWORD` out/);
+  const step13 = flat(start.slice(start.indexOf('## Step 13.'), start.indexOf('## You did it')));
+  assert.match(step13, /leave the guest password unset and send only personal links/);
+  assert.match(flat(read('guides/01-setup.md')), /The guest password is optional\. A site where every household gets a personal link can leave `GUEST_PASSWORD` unset/);
+});
+
+test('guide 6 names the Hindu and Buddhist seasons without weddings', { skip: KIT_ONLY }, () => {
+  const events = flat(read('guides/06-rsvp-and-events.md')).split('## Your events')[1];
+  for (const season of ['Pitru Paksha', 'Chaturmas', 'Kharmas', 'Vassa']) assert.ok(events.includes(season), season);
+});
+
+test('the maintainers release in an order they can follow, with the previews last', { skip: KIT_ONLY }, () => {
+  const text = flat(read('CONTRIBUTING.md'));
+  const steps = text.split('**Release steps, in this order.**')[1]?.split('### How the two kits are made')[0] ?? '';
+  const order = ['**Open the release\'s pull request into `main`,**', '**Run the Cloudflare canary**', '**Merge the pull request**', '**Tag that commit and publish the Release.**', '**Publish the previews last,**'];
+  const at = order.map((s) => steps.indexOf(s));
+  assert.ok(at.every((i) => i >= 0), `every step is there: ${at}`);
+  for (let i = 1; i < at.length; i++) assert.ok(at[i - 1] < at[i], `${order[i - 1]} comes before ${order[i]}`);
+  assert.match(steps, /publish it only once that commit's checks have all passed/);
+  const previews = text.split('### The static previews')[1];
+  assert.match(previews, /from a commit that is already on GitHub's `main` and whose \*\*Check\*\* run finished with every job passed/);
+  // A tag ruleset that restricted creations would stop the owner tagging a release at all.
+  assert.match(text, /Leave \*\*Restrict creations\*\* unchecked/);
+});
+
+test('the wedding sample\'s notes get the UK evening custom right, and name the other seasons and Shabbat on its date', { skip: workspace }, () => {
+  // Comments run across lines, so the // that starts each one is read as a space.
+  const wedding = flat(variant('wedding', 'event.config.ts').replace(/\n\s*\/\/ ?/g, ' '));
+  assert.doesNotMatch(wedding, /separate day and evening guest lists are usual/);
+  assert.match(wedding, /day guests come to everything, and evening guests come only to the reception/);
+  assert.match(wedding, /Chaturmas/);
+  assert.match(wedding, /Vassa/);
+  assert.match(wedding, /It is also a Saturday, so a Jewish ceremony would start after nightfall \(guide 6\)/);
+  // That is the date the note is about.
+  assert.equal(new Date('2027-09-18T12:00:00Z').getUTCDay(), 6);
+});

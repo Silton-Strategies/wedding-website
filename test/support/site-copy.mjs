@@ -3,6 +3,7 @@
 import { cpSync, existsSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { DEPLOY_CHECK_VARIABLE } from '../../scripts/waivers.mjs';
 
 export const siteRoot = fileURLToPath(new URL('../../', import.meta.url));
 const skip = new Set(['node_modules', 'dist', '.astro', '.wrangler', '.git', '.dev.vars']);
@@ -27,6 +28,6 @@ export function copySite(dest) {
 
 /** Environment for a child process with Cloudflare's, npm's and the deploy checks' own variables left out. */
 export function cleanEnv(more = {}) {
-  const keep = Object.entries(process.env).filter(([k]) => !/^(WORKERS_CI|WRANGLER_|NODE_OPTIONS$|NODE_TEST_CONTEXT$|npm_|REPO_PRIVATE_CONFIRMED|DEPLOY_OUTSIDE_MAIN|KEEP_SAMPLE_WORDS|ALLOW_UNKNOWN_BRANCH|ALLOW_LIVE_NOT_ON_MAIN|CLOUDFLARE_|GITHUB_|MSYSTEM$)|proxy/i.test(k));
+  const keep = Object.entries(process.env).filter(([k]) => !DEPLOY_CHECK_VARIABLE.test(k) && !/^(NODE_OPTIONS$|NODE_TEST_CONTEXT$|npm_|GITHUB_|MSYSTEM$)|proxy/i.test(k));
   return { ...Object.fromEntries(keep), ...more };
 }

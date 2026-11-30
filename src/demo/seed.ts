@@ -5,22 +5,36 @@
  */
 import guests from './guests.csv?raw';
 import config from '../../event.config';
-import { holdsSample } from '../../scripts/sample-check.mjs';
+import { holdsSample, ownContent, SAMPLE_PHOTO } from '../../scripts/sample-check.mjs';
 import { db, getSetting, setSetting, SiteSetupError } from '../lib/db';
 import { openRsvpEvent, site } from '../lib/config';
 import { importGuests, parseCsv } from '../lib/admin';
 import { CONTACT_KEY } from '../lib/contact';
 
+// The pages and photos the site shows, read the same way src/lib/pages.ts and src/pages/photos/[name].ts read
+// them, so these are the very files a demo would serve.
+const pageFiles = import.meta.glob<{ frontmatter?: { sample?: unknown } }>('../../content/pages/*.md', { eager: true });
+const photoFiles = import.meta.glob<string>('../../content/photos/*.{jpg,jpeg,png,webp,avif,gif,JPG,JPEG,PNG,WEBP,AVIF,GIF}', { eager: true, query: '?inline', import: 'default' });
+const siteContent = {
+  pages: Object.fromEntries(Object.entries(pageFiles).map(([path, mod]) => [`content/pages/${path.split('/').pop()}`, mod?.frontmatter?.sample === true])),
+  photos: Object.keys(photoFiles).map((path) => path.split('/').pop() ?? ''),
+};
+
 /**
  * Demo mode prints its passwords on the door for anyone, so it runs only on the kit's own sample. On a copy
  * that holds the hosts' own event, anyone who found the demo's address could read the real names, dates,
  * places, pages and photos. It runs only where event.config.ts is still the sample exactly, with the line
- * "sample: true" and the sample's own names, events, dates and places (holdsSample).
+ * "sample: true" and the sample's own names, events, dates and places (holdsSample), every page has that
+ * line too, and content/photos holds only the sample's photo.
  */
-export function demoRefusal(c: { sample?: boolean } = config): SiteSetupError | null {
-  if (holdsSample(c)) return null;
-  return new SiteSetupError('DEMO_MODE is "true", but event.config.ts holds your own event: the line "sample: true" is gone, or the names, events, dates or places differ from the kit\'s sample. Demo mode prints its passwords on the door for anyone, so it runs only on the kit\'s untouched sample. Set DEMO_MODE to "false" to try your own site.',
-    'This demo holds a real event, so it stopped before showing anything.');
+export function demoRefusal(c: { sample?: boolean } = config, content: { pages?: Record<string, boolean>; photos?: string[] } = siteContent): SiteSetupError | null {
+  const visitors = 'This demo holds a real event, so it stopped before showing anything.';
+  if (!holdsSample(c)) {
+    return new SiteSetupError('DEMO_MODE is "true", but event.config.ts holds your own event: the line "sample: true" is gone, or the names, events, dates or places differ from the kit\'s sample. Demo mode prints its passwords on the door for anyone, so it runs only on the kit\'s untouched sample. Set DEMO_MODE to "false" to try your own site.', visitors);
+  }
+  const own = ownContent(content);
+  if (!own.length) return null;
+  return new SiteSetupError(`DEMO_MODE is "true", but content/ holds your own pages or photos: ${own.join(', ')}. Each page there without the line "sample: true", and each photo but the sample's ${SAMPLE_PHOTO}, would show next to the demo's published passwords. Demo mode runs only on the kit's untouched sample. Set DEMO_MODE to "false" to try your own site.`, visitors);
 }
 
 /** The demo's personal links are fixed and printed in the demo banner, so anyone can open them. */

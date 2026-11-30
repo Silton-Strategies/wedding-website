@@ -58,3 +58,15 @@ test('the page keeps room above a field for the header as tall as it really is, 
   // Sign out stays at the 15px small print guides/05-accessibility.md promises.
   assert.match(header, /\.out \.link \{[^}]*font-size: max\(\.875em, \.9375rem\);/);
 });
+
+// A host who pastes a bare hotel or registry address into a page gets one long word, and a table with many
+// columns is wider than a phone. Either one made the whole page scroll sideways.
+test('a page’s long web address breaks to fit, and a wide table or code block scrolls in its own box', () => {
+  const css = source('styles/global.css');
+  assert.match(css, /\.prose \{[^}]*overflow-wrap: anywhere;/);
+  assert.match(css, /\.prose > \* \{ min-width: 0; \}/);
+  assert.match(css, /\.prose table \{[^}]*display: block;[^}]*max-width: 100%;[^}]*overflow-x: auto;/);
+  assert.match(css, /\.prose pre \{ overflow-x: auto; \}/);
+  // Markdown pages are the only place host-written text is shown at length, and they sit in .prose.
+  assert.match(source('pages/[page].astro'), /<div class="prose"><Content \/><\/div>/);
+});

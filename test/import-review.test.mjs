@@ -309,7 +309,7 @@ test('after Apply and after New link, focus goes to the result, and the new link
   assert.match(applied.html, /id="import-result" tabindex="-1"/);
   // The page's script focuses the first of these that the page shows.
   const source = readFileSync(new URL('../src/pages/admin/guest-list.astro', import.meta.url), 'utf8');
-  assert.match(source, /\['import-preview', 'import-result', 'single-link', 'unopened-check', 'unopened-result', 'link-check', 'remove-check', 'erase-check', 'person-check', 'page-message'\]\.map\(\(id\) => document\.getElementById\(id\)\)\.find\(Boolean\)\)\?\.focus\(\)/);
+  assert.match(source, /\['import-preview', 'import-result', 'single-link', 'unopened-check', 'every-check', 'unopened-result', 'link-check', 'remove-check', 'erase-check', 'person-check', 'page-message'\]\.map\(\(id\) => document\.getElementById\(id\)\)\.find\(Boolean\)\)\?\.focus\(\)/);
 });
 
 test('a page of many new links puts them in one box to copy and leaves out the household list', async () => {

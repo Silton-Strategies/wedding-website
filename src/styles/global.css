@@ -76,12 +76,17 @@ b, strong { font-weight: var(--text-strong); }
 }
 
 /* Markdown pages: comfortable reading, with images that fit the screen. */
-.prose { display: grid; gap: var(--space-3); }
+/* A long web address pasted on its own line breaks to fit, and a wide table or block of code scrolls inside
+   its own box, so the page itself never scrolls sideways on a phone. */
+.prose { display: grid; gap: var(--space-3); overflow-wrap: anywhere; }
+.prose > * { min-width: 0; }
 .prose h2 { font-size: var(--heading-size); margin-top: var(--space-4); }
 .prose h3 { font-size: 1.25em; margin-top: var(--space-3); font-family: var(--font-display); color: var(--title); }
 .prose ul, .prose ol { margin: 0; padding-left: 1.3em; display: grid; gap: var(--space-2); }
 .prose img { width: 100%; height: auto; border-radius: var(--radius); }
 .prose blockquote { margin: 0; padding-left: var(--space-3); border-left: 3px solid var(--ornament); font-style: italic; }
 .prose hr { width: 4.5rem; height: 2px; border: 0; background: var(--ornament); margin: var(--space-4) auto; }
-.prose table { border-collapse: collapse; width: 100%; }
+.prose table { border-collapse: collapse; display: block; max-width: 100%; overflow-x: auto; }
+.prose th, .prose td, .prose pre { overflow-wrap: normal; }
+.prose pre { overflow-x: auto; }
 .prose th, .prose td { text-align: left; padding: .4rem .5rem; border-bottom: 1px solid color-mix(in srgb, var(--ornament) 50%, transparent); }

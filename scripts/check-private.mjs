@@ -106,6 +106,14 @@ try {
   gitListed = false;
 }
 const inGit = new Set(listed);
+// Only a file a commit is about to hold, or already holds, is in the repository. A new file Git hasn't been
+// told about is only in this folder so far.
+let tracked = new Set();
+try {
+  tracked = new Set(execFileSync('git', ['ls-files', '-z', '--cached'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 * 1024 * 1024 }).split('\0').filter(Boolean));
+} catch {
+  // Without Git, nothing is in a repository yet.
+}
 // Files a computer adds by itself, like a Mac's folder settings, which hold no words anyone typed.
 const systemFile = /(^|\/)(\.DS_Store|\._[^/]*|Thumbs\.db|desktop\.ini)$/i;
 const onDisk = [];
@@ -113,7 +121,7 @@ for (const dir of BUILT) walk(dir, (p) => onDisk.push(p.split(sep).join('/')));
 if (existsSync('event.config.ts')) onDisk.push('event.config.ts');
 const files = [...new Set([...listed, ...onDisk])].filter((f) => !systemFile.test(f));
 /** How a host gets a file out: from the repository, or, for one Git leaves out, from the folders the site is built from. */
-const takeOut = (f) => (inGit.has(f) ? 'Delete it from the repository.' : `Move it out of the ${f.split('/')[0]}/ folder, which the site is built from.`);
+const takeOut = (f) => (tracked.has(f) ? 'Delete it from the repository.' : inGit.has(f) ? 'Delete it, or move it out of this folder, so it never goes into the repository.' : `Move it out of the ${f.split('/')[0]}/ folder, which the site is built from.`);
 
 // 2. A guest list belongs in the admin page's import, never in the repository. The made-up demo guests in
 // src/demo/guests.csv are the one exception. A document, a slide deck, a saved email or contact card, a zip
@@ -158,7 +166,14 @@ const keyNextTo = (text) => [...text.matchAll(keyName)].some((m) => {
   const near = text.slice(m.index + m[0].length).split('\n').slice(0, 4).join('\n');
   return /(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{40,}={0,2}(?![A-Za-z0-9_-])/.test(near) || /^["'`]?[ \t]*[,|\t│┃:=][ \t]*["'`]?[A-Za-z0-9_+/=-]{16,}/.test(near);
 });
-const sqlDump = (text) => /^INSERT INTO\b/im.test(text) || dumpRow.test(text) || keyNextTo(text);
+// The key is 32 random bytes, written as 43 letters, digits, - and _. Copied out alone, as a query for the
+// settings table's value prints it or as a file holding nothing else, it has no name next to it, so it counts
+// when a file holds nothing but it, or when it sits under a column or key named value.
+const KEY_VALUE = /(?<![A-Za-z0-9_+/=-])[A-Za-z0-9_-]{43}(?![A-Za-z0-9_+/=-])/;
+const valueName = /(?<![A-Za-z0-9_])value(?![A-Za-z0-9_])/gi;
+const keyValueAlone = (text) => new RegExp(`^["'\`]?${KEY_VALUE.source}["'\`]?$`).test(text.trim())
+  || [...text.matchAll(valueName)].some((m) => KEY_VALUE.test(text.slice(m.index + m[0].length).split('\n').slice(0, 4).join('\n')));
+const sqlDump = (text) => /^INSERT INTO\b/im.test(text) || dumpRow.test(text) || keyNextTo(text) || keyValueAlone(text);
 
 // 3. Plain files and the code should never hold a guest's email or phone number. The made-up demo guests
 // and the docs use example.com addresses and phone numbers set aside for examples: 555-0100 to 555-0199,
@@ -169,7 +184,8 @@ const sqlDump = (text) => /^INSERT INTO\b/im.test(text) || dumpRow.test(text) ||
 // digits. A mark is a space, a dot, a hyphen, a slash, as in Germany's 030/xxxxxxx, or a dash or space a phone
 // or word processor typed in its place. Digits typed in another script, like the wide ０３０ a Japanese or
 // Chinese keyboard types or the Arabic ٠٥٤, are read as 0 to 9 first, so they are caught the same way.
-// - The US style, like (555) 010-0100, (555)010-0100, 555 - 010 - 0100, 555/010/0100 or 5550100100. A US number has an
+// - The US style, like (555) 010-0100, (555)010-0100, 555 - 010 - 0100, 555/010/0100, 5550100100, or 555 010 01 00 with
+//   the last four digits in pairs, as many Europeans write a number. A US number has an
 //   area code and an exchange that start with 2 to 9, which keeps ids and times written as ten digits from
 //   being taken for one.
 // - The international style that starts with +, like +44 (0)20 7946 0000, with up to two marks between digits.
@@ -177,7 +193,8 @@ const sqlDump = (text) => /^INSERT INTO\b/im.test(text) || dumpRow.test(text) ||
 //   00 44 20 7946 0000 or 011 44 20 7946 0000.
 // - The way most other countries write a number at home, starting with 0, with 9 to 12 digits in two to five
 //   groups, like 020 7946 0123 in the UK, 05x-xxx-xxxx in Israel, 04xx xxx xxx or (02) xxxx xxxx in
-//   Australia, 06 xx xx xx xx in France, or 030 xxxxxxx in Germany. A US ZIP code with its four extra digits,
+//   Australia, 06 xx xx xx xx in France, or 030 xxxxxxx in Germany, also with the 0 written apart, like
+//   0 20 7946 0123, when a group of three digits or more follows the area code. A US ZIP code with its four extra digits,
 //   like 02134-1234, and a date with a time, like 01.05.2027 10.00, 01/05/27 10.00 or 2027-05-01 09 00, look
 //   the same, so they pass. So do times and dates alone, which have too few digits.
 // A phone extension written right after the last digits, like x12, ext12, ext.12 or #12, or a word joined on
@@ -191,15 +208,16 @@ const sqlDump = (text) => /^INSERT INTO\b/im.test(text) || dumpRow.test(text) ||
 // name that starts the same, like example.com.au, is a real domain and is caught.
 // Only the file and line are printed, because build logs can be read by more people than the repository.
 // An address may use letters from any language, like one at münchen.de, and a country's own ending, written in
-// its own letters or as the xn-- form a browser turns it into.
-const email = /[\p{L}\p{N}._%+-]+@(?!example\.(?:com|org|net)(?![\w-]|\.\w))[\p{L}\p{N}.-]+\.(?:\p{L}{2,}|xn--[a-z0-9-]+)/giu;
-const noReply = /^(?:no-?reply|git)@/i;
-const phone = /(?<![\w./])\(?[2-9]\d{2}\)?[ .\/\-\u00a0\u2010-\u2015\u202f]{0,3}[2-9]\d{2}[ .\/\-\u00a0\u2010-\u2015\u202f]{0,3}\d{4}(?!(?![xX]\d|[eE][xX][tT]\.?\s?\d|_)\w|\/\d)|(?<![\w+])\+\d(?:[ ().\/\-\u00a0\u2010-\u2015\u202f]{0,2}\d){7,14}(?!\d)/g;
+// its own letters or as the xn-- form a browser turns it into. Its mailbox may be in quote marks, as some mail
+// apps copy it, and a space typed after the @ doesn't hide it.
+const email = /(?:"[^"\s@]+"|[\p{L}\p{N}._%+-]+)@[ \u00a0]?(?!example\.(?:com|org|net)(?![\w-]|\.\w))[\p{L}\p{N}.-]+\.(?:\p{L}{2,}|xn--[a-z0-9-]+)/giu;
+const noReply = /^"?(?:no-?reply|git)"?@/i;
+const phone = /(?<![\w./])\(?[2-9]\d{2}\)?[ .\/\-\u00a0\u2010-\u2015\u202f]{0,3}[2-9]\d{2}[ .\/\-\u00a0\u2010-\u2015\u202f]{0,3}(?:\d{4}|\d{2}[ .\-\u00a0\u2010-\u2015\u202f]{1,3}\d{2})(?!(?![xX]\d|[eE][xX][tT]\.?\s?\d|_)\w|\/\d)|(?<![\w+])\+\d(?:[ ().\/\-\u00a0\u2010-\u2015\u202f]{0,2}\d){7,14}(?!\d)/g;
 // After the 00 or 011 come a country code, which never starts with 0, and the rest of the number.
 const dialedAbroad = /(?<![\w.+\-\u2010-\u2015/])(?:00|011)[ .\/\-\u00a0\u2010-\u2015\u202f]{0,2}[1-9](?:[ ().\/\-\u00a0\u2010-\u2015\u202f]{0,2}\d){7,14}(?!\d|[.,/\-\u2010-\u2015]\d)/g;
 // The first group is the 0 and up to four digits, maybe in brackets. Nothing that continues the number, like
 // another digit after a dot, may follow, so the end of a longer run of digits is never taken alone.
-const homePhone = /(?<![\w.+\-\u2010-\u2015/])(?:\(0\d{1,4}\)|0\d{1,4})(?:[ .\/\-\u00a0\u2010-\u2015\u202f]{1,3}\d{2,8}){1,4}(?!(?![xX]\d|[eE][xX][tT]\.?\s?\d|_)\w|[.,/\-\u2010-\u2015]\d)/g;
+const homePhone = /(?<![\w.+\-\u2010-\u2015/])(?:\(0\d{1,4}\)|0\d{1,4}|0[ .\-\u00a0]\d{1,4}(?=[ .\/\-\u00a0\u2010-\u2015\u202f]{1,3}\d{3}))(?:[ .\/\-\u00a0\u2010-\u2015\u202f]{1,3}\d{2,8}){1,4}(?!(?![xX]\d|[eE][xX][tT]\.?\s?\d|_)\w|[.,/\-\u2010-\u2015]\d)/g;
 const zipPlusFour = /^0\d{4}[-\u2010-\u2015]\d{4}$/;
 // A day, a month and a year in either order, like 01.05.2027, 01/05/2027 or 0000-01-01, or a date with a short
 // year and then a time, like 01.05.27 10.00. A French number written with dots alone has no space in it, so it
@@ -233,10 +251,11 @@ const labeled = (before, m) => namedLabel.test(before) || (bareLabel.test(before
  */
 // A math minus sign, the long mark ー a Japanese keyboard types, or a middle dot between digits is one more
 // mark a phone number can be written with, and so is a tab. A mailto: link may write the @ as %40, and a
-// page may write any letter as an HTML code like &#64; or &#x40;, so they are read as what they stand for.
+// page may write any letter as an HTML code like &#64; or &#x40;, so they are read as what they stand for. A link
+// may write the dot as %2E too.
 const entity = (code) => (code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '');
 const plainLine = (line) => line.replace(/&#x([0-9a-f]{1,6});?/gi, (_, h) => entity(parseInt(h, 16))).replace(/&#(\d{1,7});?/g, (_, d) => entity(Number(d))).replace(/&commat;/gi, '@')
-  .normalize('NFKC').replace(/[\u2212\u30fc]/g, '-').replace(/\t/g, ' ').replace(/[\u00b7\u2027\u2219\u22c5\u30fb]/g, '.').replace(/%40/gi, '@').replace(/(?![0-9])\p{Nd}/gu, (d) => {
+  .normalize('NFKC').replace(/[\u2212\u30fc]/g, '-').replace(/\t/g, ' ').replace(/[\u00b7\u2027\u2219\u22c5\u30fb]/g, '.').replace(/%40/gi, '@').replace(/%2e/gi, '.').replace(/(?![0-9])\p{Nd}/gu, (d) => {
   const at = d.codePointAt(0);
   let start = at;
   while (/\p{Nd}/u.test(String.fromCodePoint(start - 1))) start--;

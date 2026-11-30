@@ -273,8 +273,11 @@ test('a shared-password guest who comes back sees what they sent, and can change
   const shown = text(back.html);
   const people = askChildren ? '2 adults and 1 child' : '2 people';
   // The need is only said to be saved, since the sign-in lasts long after the reply (shared-device-replies.test.mjs).
-  assert.match(shown, new RegExp(`What you sent ${literal(openEvent.title)}: Yes, ${people} coming Name: Morgan Example Email: morgan@example\\.com Dietary or accessibility need: saved`));
-  assert.doesNotMatch(back.html, /A seat near the door/);
+  assert.match(shown, new RegExp(`What you sent ${literal(openEvent.title)}: Yes, ${people} coming Name: Morgan Example Email: m…@example\\.com Dietary or accessibility need: saved`));
+  assert.doesNotMatch(back.html, /A seat near the door|morgan@example\.com/);
+  // The page says what it leaves out, and that changing the reply shows the whole email.
+  assert.match(shown, /In case someone else uses this device, we show only part of your email, and we don’t show the need or the note again here\./);
+  assert.match(shown, /Change this reply to fill in the form below with it, including your whole email\./);
   // The plain form stays blank.
   assert.doesNotMatch(back.html, /value="Morgan Example"/);
 
@@ -285,7 +288,7 @@ test('a shared-password guest who comes back sees what they sent, and can change
   assert.match(change.html, /name="attending" value="yes" checked|value="yes"[^>]*name="attending"[^>]*checked/);
   assert.doesNotMatch(change.html, /A seat near the door/);
   assert.match(change.html, /name="keep" value="yes" checked/);
-  assert.match(text(change.html), /To reply for someone else instead, start with a blank form/);
+  assert.match(text(change.html), /We filled in your email in full, so your change replaces this reply\. To reply for someone else instead, start with a blank form/);
 
   // Another sign-in on the same device sees nothing of it.
   const other = await render('rsvp', { path: '/rsvp/?change=1', session: guest('sign-in-two'), cookie: note });

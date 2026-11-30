@@ -238,8 +238,13 @@ test('a sheet in its own layout gets one blocker naming the headers, and skipped
   const p = await importGuests(own, origin, { preview: true });
   assert.equal(p.blockers.filter((b) => /no household_id or first column/.test(b)).length, 1, p.blockers.join('\n'));
   assert.equal(p.problems.filter((x) => /so (it was|they were) skipped/.test(x)).length, 0, 'not a line for every row');
+  // Rows that name a guest stop the import, because a household_id merged across a family's rows comes out
+  // empty under its first row, and that family would be left off without anyone noticing.
   const some = await importGuests(sheet(person('', 'x', 'Ann'), person('', 'y', 'Bo'), person('H1', 'H1-1', 'Cy')), origin, { preview: true });
-  assert.deepEqual(some.problems.filter((x) => /skipped/.test(x)), ['Rows 2 and 3 need a household_id and a first name (or a family_size), so they were skipped.']);
+  assert.equal(some.blockers.filter((x) => /^Rows 2 and 3 have guests but no household_id/.test(x) && /Fill the household_id down/.test(x)).length, 1, some.blockers.join('\n'));
+  const blank = await importGuests(sheet(person('', '', ''), person('', '', ''), person('H1', 'H1-1', 'Cy')), origin, { preview: true });
+  assert.deepEqual(blank.blockers, []);
+  assert.deepEqual(blank.problems.filter((x) => /skipped/.test(x)), ['Rows 2 and 3 need a household_id and a first name (or a family_size), so they were skipped.']);
 });
 
 test('a name written with a separate accent mark matches the same name written as one letter', async () => {

@@ -108,8 +108,25 @@ test('people no longer in the sheet are dropped, including headcount places abov
 });
 
 test('a row missing a household or name is reported with its spreadsheet row', () => {
-  const { problems } = plan('household_id,first\n\n,Ann\n');
+  const { problems } = plan('household_id,first,last\n\n,,Lee\n');
   assert.match(problems[0], /^Row 3 needs a household_id/);
+});
+
+test('a guest row under a merged household_id cell stops the import and says to fill the id down', () => {
+  const { blockers, households } = plan('household_id,person_id,first,last\nG1,G1-1,Ann,Lee\n,G1-2,Bo,Lee\n,G1-3,Cy,Lee\nG2,G2-1,,Ng\n');
+  assert.match(blockers[0], /^Rows 3 and 4 have guests but no household_id/);
+  assert.match(blockers[0], /merged across the family’s rows/);
+  assert.match(blockers[0], /Fill the household_id down/);
+  assert.match(blockers[1], /^Row 5 has the person_id G2-1 but no first name/);
+  assert.equal(households.length, 1);
+});
+
+test('two people with the same name in one household are asked to be told apart', () => {
+  const { problems } = plan('household_id,person_id,first,last\nH1,H1-1,Alex,Stone\nH1,H1-2,Alex,Stone\n');
+  const line = problems.find((p) => /both list Alex Stone/.test(p));
+  assert.ok(line, problems.join('\n'));
+  assert.match(line, /make their names different, like Jr\. on one of them, a middle initial or a nickname/);
+  assert.doesNotMatch(line, /nothing needs to change/);
 });
 
 test('a household is uninvited only when every person in it is', () => {

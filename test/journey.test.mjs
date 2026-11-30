@@ -112,7 +112,7 @@ test('the guest question needs an answer once the host is coming, and the guest 
   await saveHouseholdReply(h.household, h.people, h.invitations, patSays(h, { 'plus:H1-1:1': 'Rowan Example', 'bring:H1-1:2': 'yes', 'plus:H1-1:2': 'Extra Person' }));
   assert.equal(countFor(await summary(), first).yesAdults, 2);
   const names = (await db().prepare('SELECT first FROM people WHERE plus_one_of IS NOT NULL').all()).results.map((x) => x.first);
-  assert.deepEqual(names, ['Rowan']);
+  assert.deepEqual(names, ['Rowan Example']);
 });
 
 test('a second guest is asked about only after a yes to the first', async () => {

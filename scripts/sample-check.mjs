@@ -100,8 +100,8 @@ export const SAMPLE_STORIES = [
 
 /**
  * Parts of the sample's sentences about its hotels, parking, plans and promises. A real event could say one
- * of these too, so they count once a site holds SENTENCES_ENOUGH of them, which a page left as the sample's
- * does, or alongside another leftover.
+ * of these too, so they count once a site's pages hold SENTENCES_ENOUGH of them, which a page left as the
+ * sample's does, or alongside another leftover.
  */
 export const SAMPLE_SENTENCES = [
   // Bar or bat mitzvah sample
@@ -117,7 +117,7 @@ export const SAMPLE_SENTENCES = [
   'Evenings in September can be cool', 'please plan for a sitter', 'Please arrive 15 minutes early to find a seat', 'with chairs for everyone',
   'one last goodbye before everyone heads home',
 ];
-/** How many of SAMPLE_SENTENCES a site holds before they count on their own. */
+/** How many of SAMPLE_SENTENCES a site's pages hold before they count on their own. */
 export const SENTENCES_ENOUGH = 3;
 
 /**
@@ -208,6 +208,28 @@ export function holdsSample(config) {
   return SAMPLE_EVENTS.some((s) => s.hero === config.hero?.name && s.placeLine === config.placeLine && eventKeys(s.events) === own);
 }
 
+/** The photo both samples show, the only one in the kit's content/photos. */
+export const SAMPLE_PHOTO = 'placeholder.png';
+/** The kinds of photo the site serves from content/photos (src/pages/photos/[name].ts). */
+const PHOTO = /\.(jpe?g|png|webp|avif|gif)$/i;
+
+/**
+ * What in content/ isn't the kit's sample: each page without the line "sample: true", and each photo but the
+ * sample's own. Demo mode shows every page and photo next to its published password, so the site
+ * (src/demo/seed.ts) and the build's checks (scripts/check-config.mjs) refuse it while any of these is there,
+ * as they do for an event.config.ts that isn't the sample's. `pages` maps each page's file to whether it is
+ * marked as the sample's, and `photos` lists the files in content/photos.
+ */
+export function ownContent({ pages = {}, photos = [] }) {
+  return [
+    ...Object.entries(pages).filter(([, sample]) => !sample).map(([f]) => f),
+    ...photos.filter((p) => PHOTO.test(p) && p !== SAMPLE_PHOTO).map((p) => `content/photos/${p}`),
+  ];
+}
+
+/** Whether a page's text, settings block and all, has the line "sample: true". */
+export const samplePage = (text) => FLAG_LINE.test(pageSettings(text) ?? '');
+
 const nameWords = (text) => (text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []);
 
 /** Every word of the site's own names, as configText marks them in event.config.ts. */
@@ -253,7 +275,10 @@ export function findSampleLeftovers(texts, { photos = [], keep = [] } = {}) {
   const wording = (list) => list.filter((w) => !keptWording.has(plain(w))).map((w) => ({ word: w, where: Object.entries(texts).filter(([, text]) => wordingIn(w, text)).map(([file]) => file), kind: 'wording' })).filter((f) => f.where.length);
   found.push(...wording(SAMPLE_STORIES));
   const sentences = wording(SAMPLE_SENTENCES);
-  if (sentences.length >= SENTENCES_ENOUGH) found.push(...sentences);
+  // An event's note in event.config.ts is a line or two a family often keeps as it is, like "Please arrive 15
+  // minutes early to find a seat", so only the sentences on pages count toward the ones that stop by themselves.
+  const onPages = sentences.filter((f) => f.where.some((file) => file !== 'event.config.ts')).length >= SENTENCES_ENOUGH;
+  if (onPages) found.push(...sentences);
   const places = samplePlaces(texts, kept);
   found.push(...places.filter((p) => p.alone));
   const heroNames = Object.values(texts).flatMap((text) => text.split('\n').filter((l) => l.startsWith(HERO_MARK)));
@@ -267,7 +292,7 @@ export function findSampleLeftovers(texts, { photos = [], keep = [] } = {}) {
       if (where.length && !kept.has(f)) found.push({ word: f, where });
     }
     look([...SAMPLE_NAMES, ...SAMPLE_PHRASES]);
-    if (sentences.length < SENTENCES_ENOUGH) found.push(...sentences);
+    if (!onPages) found.push(...sentences);
     found.push(...places.filter((p) => !p.alone));
     // A phrase inside longer sample wording on the same page, like "Biscuit" in "Biscuit the cat", is named once, as the longer one.
     const longer = (f) => SAMPLE_PHRASES.includes(f.word) && f.where.every((file) => found.some((g) => g.kind && g.where.includes(file) && g.word.toLowerCase().includes(f.word.toLowerCase())));
@@ -346,8 +371,14 @@ export function describeLeftovers(found) {
   ].filter(([kind]) => found.some((f) => f.kind === kind)).map(([kind, said]) => said(byFile(kind)));
   const list = [...found.filter((f) => !f.kind).map(say), ...grouped].map((line) => `\n      ${line}`).join('');
   // The example is a word this site really holds, so it never names the other kit's sample. A name needs no
-  // variable, since it stops counting with the rest, so it is never the example.
-  const example = found.map((f) => f.word).find((w) => w !== SAMPLE_FLAG && w !== HOST_NOTE && !SAMPLE_FILES.includes(w) && !SAMPLE_NAMES.includes(w) && !SAMPLE_FIRST_NAMES.includes(w) && !STAND_IN_HOSTS.includes(w));
-  const keep = example ? ` If one of these really is yours, like a venue that shares a sample's name or a sentence that's true of your event too, keep it on purpose with the variable KEEP_SAMPLE_WORDS, for example KEEP_SAMPLE_WORDS="${example}" (guides/01-setup.md, "If something goes wrong").` : '';
+  // variable, since it stops counting with the rest, so it is never the example. Nor is a line of the sample's
+  // made-up story, which is never true of a real event, so the message can't read as advice to keep one. Of the
+  // plainer sentences, one in an event's note in event.config.ts is the likeliest to be kept on purpose.
+  const keepable = found.map((f) => f.word).filter((w) => w !== SAMPLE_FLAG && w !== HOST_NOTE && !SAMPLE_FILES.includes(w) && !SAMPLE_NAMES.includes(w) && !SAMPLE_FIRST_NAMES.includes(w) && !STAND_IN_HOSTS.includes(w) && !SAMPLE_STORIES.includes(w));
+  const inConfig = (w) => SAMPLE_SENTENCES.includes(w) && found.some((f) => f.word === w && f.where.includes('event.config.ts'));
+  const example = SAMPLE_SENTENCES.includes(keepable[0]) ? (keepable.find(inConfig) ?? keepable[0]) : keepable[0];
+  const story = found.some((f) => SAMPLE_STORIES.includes(f.word));
+  const keep = example ? ` If one of these really is yours, like a venue that shares a sample's name or a sentence that's true of your event too, keep it on purpose with the variable KEEP_SAMPLE_WORDS, for example KEEP_SAMPLE_WORDS="${example}" (guides/01-setup.md, "If something goes wrong").`
+    : story ? ` If one of these sentences really is true of your event, keep it on purpose by listing it, word for word, in the variable KEEP_SAMPLE_WORDS (guides/01-setup.md, "If something goes wrong").` : '';
   return `The sample's made-up text is still in your site, so guests would read it:${list}\n    Replace each with your own words, or remove it (START-HERE.md, step 6). Notes inside <!-- Hosts: --> are fine, because they never reach guests.${keep}`;
 }

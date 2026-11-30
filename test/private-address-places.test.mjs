@@ -58,6 +58,19 @@ test('a deploy stops on a street address as a private event\'s place, and a plai
   assert.match(plain.stdout + plain.stderr, said);
 });
 
+test('a deploy stops on a map link to the home in a private event\'s note, and a plain check warns', () => {
+  write(withEvent({ privateAddress: true, place: 'At our home', note: 'Directions: https://maps.google.com/?q=14+laurel+lane,+quiet+town' }));
+  const said = /the note for the event "[^"]+" looks like it holds a street address/;
+  const deploy = check('--deploy');
+  assert.equal(deploy.status, 1, deploy.stdout + deploy.stderr);
+  assert.match(deploy.stderr.slice(deploy.stderr.indexOf('to fix:')), said);
+  // Said once, as a stop, not also as a warning.
+  assert.equal((deploy.stdout + deploy.stderr).match(new RegExp(said.source, 'g')).length, 1, deploy.stdout + deploy.stderr);
+  const plain = check();
+  assert.equal(plain.status, 0, plain.stdout + plain.stderr);
+  assert.match(plain.stdout + plain.stderr, said);
+});
+
 test('an address line turned off with // stops a deploy while an event has privateAddress: true', () => {
   write(withEvent({ privateAddress: true, place: 'At our home' }, "  // address: ['12 Example Lane', 'Quiet Town'],\n"));
   const said = /event\.config\.ts, line 2, has what looks like a street address in a comment/;

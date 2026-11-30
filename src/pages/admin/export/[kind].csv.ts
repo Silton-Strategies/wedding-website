@@ -38,7 +38,7 @@ export const GET: APIRoute = async ({ params }) => {
     rows = [['last', 'first', 'household', 'adult_or_child', 'answer', 'household_dietary_or_access_needs (once per household)', 'person_id']];
     const byId = new Map(s.people.map((p) => [p.id, p]));
     // A guest someone brings sorts right after that person, named or not, so the list still reads by family. A
-    // named guest's own last name is often empty, with the whole name in first, which would sort to the top.
+    // named guest's name is typed in one box and kept whole under first, with last empty, which would sort to the top.
     const named = s.people.filter((x) => s.isInvited(x, kind)).map((p) => {
       const host = p.plus_one_of ? byId.get(p.plus_one_of) : undefined;
       const by = host ?? p;

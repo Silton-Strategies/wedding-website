@@ -8,7 +8,8 @@ import Door from '../components/Door.astro';
 import Field from '../components/Field.astro';
 import Button from '../components/Button.astro';
 import { IN_PLACE, endSession, endedLinkSignIn, guestSignedIn, guestTry, isAdminPath, normalizePassword, passwordMatches, safeReturnPath, sentToDoor, signedOutNote, signInsUsedUp, startSession, tooManyTries } from '../lib/auth';
-import { guestPassword, isDemo } from '../lib/env';
+import { adminPassword, env, guestPassword, isDemo } from '../lib/env';
+import { site } from '../lib/config';
 import { clean, MAX } from '../lib/rsvp';
 
 // The setup guide asks for at least 8 characters, two or three words. A shorter one is too easy to guess.
@@ -19,6 +20,11 @@ const session = Astro.locals.session;
 if (session && Astro.request.method === 'GET') return Astro.redirect('/');
 
 let message = '';
+// A guest given only the shared password has no personal link to fall back on while the door is full.
+// The way to reach the hosts from Settings shows only to signed-in visitors, and their names only when
+// they put them on the door, so anyone else is pointed to the people who invited them.
+const noLinkHelp = (attempt: { refused?: { crowded?: boolean } }) => (attempt.refused?.crowded ? ''
+  : ` If you weren’t sent a personal link, get in touch with ${site.showNameOnDoor ? site.contact : 'the people who invited you'}.`);
 // Shown in place of another page, the door sends its form here with that page's address, and a
 // password is only checked when it is sent here (see IN_PLACE and sentToDoor).
 const inPlace = Astro.url.searchParams.has(IN_PLACE);
@@ -54,7 +60,12 @@ if (posted?.has('password') && (inPlace || !sentToDoor(Astro.request, '/sign-in/
   const typed = String(posted.get('password') ?? '');
   const secret = guestPassword();
   if (!secret) {
-    message = 'The site isn’t open to guests yet. Please try again soon.';
+    // With no guest password set, personal links are the only way in, so a guest is pointed to theirs
+    // instead of being told the site is shut, which reads like an outage on the day. A guest password that
+    // is set but refused as a published sample still reads as not open yet, so the host isn't misled.
+    message = adminPassword() && !env.GUEST_PASSWORD?.trim()
+      ? 'This site opens with the personal link we sent you, not a password. Open that link, or see “Lost your personal link, or need help?” below.'
+      : 'The site isn’t open to guests yet. Please try again soon.';
   } else if (!isDemo() && guestLength(secret) < GUEST_MIN_LENGTH) {
     // Anyone can read this, so it names the rule the password breaks and never the password itself.
     console.error(`Guest sign-in is switched off: GUEST_PASSWORD is shorter than ${GUEST_MIN_LENGTH} characters once spaces and dashes are left out. See guides/01-setup.md.`);
@@ -63,7 +74,7 @@ if (posted?.has('password') && (inPlace || !sentToDoor(Astro.request, '/sign-in/
     const attempt = await guestTry(Astro.request);
     if (!attempt.allowed) {
       // Personal links have their own count, so they still work when this one is used up.
-      message = tooManyTries('guest', attempt);
+      message = `${tooManyTries('guest', attempt)}${noLinkHelp(attempt)}`;
       Astro.response.status = 429;
     } else if (await passwordMatches(typed, secret, 'guest')) {
       await attempt.giveBack();
@@ -72,7 +83,8 @@ if (posted?.has('password') && (inPlace || !sentToDoor(Astro.request, '/sign-in/
         await startSession(Astro.cookies, Astro.url, 'guest', undefined, undefined, session?.r === 'guest' ? session.i : undefined);
         return Astro.redirect(isAdminPath(returnTo) ? '/' : returnTo);
       }
-      message = tooManyTries('guest', signInsUsedUp(Astro.request));
+      const used = signInsUsedUp(Astro.request);
+      message = `${tooManyTries('guest', used)}${noLinkHelp(used)}`;
       Astro.response.status = 429;
     } else {
       await attempt.wrongPassword?.();
@@ -131,6 +143,7 @@ const linkEnded = !posted && !session && !reloadedLink && !justSignedOut && (awa
     <Button type="submit">Enter</Button>
   </form>
   <p class="note">Have a personal link from us? Open it to see your own invitation and reply.</p>
+  <p class="note">On a borrowed or shared device, use a private window, so the next person doesn’t find you signed in.</p>
   <p class="note"><a href="/lost-link/">Lost your personal link, or need help?</a></p>
 </Door>
 <style is:global>

@@ -53,6 +53,28 @@ test(`fewer than ${SENTENCES_ENOUGH} of the sample's plainer sentences pass alon
   assert.ok(words(findSampleLeftovers({ ...page(sentences.slice(0, 1)), 'content/pages/story.md': 'Biscuit the cat brings the rings.' })).includes(sentences[0]));
 });
 
+test('an event\'s note kept from the sample doesn\'t count toward the plainer sentences that stop by themselves', () => {
+  const note = { ...lior, events: [{ place: 'The Glenwood Garden', note: 'Please arrive 15 minutes early to find a seat, with chairs for everyone. And one last goodbye before everyone heads home.' }] };
+  assert.deepEqual(findSampleLeftovers({ 'event.config.ts': configText(note) }), []);
+  assert.deepEqual(findSampleLeftovers({ 'event.config.ts': configText(note), 'content/pages/schedule.md': visibleText('Evenings in September can be cool, so bring a layer.') }), []);
+  // The same sentences on the pages still stop the deploy, and next to another leftover the note's are named too.
+  const pages = { 'event.config.ts': configText(note), 'content/pages/schedule.md': visibleText(SAMPLE_SENTENCES.slice(0, SENTENCES_ENOUGH).map((x) => `${x}.`).join(' ')) };
+  assert.ok(words(findSampleLeftovers(pages)).includes('with chairs for everyone'));
+});
+
+test('the way to keep a sample sentence is shown with a plain one, never with a line of the sample\'s made-up story', () => {
+  const note = { ...lior, events: [{ place: 'The Glenwood Garden', note: 'Please arrive 15 minutes early to find a seat.' }] };
+  const texts = { 'event.config.ts': configText(note), 'content/pages/travel.md': visibleText(`There are small cabins a short walk from the venue. ${SAMPLE_SENTENCES.slice(0, SENTENCES_ENOUGH).map((x) => `${x}.`).join(' ')}`) };
+  const said = describeLeftovers(findSampleLeftovers(texts));
+  assert.match(said, /for example KEEP_SAMPLE_WORDS="Please arrive 15 minutes early to find a seat"/);
+  assert.doesNotMatch(said, /KEEP_SAMPLE_WORDS="small cabins/);
+  // With only a story left, the message still says how to keep one, without offering it as the example.
+  const story = describeLeftovers(findSampleLeftovers({ 'event.config.ts': configText(lior), 'content/pages/travel.md': visibleText('There are small cabins a short walk from the venue.') }));
+  assert.match(story, /"small cabins a short walk from the venue" in content\/pages\/travel\.md/);
+  assert.match(story, /keep it on purpose by listing it, word for word, in the variable KEEP_SAMPLE_WORDS/);
+  assert.doesNotMatch(story, /KEEP_SAMPLE_WORDS="/);
+});
+
 test('the sample\'s venues with the town\'s name swapped stop the deploy, and a real venue that shares one kind of name passes', () => {
   const config = { ...lior, events: [{ place: 'Millbrook Hebrew Congregation', address: ['100 Millbrook Avenue', 'Millbrook'] }, { place: 'The Millbrook Boathouse', address: ['250 Millbrook Wharf', 'Millbrook'] }] };
   const found = findSampleLeftovers({ 'event.config.ts': configText(config) });

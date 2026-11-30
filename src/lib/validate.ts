@@ -488,6 +488,20 @@ export function privatePlaceMessage(e: any): string {
   return `event.config.ts: the event "${e?.slug ?? e?.title ?? '?'}" has privateAddress: true, but its place ('${e?.place}') looks like a street address. The place shows to every household that can see the event, and it is in your code on GitHub, so the address isn't private there. Give the place a name instead, like 'At our home', and type the address in admin Settings, where only invited households see it (guides/06-rsvp-and-events.md).`;
 }
 
+/**
+ * Whether a privateAddress event's note holds a street address, typed out or as the words of a map link. Every
+ * household that sees the event reads the note, and it stays in the repository, so a deploy stops on it
+ * (check-config.mjs) as it does on the place.
+ */
+export function privateNoteLeft(e: any): boolean {
+  return e?.privateAddress === true && holdsStreetAddress(e?.note);
+}
+
+/** What to do about a note privateNoteLeft found. */
+export function privateNoteMessage(e: any): string {
+  return `event.config.ts: the note for the event "${e?.slug ?? e?.title ?? '?'}" looks like it holds a street address. The note is in your code on GitHub, and every household that can see the event reads it, so a home's address there isn't private. Take the address, or the map link that spells it, out of the note and type the address in admin Settings, where only invited households see it (guides/06-rsvp-and-events.md). If it's the address of somewhere else, like where to park, name that place in words instead, like 'the library parking lot'.`;
+}
+
 /** Minutes from the start to the end, with an end at or before the start read as the next day's, as src/lib/calendar.ts reads it. */
 const minutesLong = (time: string, end: string) => {
   const at = (t: string) => Number(t.split(':')[0]) * 60 + Number(t.split(':')[1]);
@@ -562,8 +576,9 @@ export function configWarnings(c: any, pages: { slug: string; for?: unknown }[] 
   // never shown, but it sits in the repository, where anyone who can read the code sees it.
   for (const e of events) {
     // The same goes for a home's address typed into the event's note, which every invited household reads.
-    if ((e?.privateAddress === true || atHome.test(String(e?.place ?? ''))) && holdsStreetAddress(e?.note)) {
-      out.push(`event.config.ts: the note for the event "${e?.slug ?? e?.title ?? '?'}" looks like it holds a street address. The note is in your code on GitHub, and every household that can see the event reads it, so a home's address there isn't private. Take the address out of the note${e?.privateAddress === true ? '' : ', add privateAddress: true to the event'} and type the address in admin Settings, where only invited households see it (guides/06-rsvp-and-events.md). If it isn't anyone's home address, you can leave it.`);
+    if (privateNoteLeft(e)) out.push(privateNoteMessage(e));
+    else if (atHome.test(String(e?.place ?? '')) && holdsStreetAddress(e?.note)) {
+      out.push(`event.config.ts: the note for the event "${e?.slug ?? e?.title ?? '?'}" looks like it holds a street address. The note is in your code on GitHub, and every household that can see the event reads it, so a home's address there isn't private. Take the address out of the note, add privateAddress: true to the event and type the address in admin Settings, where only invited households see it (guides/06-rsvp-and-events.md). If it isn't anyone's home address, you can leave it.`);
     }
     const lines = Array.isArray(e?.address) ? e.address : typeof e?.address === 'string' ? [e.address] : [];
     if (privatePlaceLeft(e)) out.push(privatePlaceMessage(e));

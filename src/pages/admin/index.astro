@@ -70,6 +70,14 @@ const picked = filter.status ? allRows.filter((r) => r.status === filter.status)
 const rows = filter.show === 'no-reply' ? chaseOrder(picked) : picked;
 const unopenedCount = rows.filter((r) => !r.household.opened_at).length;
 const n = (count: number, word: string, many = `${word}s`) => `${count} ${count === 1 ? word : many}`;
+// Hosts read a zone's everyday name, like Central Time, more easily than its id. A zone with no such name
+// would read as a bare offset, so it keeps its id.
+const zoneName = (() => {
+  try {
+    const name = new Intl.DateTimeFormat('en-US', { timeZone: site.timeZone, timeZoneName: 'longGeneric' }).formatToParts(new Date()).find((x) => x.type === 'timeZoneName')?.value ?? '';
+    return name && !/^GMT\b/.test(name) ? name : `${site.timeZone} time`;
+  } catch { return `${site.timeZone} time`; }
+})();
 const fmt = (t: string | null) => (t ? new Date(`${t}Z`).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: site.timeZone }) : '');
 // Shared password replies can come from anyone who has the password, so they get their own line beside the guest list numbers, and the big total names them as its own part.
 const showOpen = Boolean(openRsvpEvent) || s.open.length > 0;
@@ -135,7 +143,7 @@ const sinceBrings = sinceCheck ? comesBack(sinceCheck.replies.map((o) => o.id)) 
       </nav>
     )}
     {filter.show === 'no-reply' && rows.length > 0 && <p class="note">{unopenedCount} {unopenedCount === 1 ? 'hasn’t' : 'haven’t'} opened {unopenedCount === 1 ? 'its' : 'their'} personal link yet, so check it reached them. They’re listed first. {rows.length - unopenedCount} opened it but {rows.length - unopenedCount === 1 ? 'hasn’t' : 'haven’t'} replied.</p>}
-    <p class="note">Times are {site.timeZone} time. <a href="/admin/export/households.csv">Download all households</a> · <a href="/admin/guest-list/">Import or update the guest list</a></p>
+    <p class="note">Times are {zoneName}. <a href="/admin/export/households.csv">Download all households</a> · <a href="/admin/guest-list/">Import or update the guest list</a></p>
     {/* The phone layout turns these tables into cards with display: block, which drops table meaning in some browsers. The roles keep it. */}
     <div class="table-wrap">
       <table role="table" aria-labelledby="households">
@@ -171,7 +179,7 @@ const sinceBrings = sinceCheck ? comesBack(sinceCheck.replies.map((o) => o.id)) 
     </div>
 
     {showOpen && <h2 class="heading" id="open-replies">Replies from the shared password</h2>}
-    {showOpen && <p class="note">{openRsvpEvent ? `For ${theEvent(openRsvpEvent.title)}, from` : 'From'} people who signed in with the shared password. Anyone with the password can reply here, so check names you don’t recognize. When someone sends the form again with the same email, phone or browser, under a name that fits the first, like Pat Lee and then Pat and Sam Lee, only the newer reply counts. The older one stays here, marked with the name on the reply that replaced it, so you can spot a mix-up or a prank. Another name on the same email, phone or browser, like Sam Lee after Pat Lee, is another guest, so both count, and the older reply says which contact they share, so you can check it isn’t one guest counted twice. Times are {site.timeZone} time. <a href="/admin/export/open.csv">Download the shared-password replies</a></p>}
+    {showOpen && <p class="note">{openRsvpEvent ? `For ${theEvent(openRsvpEvent.title)}, from` : 'From'} people who signed in with the shared password. Anyone with the password can reply here, so check names you don’t recognize. When someone sends the form again with the same email, phone or browser, under a name that fits the first, like Pat Lee and then Pat and Sam Lee, only the newer reply counts. The older one stays here, marked with the name on the reply that replaced it, so you can spot a mix-up or a prank. Another name on the same email, phone or browser, like Sam Lee after Pat Lee, is another guest, so both count, and the older reply says which contact they share, so you can check it isn’t one guest counted twice. Times are {zoneName}. <a href="/admin/export/open.csv">Download the shared-password replies</a></p>}
     {s.openElsewhere.map((x) => <p class="note">{n(x.replies, 'reply', 'replies')} here {x.replies === 1 ? 'was' : 'were'} sent for {theEvent(x.title)}, which doesn’t take shared-password replies now, so {x.replies === 1 ? 'it isn’t' : 'they aren’t'} counted{openRsvpEvent ? ` for ${theEvent(openRsvpEvent.title)}` : ''}. The shared-password download says which. If openRsvp moved in event.config.ts by mistake, move it back and {x.replies === 1 ? 'it counts' : 'they count'} again.</p>)}
     {showOpen && <div class="table-wrap">
       <table role="table" aria-labelledby="open-replies">
@@ -192,7 +200,7 @@ const sinceBrings = sinceCheck ? comesBack(sinceCheck.replies.map((o) => o.id)) 
       <form method="post" class="panel">
         <input type="hidden" name="action" value="open-since-check" />
         <h3 class="heading">Remove many replies at once</h3>
-        <p class="note">For a flood of made-up replies. You’ll see which replies first. Times are {site.timeZone} time.</p>
+        <p class="note">For a flood of made-up replies. You’ll see which replies first. Times are {zoneName}.</p>
         <label class="field__label" for="since">Remove every shared-password reply sent since</label>
         <input id="since" name="since" type="datetime-local" required />
         <div><button class="mini" type="submit">Check which replies</button></div>

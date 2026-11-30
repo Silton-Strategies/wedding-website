@@ -105,14 +105,14 @@ const earlyVersions = () => {
   });
 };
 
-test('the table of early versions lists, for both kits, the main commits behind each version up to 1.0.4', { skip: KIT_ONLY }, () => {
+test('the table of early versions lists, for both kits, the main commits behind each version up to 1.0.5', { skip: KIT_ONLY }, () => {
   const text = read('CHANGELOG.md');
   const header = /\n\| Version \| ([^|]+) \| ([^|]+) \|\n/.exec(text.slice(text.indexOf('## Early versions and their commits')));
   assert.ok(header, 'the table has a header row');
   assert.match(header[1], /`brit-mitzvah-website`/);
   assert.match(header[2], /`wedding-website`/);
   const rows = earlyVersions();
-  assert.deepEqual(rows.map((r) => r.version), ['1.0.0', '1.0.1', '1.0.2', '1.0.3', '1.0.4'], 'every early version has a row');
+  assert.deepEqual(rows.map((r) => r.version), ['1.0.0', '1.0.1', '1.0.2', '1.0.3', '1.0.4', '1.0.5'], 'every early version has a row');
   const versions = [...text.matchAll(/^## (\S+)\s*$/gm)].map((m) => m[1]);
   const seen = new Set();
   for (const { version, kits } of rows) {
