@@ -40,6 +40,9 @@ export default {
       slug: 'ceremony',
       title: 'Ceremony',
       label: 'Saturday afternoon',
+      // The sample dates were picked without checking every faith's calendar. Check your dates against
+      // other faiths' days, like weeks when some families don't hold weddings, with the interfaith
+      // calendar guide 6 points to ("Your events").
       date: '2027-09-18',
       time: '16:00',
       endTime: '16:45',

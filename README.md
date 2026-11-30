@@ -66,8 +66,8 @@ You'll mostly work with the first three places below. Everything else runs the s
 | `src/themes/` | The looks: colors and fonts. | Only to make your own theme. |
 | `wrangler.jsonc` | How Cloudflare runs your site: its name and its database. | Once, during setup. |
 | `guides/` | Step-by-step guides for each part. | No. |
-| `src/`, `scripts/`, `public/` | The workings of the site, the safety checks and the fonts. | Rarely. Leave it to your AI assistant. |
-| `test/`, `src/demo/` | The kit's tests, which run before every publish, and the made-up guests of the kit's demo. | No. Keep both, even when you tidy up: the site doesn't build or publish without them. |
+| `src/`, `public/` | The workings of the site and the fonts. | Rarely. Leave it to your AI assistant. |
+| `test/`, `scripts/`, `src/demo/` | The kit's tests and safety checks, which run before every publish, and the made-up guests of the kit's demo. | No. Keep all three, even when you tidy up: the site doesn't build or publish without them. In `scripts/`, only the two preview scripts, `build-preview.mjs` and `publish-preview.mjs`, may go. |
 
 Your guest list never goes in these folders. You keep it in a spreadsheet and bring it in on the admin page.
 

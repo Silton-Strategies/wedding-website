@@ -26,8 +26,10 @@ function run(cmd, args, { cwd = home, env = {} } = {}) {
   return new Promise((done) => child.on('close', (code) => done({ code, out })));
 }
 
-// Linux lists each process's command line in /proc, and macOS answers ps. Windows offers neither to a script.
-const unreadable = process.platform === 'win32' && 'Windows doesn\'t show a script the command line of the program that started it';
+// Linux lists each process's command line in /proc, and macOS answers ps. Windows answers only PowerShell,
+// whose list test/wrangler-flags-windows.test.mjs reads in a made-up form, so this run of a real one is left
+// to the other systems.
+const unreadable = process.platform === 'win32' && 'Windows lists command lines only through PowerShell, checked with a made-up list in wrangler-flags-windows.test.mjs';
 
 test('Wrangler started with a web address of its own publishes nothing', { skip: unreadable }, async () => {
   // A stand-in for Wrangler, named like it, that runs its build step the way Wrangler does.

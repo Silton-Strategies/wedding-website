@@ -455,6 +455,21 @@ const minutesLong = (time: string, end: string) => {
  * the hosts may mean. A misspelled setting, like openRSVP, is read as missing, so it quietly stays off.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
+/**
+ * Whether an event has privateAddress: true and still an address typed in event.config.ts. The site never
+ * shows it, but it is in the repository for good once committed, so a deploy stops on it (check-config.mjs)
+ * and every other check warns.
+ */
+export function privateAddressLeft(e: any): boolean {
+  const lines = Array.isArray(e?.address) ? e.address : typeof e?.address === 'string' ? [e.address] : [];
+  return e?.privateAddress === true && lines.some((l: unknown) => String(l ?? '').trim());
+}
+
+/** What to do about an address privateAddressLeft found. */
+export function privateAddressMessage(e: any): string {
+  return `event.config.ts: the event "${e?.slug ?? e?.title ?? '?'}" has privateAddress: true and also an address. The site never shows that address, since a private one is typed on the admin Settings page, but it is still in your code on GitHub. Delete the address lines from that event and type the address in admin Settings instead (guides/06-rsvp-and-events.md).`;
+}
+
 export function configWarnings(c: any, pages: { slug: string; for?: unknown }[] = []): string[] {
   const out: string[] = [];
   if (!c || typeof c !== 'object') return out;
@@ -506,9 +521,7 @@ export function configWarnings(c: any, pages: { slug: string; for?: unknown }[] 
       out.push(`event.config.ts: the note for the event "${e?.slug ?? e?.title ?? '?'}" looks like it holds a street address. The note is in your code on GitHub, and every household that can see the event reads it, so a home's address there isn't private. Take the address out of the note${e?.privateAddress === true ? '' : ', add privateAddress: true to the event'} and type the address in admin Settings, where only invited households see it (guides/06-rsvp-and-events.md). If it isn't anyone's home address, you can leave it.`);
     }
     const lines = Array.isArray(e?.address) ? e.address : typeof e?.address === 'string' ? [e.address] : [];
-    if (e?.privateAddress === true && lines.some((l: unknown) => String(l ?? '').trim())) {
-      out.push(`event.config.ts: the event "${e?.slug ?? e?.title ?? '?'}" has privateAddress: true and also an address. The site never shows that address, since a private one is typed on the admin Settings page, but it is still in your code on GitHub. Delete the address lines from that event and type the address in admin Settings instead (guides/06-rsvp-and-events.md).`);
-    }
+    if (privateAddressLeft(e)) out.push(privateAddressMessage(e));
     // An event at someone's home with its address typed here puts the home address in the repository, and on
     // the page of everyone who can see the event, which for a public one is everyone with the shared password.
     else if (e?.privateAddress !== true && lines.some((l: unknown) => String(l ?? '').trim()) && atHome.test(String(e?.place ?? ''))) {

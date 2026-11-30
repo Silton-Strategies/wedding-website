@@ -6,7 +6,8 @@
  *
  * Before a deploy, from your computer or from Cloudflare's GitHub deploys, it also stops when the
  * repository is public or GitHub can't say, and when the sample's made-up names and places are still
- * in the site, and when wrangler.jsonc lists a custom domain or gives a staging Worker routes. From your
+ * in the site, and when wrangler.jsonc lists a custom domain, a route over a whole domain, or gives a staging
+ * Worker routes. From your
  * computer it stops unless this folder is on main with every change committed, and matches GitHub's main. It also stops
  * when the site publishes from a live branch on Cloudflare, and on a first deploy, when the Cloudflare account already has a
  * database or Worker of the site's name, which would belong to another site. On Cloudflare's GitHub
@@ -42,7 +43,7 @@ if (major < 22 || (major === 22 && (minor < 23 || (minor === 23 && patch < 4))) 
   console.error(`This site needs Node.js 22.23.4 or newer${major === 23 ? ' (in version 23, 23.6 or newer)' : ''}, and this terminal has Node.js ${process.versions.node}. Install Node.js 24, or the newest LTS version, from nodejs.org, then close this terminal, open a new one in the same folder and try again (START-HERE.md, step 8B).`);
   process.exit(1);
 }
-const { validateConfig, configWarnings, parseJsonc, readPageFor, readPageKeys, readPageTitle, pageSettings, pageSettingProblems, unquotedColonProblems, pageApostropheProblems, RESERVED_PAGES } = await import('../src/lib/validate.ts');
+const { validateConfig, configWarnings, privateAddressLeft, privateAddressMessage, parseJsonc, readPageFor, readPageKeys, readPageTitle, pageSettings, pageSettingProblems, unquotedColonProblems, pageApostropheProblems, RESERVED_PAGES } = await import('../src/lib/validate.ts');
 const { configText, describeLeftovers, findSampleLeftovers, holdsSample, visibleText, SAMPLE_FLAG } = await import('./sample-check.mjs');
 const { uncommittedFiles } = await import('./site-name.mjs');
 
@@ -74,8 +75,10 @@ if (fromWrangler) {
   // A web address given to Wrangler on its own command line, like `npm run deploy -- --domain ...`, never
   // reaches wrangler.jsonc, where the custom-domain stop below reads it. Run with no one to answer, Wrangler
   // then moves the address from any other Worker and replaces a DNS record there without asking.
+  const { wranglerAddressFlags } = await import('./wrangler-flags.mjs');
   const flags = wranglerAddressFlags();
-  if (flags.length) {
+  if (flags === undefined) console.warn(`Warning: the command Wrangler was started with couldn't be read on this computer, so nothing checked it for --domain, --route or --routes. Never add those to a deploy: each would move a web address to this Worker from any other Worker that has it, and replace a DNS record already there, without asking. A new web address is added in the Cloudflare dashboard instead (guides/01-setup.md, "Optional: your own web address").`);
+  else if (flags.length) {
     console.error(`Nothing was published, because Wrangler was started with ${flags.join(' and ')}. That would move a web address to this Worker from any other Worker that has it, and replace a DNS record already there, without asking. Deploy again without ${flags.length === 1 ? 'it' : 'them'}. A web address that already reaches your site keeps working, and a new one is added in the Cloudflare dashboard, which asks before it changes anything (guides/01-setup.md, "Optional: your own web address").`);
     endBuild();
   }
@@ -265,7 +268,13 @@ try {
   } catch {
     // A file that can't be opened at all has no quote marks to look at.
   }
-  problems.push(`${file}: couldn't be read (${err.message}). ${curly ? 'It has curly quote marks (“ or ”), which an editor like TextEdit, Word or Notes, or an iPhone or iPad keyboard with Smart Punctuation on, types in place of straight ones. Type straight quotes (") instead.' : 'Check for a missing quote, comma or bracket.'}`);
+  // A missing file is no typing mistake. Wrangler also reads a wrangler.json or wrangler.toml, so an assistant
+  // may have renamed it to one of those, and these checks read only this name.
+  const renamed = ['wrangler.json', 'wrangler.toml'].filter((f) => existsSync(join(dirname(configPath), f)));
+  const back = `Put it back as the kit has it, then type your site's own "name", "database_name" and "database_id" in it (START-HERE.md, step 4).`;
+  const how = renamed.includes('wrangler.json') ? `There is a wrangler.json next to where it should be. Rename it back to ${file}.` : renamed.length ? `There is a wrangler.toml next to where it should be, which is written another way. ${back} Copy those three from the .toml, then delete the .toml.` : back;
+  if (err?.code === 'ENOENT') problems.push(`${file} is missing. It tells Cloudflare the site's name and which database holds its guest list. ${how}`);
+  else problems.push(`${file}: couldn't be read (${err.message}). ${curly ? 'It has curly quote marks (“ or ”), which an editor like TextEdit, Word or Notes, or an iPhone or iPad keyboard with Smart Punctuation on, types in place of straight ones. Type straight quotes (") instead.' : 'Check for a missing quote, comma or bracket.'}`);
 }
 const name = typeof wrangler.name === 'string' ? wrangler.name : undefined;
 // Cloudflare takes only names like these, because the name becomes part of a web address. Anything else
@@ -322,6 +331,17 @@ if (deploying) {
   if (demo && !ACCOUNT_ID.test(process.env.CLOUDFLARE_ACCOUNT_ID ?? '')) problems.push(`A demo deploy needs CLOUDFLARE_ACCOUNT_ID set to the 32-character id of the demo's own Cloudflare account, the one with no real event site in it, so Wrangler can't publish the demo into another account it's signed in to. Set it in this terminal before deploying, and never write it into a file in the repository.`);
 }
 
+// A home address left in event.config.ts next to privateAddress: true is never shown, so a build and a check
+// only warn while the hosts work on their copy. Publishing is the step that says the copy is ready, and the
+// address is then in the repository for good, so a deploy stops on it.
+if (deploying && !demo && Array.isArray(config?.events)) {
+  for (const e of config.events.filter(privateAddressLeft)) {
+    const said = privateAddressMessage(e);
+    const at = warnings.indexOf(said);
+    if (at !== -1) warnings.splice(at, 1);
+    problems.push(said);
+  }
+}
 // A year typed wrong, like 2025 for 2027, passes every other check, and the site would tell guests their replies
 // are closed. Publishing after the event is real too, as when a host fixes a page, so this only warns.
 if (deploying && !demo && Array.isArray(config?.events)) {
@@ -378,6 +398,41 @@ if (!demo && !args.includes('--test-without-sample-check')) {
 // printed, and the hosts see what they waived. A folder behind or ahead of GitHub's main has no way past,
 // on any branch, because pulling or pushing fixes it and a deploy without that would put an older site back
 // or skip GitHub.
+// Cloudflare installs the packages afresh from package-lock.json for every build, but `npm run deploy` builds with
+// whatever is in node_modules. After a pull that brings in a package update, like a security fix merged on
+// GitHub, the old packages would still be the ones published, and every check would pass.
+if (deploying && !ci) {
+  const off = packagesOffLock();
+  if (off) problems.push(`Nothing was published, because the packages installed in this folder don't match package-lock.json, so the site would be built with ${off.missing ? `${off.name} missing` : `${off.name} ${off.installed}, where package-lock.json asks for ${off.wanted}`}${off.more ? `, and ${off.more} other${off.more === 1 ? '' : 's'} that differ` : ''}. That happens after a pull or a merge brings in an update to the packages, like a security fix. Run npm ci, then deploy again.`);
+}
+
+/**
+ * The first package installed in node_modules at another version than package-lock.json names, or missing,
+ * with how many more differ, or undefined when they all match. A package for another system, like a Windows
+ * build of a tool on a Mac, is optional and never installed, so it doesn't count when it's missing.
+ */
+function packagesOffLock() {
+  let lock;
+  try {
+    lock = JSON.parse(readFileSync(join(root, 'package-lock.json'), 'utf8'));
+  } catch {
+    // With no lockfile to read, there is nothing to compare, and npm ci itself stops on that.
+    return undefined;
+  }
+  const off = [];
+  for (const [path, entry] of Object.entries(lock?.packages ?? {})) {
+    if (!path.startsWith('node_modules/') || entry?.link || entry?.inBundle || typeof entry?.version !== 'string') continue;
+    let installed;
+    try {
+      installed = JSON.parse(readFileSync(join(root, path, 'package.json'), 'utf8')).version;
+    } catch {
+      if (entry.optional || entry.devOptional || entry.peer) continue;
+    }
+    if (installed !== entry.version) off.push({ name: path.replace(/^.*node_modules\//, ''), installed, wanted: entry.version, missing: installed === undefined });
+  }
+  return off.length ? { ...off[0], more: off.length - 1 } : undefined;
+}
+
 let gitCopy = true;
 /** Why the terminal's Git can't be used, when it can't. */
 let gitProblem;
@@ -533,6 +588,26 @@ if (deploying && STAGING_SUFFIX.test(name ?? '') && routes.length) {
   problems.push(`${file}: "${wrangler.routes ? 'routes' : 'route'}" is set for the staging Worker ${name}, so its deploy would try to put the staging site on your live site's own web address, and guests would see a site with other passwords and an empty guest list. Delete "${wrangler.routes ? 'routes' : 'route'}" from ${file} on the staging branch. The staging site uses its own workers.dev address (guides/01-setup.md, "Optional: a staging site to look at changes first").`);
 } else if (deploying && domains.length) {
   problems.push(`${file}: ${domains.map((d) => `"${d}"`).join(', ')} ${domains.length === 1 ? 'is listed as a custom domain' : 'are listed as custom domains'}. A deploy from Cloudflare or from an AI assistant would move ${domains.length === 1 ? 'it' : 'them'} to this Worker from any other Worker and replace a DNS record already there, without asking. Delete the custom domain entries from ${file}. A domain that already reaches your site keeps working, and a new one is added in the Cloudflare dashboard, which asks before it changes anything (guides/01-setup.md, "Optional: your own web address").`);
+} else if (deploying && takeovers(routes).length) {
+  const over = takeovers(routes);
+  problems.push(`${file}: the route${over.length === 1 ? '' : 's'} ${over.map((p) => `"${p}"`).join(', ')} cover${over.length === 1 ? 's' : ''} a whole domain, its www address or every address that ends the same way. The next deploy would send every visitor to the website already there, like the family's own site, to this event's sign-in page instead, without asking. Delete ${over.length === 1 ? 'that route' : 'those routes'} from ${file}. To put the site on its own address, like event.example.com, add it in the Cloudflare dashboard, which asks before it changes anything (guides/01-setup.md, "Optional: your own web address").`);
+}
+
+/**
+ * The zone routes that would take over a website already on the domain: a pattern that starts with *, so it
+ * matches every subdomain, or one on the zone itself or its www address. A route on an address of its own,
+ * like event.example.com/*, reaches only that address.
+ */
+function takeovers(list) {
+  const zoneRoutes = list.filter((r) => typeof r === 'string' || (r && typeof r === 'object' && r.custom_domain !== true));
+  return zoneRoutes.map((r) => (typeof r === 'string' ? { pattern: r } : { pattern: String(r.pattern ?? ''), zone: r.zone_name })).filter(({ pattern, zone }) => {
+    const host = pattern.replace(/^https?:\/\//i, '').split('/')[0].toLowerCase();
+    if (host.startsWith('*')) return true;
+    const bare = host.replace(/^www\./, '');
+    // Without a zone_name, as with a zone_id or a route written as text, a name of two parts, like
+    // example.com, is the whole domain.
+    return typeof zone === 'string' && zone ? bare === zone.toLowerCase().replace(/\.$/, '') : bare.split('.').length <= 2;
+  }).map(({ pattern }) => pattern);
 }
 
 // The event's details live in the repository, and Cloudflare or Wrangler deploys a public one just the same.
@@ -901,44 +976,6 @@ function endBuild() {
   }
   process.exit(1);
 }
-
-/**
- * The options that give Wrangler a web address of its own, as they appear on the command line of the Wrangler
- * that started this check, like --domain or --routes=... Linux lists each process's command line in /proc, and
- * macOS answers ps. Where neither can be read, as on Windows, none are found.
- */
-function wranglerAddressFlags() {
-  const read = (pid) => {
-    try {
-      const argv = readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0').filter(Boolean);
-      const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
-      return { argv, ppid: Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[1]) };
-    } catch {
-      if (process.platform === 'win32') return undefined;
-      const ps = spawnSync('ps', ['-o', 'ppid=', '-o', 'args=', '-p', String(pid)], { encoding: 'utf8', timeout: 5000 });
-      const m = /^\s*(\d+)\s+(.*)$/s.exec(ps.status === 0 ? ps.stdout.trim() : '');
-      return m ? { argv: m[2].split(/\s+/), ppid: Number(m[1]) } : undefined;
-    }
-  };
-  // Wrangler starts this through a shell, and npx and Wrangler's own launcher may sit between, so the
-  // nearest few processes that run Wrangler are read.
-  const found = new Set();
-  let pid = process.ppid;
-  for (let depth = 0; depth < 8 && pid > 1; depth++) {
-    const p = read(pid);
-    if (!p) break;
-    if (p.argv.some((a) => /(?:^|[\\/])wrangler(?:\.cmd|\.js|\.mjs)?$|wrangler-dist[\\/]cli\.js$/i.test(a))) {
-      for (const a of p.argv) {
-        const m = /^--(domains?|routes?)(?:=|$)/.exec(a);
-        if (m) found.add(`--${m[1]}`);
-      }
-    }
-    if (!(p.ppid > 0) || p.ppid === pid) break;
-    pid = p.ppid;
-  }
-  return [...found];
-}
-
 /** How many commits this folder's main is behind and ahead of GitHub's, or undefined when GitHub can't be asked. */
 function compareWithGitHub() {
   let origin;
@@ -1183,7 +1220,7 @@ if (problems.length) {
   // The command for all of them can't help while a stop with no way past, like a folder ahead of GitHub's
   // main, is also there, so it is offered for after that one is fixed.
   const others = problems.filter((p) => ![...offered].some((v) => p.includes(runWith(v)))).length;
-  if (!ci && offered.size > 1) console.error(`${others ? `Once the ${others === 1 ? 'other thing' : `other ${others} things`} above ${others === 1 ? 'is' : 'are'} fixed, which no variable gets past: to` : 'To'} pass all ${offered.size} of the checks above that name a variable, on purpose and in one run, run it as ${runWith(...offered)}.`);
+  if (!ci && offered.size > 1) console.error(`${others ? `Once the ${others === 1 ? 'other thing' : `other ${others} things`} above ${others === 1 ? 'is' : 'are'} fixed, which no variable gets past: to` : 'To'} pass all ${problems.length - others} of the checks above that name a variable, on purpose and in one run, run it as ${runWith(...offered)}.`);
   if (fromWrangler) endBuild();
   process.exit(1);
 }

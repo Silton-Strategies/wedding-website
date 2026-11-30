@@ -45,6 +45,11 @@ before(async () => {
   fake = join(site, 'node_modules', 'wrangler');
   mkdirSync(join(fake, 'bin'), { recursive: true });
   writeFileSync(join(fake, 'package.json'), '{ "name": "wrangler", "version": "0.0.0" }');
+  // The deploy check compares node_modules with package-lock.json, so the copy's lockfile names the stand-in.
+  const lock = JSON.parse(readFileSync(join(site, 'package-lock.json'), 'utf8'));
+  for (const key of Object.keys(lock.packages)) if (key.startsWith('node_modules/wrangler/')) delete lock.packages[key];
+  lock.packages['node_modules/wrangler'] = { version: '0.0.0' };
+  writeFileSync(join(site, 'package-lock.json'), JSON.stringify(lock, null, 2));
   writeFileSync(join(fake, 'bin', 'wrangler.js'), `
 const { appendFileSync, readFileSync } = require('node:fs');
 const { join } = require('node:path');

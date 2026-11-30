@@ -347,5 +347,6 @@ test('Sign out still works while the database is down, and clears the cookie', a
   const cleared = [];
   const res = await POST({ cookies: { delete: (name) => cleared.push(name), set() {} }, url: new URL('https://x.test/sign-out/') });
   assert.equal(res.status, 302);
-  assert.deepEqual(cleared, ['__Host-site']);
+  // The notes a reply left go with the sign-in (shared-device-replies.test.mjs).
+  assert.deepEqual(cleared, ['__Host-site', '__Host-saved', '__Host-sent', '__Host-replied']);
 });

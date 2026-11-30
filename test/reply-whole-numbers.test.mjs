@@ -33,8 +33,8 @@ test('a family count of 1.5 asks for a whole number, and 9 still asks for a smal
   f.set(`n:${first.slug}`, '1.5');
   assert.deepEqual((await saveHouseholdReply(h.household, h.people, h.invitations, f)).missing, [`a whole number from 0 to 4 for ${theEvent(first.title)}`]);
   f.set(`n:${first.slug}`, '9');
-  assert.deepEqual((await saveHouseholdReply(h.household, h.people, h.invitations, f)).missing, [`a number up to 4 for ${theEvent(first.title)}`]);
-  // -1 is a whole number already, so it is only told where the numbers start, as the page's own check says.
+  assert.deepEqual((await saveHouseholdReply(h.household, h.people, h.invitations, f)).missing, [`a number from 0 to 4 for ${theEvent(first.title)}`]);
+  // -1 is a whole number already, so it is told the same range as a number over the limit, as the page's own check says.
   f.set(`n:${first.slug}`, '-1');
   assert.deepEqual((await saveHouseholdReply(h.household, h.people, h.invitations, f)).missing, [`a number from 0 to 4 for ${theEvent(first.title)}`]);
   f.set(`n:${first.slug}`, '2.0');

@@ -9,7 +9,7 @@ import Button from '../components/Button.astro';
 import { pages, pageVisible } from '../lib/pages';
 import { visibleFor } from '../lib/events';
 import { livestreamLink, env } from '../lib/env';
-import { rsvpOpen, householdAnswered } from '../lib/rsvp';
+import { rsvpOpen, householdAnswered, nothingToAnswer } from '../lib/rsvp';
 import { openRsvpEvent } from '../lib/config';
 
 const page = pages.find((p) => p.slug === Astro.params.page);
@@ -26,7 +26,7 @@ const open = !Astro.locals.withoutDatabase && (await rsvpOpen());
 const role = Astro.locals.session?.r;
 const answered = householdAnswered(view);
 const rsvpLabel = !open ? ''
-  : household ? (view.people.some((p) => !p.plus_one_of) ? (answered ? 'Change your reply' : household.coming !== null ? 'Finish your reply' : 'RSVP') : '')
+  : household ? (view.people.some((p) => !p.plus_one_of) && !nothingToAnswer(view) ? (answered ? 'Change your reply' : household.coming !== null ? 'Finish your reply' : 'RSVP') : '')
   : role === 'guest' && openRsvpEvent ? 'RSVP' : '';
 ---
 <Site title={meta.title} current={`/${page.slug}/`}>

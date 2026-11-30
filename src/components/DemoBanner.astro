@@ -10,15 +10,18 @@ const links = on
   : [];
 ---
 {on && (
-  <aside class="demo" aria-label="About this demo">
-    <p><b>This is a demo with made-up guests.</b> Nothing you type is saved.</p>
-    <p>Guest password: <code>{DEMO_PASSWORDS.guest}</code> · Admin password, at <a href="/admin/">/admin/</a>: <code>{DEMO_PASSWORDS.admin}</code></p>
-    {links.length > 0 && <p>Personal links: {links.map((l, i) => <>{i > 0 && ' · '}<a href={l.href}>{l.label}</a></>)}</p>}
-  </aside>
+  <>
+    {/* Inline, and only while the banner shows, so a real site never loads its styles. */}
+    <style is:inline>
+      /* The banner keeps its own light yellow on every theme, so the focus ring uses its dark text color to stay visible. */
+      .demo-banner { --focus: #2B2200; background: #FFF4C2; color: #2B2200; border: 2px solid #8A6D00; border-radius: 6px; padding: .75rem 1rem; font: 400 .95rem/1.5 system-ui, sans-serif; display: grid; gap: .25rem; max-width: 46rem; margin: .75rem auto; width: calc(100% - 2rem); }
+      .demo-banner a { color: inherit; }
+      .demo-banner code { font: 600 .95em ui-monospace, monospace; background: #fff; padding: .05em .35em; border-radius: 3px; }
+    </style>
+    <aside class="demo-banner" aria-label="About this demo">
+      <p><b>This is a demo with made-up guests.</b> Nothing you type is saved.</p>
+      <p>Guest password: <code>{DEMO_PASSWORDS.guest}</code> · Admin password, at <a href="/admin/">/admin/</a>: <code>{DEMO_PASSWORDS.admin}</code></p>
+      {links.length > 0 && <p>Personal links: {links.map((l, i) => <>{i > 0 && ' · '}<a href={l.href}>{l.label}</a></>)}</p>}
+    </aside>
+  </>
 )}
-<style>
-  /* The banner keeps its own light yellow on every theme, so the focus ring uses its dark text color to stay visible. */
-  .demo { --focus: #2B2200; background: #FFF4C2; color: #2B2200; border: 2px solid #8A6D00; border-radius: 6px; padding: .75rem 1rem; font: 400 .95rem/1.5 system-ui, sans-serif; display: grid; gap: .25rem; max-width: 46rem; margin: .75rem auto; width: calc(100% - 2rem); }
-  .demo a { color: inherit; }
-  .demo code { font: 600 .95em ui-monospace, monospace; background: #fff; padding: .05em .35em; border-radius: 3px; }
-</style>

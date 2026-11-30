@@ -212,6 +212,8 @@ const templateRows = (rows: { row: number; cells: Record<string, string> }[]) =>
 const IGNORED = ['side', 'nicknames', 'out_of_town', 'notes', 'demo_reply', 'demo_link'];
 /** Where an Apply keeps the households that lost someone until all of it is saved. */
 const PENDING_LOST = 'import_lost_people';
+/** Where each Apply's token is kept, as `import_applied:<token>`, so the same Apply can never run twice. */
+const APPLIED = 'import_applied:';
 /** Changed by every Delete everything, so an import that was saving at that moment stops. */
 const DELETED = 'guests_deleted';
 /** Changed by every Erase, so an import that was saving at that moment can't write the household back. */
@@ -317,7 +319,9 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
     d.prepare('SELECT * FROM households'),
     d.prepare('SELECT id, household_id, first, last, plus_one_of, status, is_child, plus_ones FROM people ORDER BY household_id, sort, id'),
     d.prepare('SELECT person_id, event FROM invitations'),
-    d.prepare("SELECT value FROM settings WHERE key = 'import_applied'"),
+    // Every Apply's token is kept, even through Delete everything, so a page sent again from any earlier Apply
+    // is refused. A database made by an earlier copy of the kit may hold one more in the plain import_applied row.
+    d.prepare("SELECT 1 AS x FROM settings WHERE (key = 'import_applied' AND value = ?) OR key = ?").bind(opts.token ?? '', `${APPLIED}${opts.token ?? ''}`),
     d.prepare('SELECT r.person_id, r.event, r.attending FROM replies r JOIN people p ON p.id = r.person_id WHERE p.plus_one_of IS NULL'),
     d.prepare(`SELECT value FROM settings WHERE key = '${PENDING_LOST}'`),
     d.prepare(STORED_EVENTS),
@@ -1063,6 +1067,8 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
   // for a household someone left, isn't part of it, so checking one doesn't count as a change.
   // What is saved now for the sheet's households is part of it too, so Apply from an older tab can't put back
   // an email, an invitation or a plus-one that another import changed since this preview.
+  // So are the marks Delete everything and Erase change. Once either has run, the list can look the way an
+  // older preview saw it again, empty or without the erased household, and that preview must not bring them back.
   const stored = plan.households.map((h) => {
     const k = byId.get(h.id);
     return k && [k.name, k.status, k.email, k.phone, k.grouping, k.headcount,
@@ -1071,13 +1077,13 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
   result.plan = (await sha256(JSON.stringify([
     plan.households.map((h) => [h.id, h.name, h.status, h.email, h.phone, h.group, h.headcount,
       h.people.map((m) => [m.id, m.first, m.last, m.status, m.isChild, m.plusOnes, eventsOf(m)])]),
-    stored, result.removedNames, result.addedNames, result.addedUninvited, result.addedPeople, result.moves, result.renames, result.householdRenames, result.toCounted, result.restarted, result.newFamily,
+    stored, deletedMark, erasedMark, result.removedNames, result.addedNames, result.addedUninvited, result.addedPeople, result.moves, result.renames, result.householdRenames, result.toCounted, result.restarted, result.newFamily,
     result.emptied, result.lostPeople, result.clearedNotes, result.shrunk, result.grown, result.recounted, result.closed, result.detailChanges, result.eventChanges, result.ageChanges, result.plusChanges, result.comingBack, result.guestsRemoved,
 
     result.invited, result.keptColumns, freshIds, closed,
   ]))).slice(0, 32);
   if (opts.preview || blockers.length) return result;
-  if (opts.token && (tRes.results[0] as { value?: string } | undefined)?.value === opts.token) {
+  if (opts.token && tRes.results.length) {
     result.refused = 'applied';
     return result;
   }
@@ -1085,7 +1091,7 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
     result.refused = 'changed';
     return result;
   }
-  if (opts.token) stmts.push(d.prepare("INSERT INTO settings (key, value) VALUES ('import_applied', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(opts.token));
+  if (opts.token) stmts.push(d.prepare("INSERT INTO settings (key, value) VALUES (?, datetime('now')) ON CONFLICT(key) DO NOTHING").bind(`${APPLIED}${opts.token}`));
   // Kept until every part is saved, so a run that stops partway still names these households next time.
   const lostNow = result.lostPeople.map((h) => ({ id: h.id, name: h.name, who: h.who, ids: lostIds.get(h.id) ?? [] }));
   const setPending = d.prepare(`INSERT INTO settings (key, value) VALUES ('${PENDING_LOST}', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).bind(JSON.stringify(lostNow));
@@ -1373,15 +1379,52 @@ export async function deleteHousehold(id: string, openReplies: string[] = []) {
 }
 
 /**
+ * The household's name once person `id` is erased, for a person named in it, not a guest someone brought. A name
+ * the site made from its people is made again without them. A name the host typed, like "Kim & Lee", stays as it
+ * is unless `rebuild`, and `mentions` says when it holds a word of the erased person's name that nobody staying
+ * has, so it would keep greeting the household with the name of someone who asked to be erased.
+ */
+function nameAfterErase(h: Household, listed: Person[], id: string, rebuild: boolean) {
+  // The same people the guest list sheet makes the name from: those invited, or everyone when nobody is.
+  const base = listed.filter((x) => x.status === 'invited').length ? listed.filter((x) => x.status === 'invited') : listed;
+  const rest = base.filter((x) => x.id !== id);
+  const rebuilt = householdName(inNameOrder(rest.length ? rest : listed.filter((x) => x.id !== id)), false, h.id);
+  if (madeName(h.name, base, false, h.id)) return { name: rebuilt, rebuilt, mentions: false, typed: false };
+  const p = listed.find((x) => x.id === id);
+  const kept = new Set(listed.filter((x) => x.id !== id).flatMap((x) => [...nameWords(x)]));
+  const own = p ? [...nameWords(p)].filter((w) => !kept.has(w)) : [];
+  const words = nameWords({ first: h.name, last: '' });
+  const mentions = own.some((w) => words.has(w)) && rebuilt !== h.name;
+  return { name: mentions && rebuild ? rebuilt : h.name, rebuilt, mentions, typed: true };
+}
+
+/**
+ * For the question before erasing one person: the name the household could take instead, when the name the host
+ * typed for it holds the person's name. Null when the name needs no change, or the person can't be erased alone.
+ */
+export async function typedNameAfterErase(id: string): Promise<{ now: string; rebuilt: string } | null> {
+  const d = db();
+  const p = await d.prepare('SELECT id, household_id, plus_one_of FROM people WHERE id = ?').bind(id).first<Person>();
+  if (!p || p.plus_one_of) return null;
+  const h = await d.prepare('SELECT * FROM households WHERE id = ?').bind(p.household_id).first<Household>();
+  if (!h || h.headcount) return null;
+  const listed = (await d.prepare('SELECT id, household_id, first, last, plus_one_of, status FROM people WHERE household_id = ? AND plus_one_of IS NULL ORDER BY sort, id').bind(h.id).all<Person>()).results;
+  if (listed.length < 2) return null;
+  const after = nameAfterErase(h, listed, id, false);
+  return after.mentions ? { now: h.name, rebuilt: after.rebuilt } : null;
+}
+
+/**
  * Erases one person for good, for a guest who asks to have their details deleted while the rest of their
  * household stays invited: their answers, the guests they named and those guests' answers. A guest someone
  * named can be erased on their own the same way. When they sent the household's last reply, the note and dietary
  * or access needs it carried go too, whoever wrote them first, and the household is asked to finish its reply again. A household name the site made from its people stops
- * naming them. A place in a family listed by size holds no name, and the last person named in a household goes
+ * naming them, and with `rebuildName` so does one the host typed with their name in it (nameAfterErase).
+ * A place in a family listed by size holds no name, and the last person named in a household goes
  * with Erase for the whole household, so neither is erased here.
  */
-export async function erasePerson(id: string): Promise<
-  | { erased: { name: string; household: string; guest: boolean; guests: number; noteCleared: boolean } }
+export async function erasePerson(id: string, opts: { rebuildName?: boolean } = {}): Promise<
+  | { erased: { name: string; household: string; guest: boolean; guests: number; noteCleared: boolean; renamed: boolean; nameStill: boolean } }
   | { refused: 'gone' | 'place' | 'last' }
 > {
   const d = db();
@@ -1401,13 +1444,13 @@ export async function erasePerson(id: string): Promise<
   const stmts: D1PreparedStatement[] = [];
   let name = h.name;
   let noteCleared = false;
+  let nameStill = false;
+  let renamed = false;
   if (!p.plus_one_of) {
-    // The same people the guest list sheet makes the name from: those invited, or everyone when nobody is.
-    const base = listed.filter((x) => x.status === 'invited').length ? listed.filter((x) => x.status === 'invited') : listed;
-    if (madeName(h.name, base, false, h.id)) {
-      const rest = base.filter((x) => x.id !== id);
-      name = householdName(inNameOrder(rest.length ? rest : listed.filter((x) => x.id !== id)), false, h.id);
-    }
+    const after = nameAfterErase(h, listed, id, !!opts.rebuildName);
+    name = after.name;
+    nameStill = after.mentions && name === h.name;
+    renamed = after.typed && name !== h.name;
     // A reply saved before the site kept the answerer's id names them by first name only.
     const wrote = h.changed_by_id ? h.changed_by_id === id
       : !!h.changed_by && normName(h.changed_by) === normName(p.first) && !listed.some((x) => x.id !== id && normName(x.first) === normName(p.first));
@@ -1441,7 +1484,7 @@ export async function erasePerson(id: string): Promise<
     newVersion(d),
   );
   await d.batch(stmts);
-  return { erased: { name: fullName(p) || 'A guest', household: name, guest: !!p.plus_one_of, guests: guests.length, noteCleared } };
+  return { erased: { name: fullName(p) || 'A guest', household: name, guest: !!p.plus_one_of, guests: guests.length, noteCleared, renamed, nameStill } };
 }
 
 /**
@@ -1467,7 +1510,8 @@ export async function deleteEverything() {
     d.prepare('DELETE FROM replies'), d.prepare('DELETE FROM invitations'), d.prepare('DELETE FROM people'),
     d.prepare('DELETE FROM households'), d.prepare('DELETE FROM open_replies'), d.prepare('DELETE FROM attempts'),
     d.prepare("DELETE FROM settings WHERE key LIKE 'address:%'"),
-    // An import that stopped partway can leave guests' names here.
+    // An import that stopped partway can leave guests' names here. Each Apply's random token stays, under
+    // import_applied:, so an Apply page sent again afterwards is refused instead of bringing the guests back.
     d.prepare(`DELETE FROM settings WHERE key IN ('${PENDING_LOST}', 'import_applied') OR key LIKE '${UNSHOWN}%' OR key LIKE '${LINKS_MADE}%'`),
     // How guests reach the hosts, typed on the Settings page, which may name a host's own phone or email.
     d.prepare("DELETE FROM settings WHERE key = 'contact'"),

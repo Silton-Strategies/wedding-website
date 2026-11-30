@@ -3,7 +3,9 @@
 // This stops when something private would go out either way.
 import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { join, sep } from 'node:path';
+import { DATABASE, DOCUMENT, MAIL, SPREADSHEET } from './private-files.mjs';
 
 const problems = [];
 const walk = (dir, fn) => {
@@ -28,21 +30,42 @@ const walk = (dir, fn) => {
 // A drawing with words in it, like a monogram or a drawn invitation, can show names, a date or a place to
 // strangers, so its words must be drawn as shapes or the drawing kept behind the sign-in. Words hide in more
 // than the drawn text: a title or description, HTML inside the drawing, a note between <!-- and -->, and what
-// a drawing app saves about the file, like its name and who made it. A drawing exported from an app like
+// a drawing app saves about the file, like its name, who made it and the names of its layers. A drawing exported from an app like
 // Canva or Illustrator can also carry the photo it was made from, with that photo's location and date, which
 // the photo check in step 4 never sees.
 const svgWords = /<(?:[\w-]+:)?(?:text|tspan|textPath|title|desc|foreignObject)[\s>/]/i;
 const svgPicture = /<(?:[\w-]+:)?(?:image|feImage)[\s>/]|(?<![\w-])data:/i;
 // An element or a setting named with a prefix, like inkscape:label or sodipodi:docname, belongs to a drawing
 // app. SVG's own prefixes for links, language and the names themselves draw nothing that holds words.
-const svgAppNotes = /<(?:[\w-]+:)?metadata[\s>/]|<!--|<(?!svg:)[\w-]+:[\w-]+[\s>/]|\s(?!(?:xmlns|xlink|xml):)[\w-]+:[\w-]+\s*=/i;
+const svgAppNotes = /<(?:[\w-]+:)?metadata[\s>/]|<!--|<!ENTITY|<(?!svg:)[\w-]+:[\w-]+[\s>/]|\s(?!(?:xmlns|xlink|xml):)[\w-]+:[\w-]+\s*=/i;
+// Drawing apps name each part after its layer, as id="..." or data-name="...", and Figma and Illustrator use
+// the names the designer typed, like a couple's names or the street of the venue. A name an app makes up
+// itself, like clip0_1_2, Layer_1 or linearGradient12, is built from the words below and digits, so only a
+// part named with another word of three letters or more counts.
+const APP_PART_WORDS = new Set([
+  'svg', 'defs', 'symbol', 'use', 'path', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon', 'text', 'tspan', 'image', 'clippath',
+  'mask', 'pattern', 'marker', 'lineargradient', 'radialgradient', 'stop', 'filter', 'view', 'switch', 'style', 'metadata', 'title', 'desc',
+  'feblend', 'fecolormatrix', 'fecomponenttransfer', 'fecomposite', 'feconvolvematrix', 'fediffuselighting', 'fedisplacementmap',
+  'fedropshadow', 'feflood', 'fefunca', 'fefuncb', 'fefuncg', 'fefuncr', 'fegaussianblur', 'feimage', 'femerge', 'femergenode',
+  'femorphology', 'feoffset', 'fespecularlighting', 'fetile', 'feturbulence',
+  'layer', 'layers', 'group', 'clip', 'paint', 'linear', 'radial', 'gradient', 'grad', 'shape', 'shapes', 'fill', 'stroke', 'shadow',
+  'blur', 'glow', 'frame', 'vector', 'background', 'foreground', 'artboard', 'object', 'rectangle', 'union', 'subtract', 'intersect',
+  'exclude', 'compound', 'outline', 'outlines', 'copy', 'base', 'namedview', 'icon', 'svgrepo', 'bgcarrier', 'tracercarrier', 'iconcarrier',
+  'matrix', 'offset', 'flood', 'merge', 'turbulence', 'noise', 'effect', 'img', 'ebene', 'calque', 'capa', 'livello', 'laag',
+]);
+const namedPart = (value) => (value.match(/\p{L}+/gu) ?? []).some((w) => w.length >= 3 && !APP_PART_WORDS.has(w.toLowerCase()));
+const svgPartNames = (text) => [...text.matchAll(/\s(?:id|data-name)\s*=\s*(["'])([^"']*)\1/gi)].some((m) => namedPart(m[2]));
+// A label for screen readers is words anyone can read in the file too.
+const svgLabel = /\saria-label\s*=\s*(["'])[^"']*\p{L}[^"']*\1/iu;
+// A comment in the drawing's own styles, where apps write notes like a layer's name.
+const svgStyleNote = (text) => [...text.matchAll(/<(?:[\w-]+:)?style[\s>][\s\S]*?(?:<\/(?:[\w-]+:)?style>|$)/gi)].some((m) => /\/\*[\s\S]*?\p{L}/u.test(m[0]));
 const openToAll = 'anyone can open the files in public/ without signing in';
 const forGuests = 'If it\'s a picture for guests, move it to content/photos/.';
 /** What a drawing in public/ holds that strangers could read, one message each, or none. */
 const drawingProblems = (p, text) => [
-  svgWords.test(text) && `${p} has words written in it as text, and ${openToAll}, so strangers could read them. ${forGuests} If it's an ornament whose words aren't private, turn the words into shapes in your drawing app (often called Convert to outlines or Object to path), and leave out any title or description.`,
+  (svgWords.test(text) || svgLabel.test(text)) && `${p} has words written in it as text, and ${openToAll}, so strangers could read them. ${forGuests} If it's an ornament whose words aren't private, turn the words into shapes in your drawing app (often called Convert to outlines or Object to path), and leave out any title or description.`,
   svgPicture.test(text) && `${p} has a picture or a file saved inside it, and ${openToAll}. A photo carries hidden details, like where and when it was taken. ${forGuests} If it's an ornament, export it again from your drawing app as shapes alone, with no photo or picture in it.`,
-  svgAppNotes.test(text) && `${p} holds notes that your drawing app saved in it, like the file's name, who made it or comments, and ${openToAll}, so strangers could read them. ${forGuests} If it's an ornament, save it again as a plain SVG (in Inkscape, Save As and pick Plain SVG or Optimized SVG, or in Illustrator, Export As and pick SVG with Minify on), or run it through an SVG optimizer like SVGOMG.`,
+  (svgAppNotes.test(text) || svgPartNames(text) || svgStyleNote(text)) && `${p} holds notes that your drawing app saved in it, like the file's name, who made it, comments or the names of its layers, and ${openToAll}, so strangers could read them. ${forGuests} If it's an ornament, save it again as a plain SVG (in Inkscape, Save As and pick Plain SVG or Optimized SVG, or in Illustrator, Export As and pick SVG with Minify on), or run it through an SVG optimizer like SVGOMG.`,
 ].filter(Boolean);
 walk('dist/client', (found, name) => {
   // Every message names the file the same way on Windows, macOS and Linux.
@@ -66,10 +89,13 @@ walk('dist/client', (found, name) => {
 // same on Windows.
 const BUILT = ['content', 'src', 'public'];
 let listed = [];
+let gitListed = true;
 try {
   listed = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 * 1024 * 1024 }).split('\0').filter(Boolean);
 } catch {
-  // Without Git, as in a downloaded copy, the site's own folders below are all there is to check.
+  // Without Git, as in a downloaded copy or on a computer where Git isn't installed, the site's own folders
+  // below are all there is to check, and the result says so, so nobody takes it for the whole check.
+  gitListed = false;
 }
 const inGit = new Set(listed);
 // Files a computer adds by itself, like a Mac's folder settings, which hold no words anyone typed.
@@ -86,12 +112,6 @@ const takeOut = (f) => (inGit.has(f) ? 'Delete it from the repository.' : `Move 
 // file or another archive, like a .tar.gz, can hold a guest list too, as one saved as a PDF or in Word, and
 // the check below can't read inside most of them. The site never shows one to guests, so nothing is lost by
 // stopping. A file in public/ is stopped above once it is built, as a file anyone could open.
-const SPREADSHEET = /\.(csv|tsv|xls|xlsx|xlsm|xlsb|xlt|xltx|xltm|numbers|ods|ots|fods)$/i;
-const DOCUMENT = /\.(pdf|doc|docx|docm|dot|dotx|dotm|pages|odt|ott|fodt|rtf|ppt|pptx|pptm|pps|ppsx|pot|potx|key|odp|fodp|zip|7z|rar|gz|tgz|tar|bz2|xz)$/i;
-const MAIL = /\.(msg|eml|mbox|vcf)$/i;
-// A copy of the site's database, like one made with wrangler d1 export, holds every guest's name and reply and
-// the key that signs their personal links.
-const DATABASE = /\.(sql|sqlite3?|db|db3|db-journal|db-wal|db-shm|sqlite-journal|sqlite-wal|sqlite-shm)$/i;
 const databaseCopy = (f) => `is a copy of a database, like one made with wrangler d1 export, which holds your guests' names, their replies and the key that signs their personal links. ${takeOut(f)} Keep a copy like this as safe as the site's passwords, outside the repository (guides/09-privacy-and-after.md).${history(f)}`;
 // Files stopped here aren't read again below, so each gets one message.
 const stopped = new Set();
@@ -118,8 +138,10 @@ for (const f of files) {
   else if (DATABASE.test(f) && !f.startsWith('public/')) stop(f, databaseCopy(f));
 }
 // A database copied out as text, saved under another name like backup.txt, starts its lines the way a
-// database writes them, with no indent, which the site's own code never does.
-const sqlDump = (text) => /^CREATE TABLE\b/im.test(text) && /^INSERT INTO\b/im.test(text);
+// database writes them, with no indent, which the site's own code never does. A copy of the rows alone, as
+// wrangler d1 export --no-schema makes, has no CREATE TABLE, and a row that holds the key that signs the
+// personal links is enough by itself, however it was copied out.
+const sqlDump = (text) => /^INSERT INTO\b/im.test(text) || /(?:^|["'`])signing_key["'`]?[ \t]*[,|\t][ \t]*["'`]?[A-Za-z0-9_+/=-]{16,}/m.test(text);
 
 // 3. Plain files and the code should never hold a guest's email or phone number. The made-up demo guests
 // and the docs use example.com addresses and phone numbers set aside for examples: 555-0100 to 555-0199,
@@ -151,7 +173,9 @@ const sqlDump = (text) => /^CREATE TABLE\b/im.test(text) && /^INSERT INTO\b/im.t
 // So does an address at example.com, example.org or example.net themselves, set aside for examples. A longer
 // name that starts the same, like example.com.au, is a real domain and is caught.
 // Only the file and line are printed, because build logs can be read by more people than the repository.
-const email = /[A-Z0-9._%+-]+@(?!example\.(?:com|org|net)(?![\w-]|\.\w))[A-Z0-9.-]+\.[A-Z]{2,}/gi;
+// An address may use letters from any language, like one at münchen.de, and a country's own ending, written in
+// its own letters or as the xn-- form a browser turns it into.
+const email = /[\p{L}\p{N}._%+-]+@(?!example\.(?:com|org|net)(?![\w-]|\.\w))[\p{L}\p{N}.-]+\.(?:\p{L}{2,}|xn--[a-z0-9-]+)/giu;
 const noReply = /^(?:no-?reply|git)@/i;
 const phone = /(?<![\w./])\(?[2-9]\d{2}\)?[ .\/\-\u00a0\u2010-\u2015\u202f]{0,3}[2-9]\d{2}[ .\/\-\u00a0\u2010-\u2015\u202f]{0,3}\d{4}(?!(?![xX]\d|[eE][xX][tT]\.?\s?\d|_)\w|\/\d)|(?<![\w+])\+\d(?:[ ().\/\-\u00a0\u2010-\u2015\u202f]{0,2}\d){7,14}(?!\d)/g;
 // After the 00 or 011 come a country code, which never starts with 0, and the rest of the number.
@@ -190,7 +214,9 @@ const labeled = (before, m) => namedLabel.test(before) || (bareLabel.test(before
  * them become plain ones, and digits in another script, like the Arabic ٠٥٤, become 0 to 9. Unicode puts each
  * script's ten digits in a row from 0 to 9, so a digit's value is how far it is from the start of its row.
  */
-const plainLine = (line) => line.normalize('NFKC').replace(/(?![0-9])\p{Nd}/gu, (d) => {
+// A math minus sign or a middle dot between digits is one more mark a phone number can be written with, and
+// a mailto: link may write the @ as %40, so they are read as a hyphen, a dot and an @.
+const plainLine = (line) => line.normalize('NFKC').replace(/\u2212/g, '-').replace(/[\u00b7\u2027\u2219\u22c5\u30fb]/g, '.').replace(/%40/gi, '@').replace(/(?![0-9])\p{Nd}/gu, (d) => {
   const at = d.codePointAt(0);
   let start = at;
   while (/\p{Nd}/u.test(String.fromCodePoint(start - 1))) start--;
@@ -261,11 +287,19 @@ for (const f of files) {
 // slow its start and the pages guests wait for.
 // Every signed-in guest can download them as they are, so a photo must not carry what a phone or camera
 // hides in it, like where the photo was taken.
+// Copies made from version 1.0.0 may still hold that version's sample photo, which carries content credentials
+// from the tool that drew it. Told apart by its contents, so the hosts aren't led to think their own photo leaked.
+const OLD_SAMPLE_PHOTOS = ['c22bb0146270cfe8524c3a98cbb4123b989780801a96f19ca30a61716c29c428'];
 let photoBytes = 0;
 walk('content/photos', (p, name) => {
   if (/README/i.test(name)) return;
   photoBytes += statSync(p).size;
-  const hidden = photoMetadata(readFileSync(p));
+  const bytes = readFileSync(p);
+  if (OLD_SAMPLE_PHOTOS.includes(createHash('sha256').update(bytes).digest('hex'))) {
+    problems.push(`${p.split(sep).join('/')} is the kit's own sample photo from version 1.0.0, not one of yours. It carries details saved by the tool that drew it, nothing from your phone or camera, and no guest should see it anyway. Delete it, and take out any line on your pages that shows it.`);
+    return;
+  }
+  const hidden = photoMetadata(bytes);
   if (hidden.length) problems.push(`${p.split(sep).join('/')} holds hidden details from the phone, camera or editing app (${hidden.join(', ')}), which can include where and when the photo was taken. Every signed-in guest can download the photo and read them. Save it again without them, for example with Squoosh at squoosh.app, or ask your AI assistant to "remove all metadata (EXIF, XMP) from the photos in content/photos" (guides/08-photos.md, step 2).`);
 });
 if (photoBytes > 1.5 * 1024 * 1024) problems.push(`The photos in content/photos add up to ${(photoBytes / 1048576).toFixed(1)} MB. Keep them under 1.5 MB in total (see guides/08-photos.md).`);
@@ -410,4 +444,5 @@ if (problems.length) {
   process.exit(1);
 }
 if (existsSync('dist')) writeFileSync(BUILD_PASSED, 'The build finished and passed the privacy check.\n');
-console.log('Private check passed: no stray files, spreadsheets, documents, contact details or oversized photos.');
+if (!gitListed) console.warn(`Warning: Git couldn't list this folder's files, because Git isn't installed here or this folder isn't a Git repository. So only ${BUILT.map((d) => `${d}/`).join(', ')} and event.config.ts were checked, not the other files a commit would publish to GitHub. Install Git (git-scm.com), or open the folder your repository was cloned into, and run the check again before you commit.`);
+console.log(`Private check passed${gitListed ? '' : ' for the folders above only'}: no stray files, spreadsheets, documents, contact details or oversized photos.`);

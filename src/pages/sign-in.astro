@@ -7,7 +7,7 @@
 import Door from '../components/Door.astro';
 import Field from '../components/Field.astro';
 import Button from '../components/Button.astro';
-import { IN_PLACE, endSession, guestSignedIn, guestTry, isAdminPath, normalizePassword, passwordMatches, safeReturnPath, sentToDoor, signedOutNote, signInsUsedUp, startSession, tooManyTries } from '../lib/auth';
+import { IN_PLACE, endSession, endedLinkSignIn, guestSignedIn, guestTry, isAdminPath, normalizePassword, passwordMatches, safeReturnPath, sentToDoor, signedOutNote, signInsUsedUp, startSession, tooManyTries } from '../lib/auth';
 import { guestPassword, isDemo } from '../lib/env';
 import { clean, MAX } from '../lib/rsvp';
 
@@ -106,6 +106,9 @@ const typedLines = ((): string[] => {
 const note = signedOutNote(Astro.url);
 const justSignedOut = lateSignOut || (!posted && !!Astro.cookies.get(note.name)?.value);
 if (justSignedOut) Astro.cookies.delete(note.name, note.options);
+// A household whose link the hosts replaced, or who was taken off the list, would otherwise meet a password
+// box with no word why.
+const linkEnded = !posted && !session && !reloadedLink && !justSignedOut && (await endedLinkSignIn(Astro.cookies, Astro.url));
 ---
 <Door>
   {justSignedOut && <p class="message note" role="status">You’re signed out.</p>}
@@ -119,6 +122,7 @@ if (justSignedOut) Astro.cookies.delete(note.name, note.options);
     </div>
   )}
   {reloadedLink && <p class="message note" role="status">To open your invitation, open your personal link again from the message or card it came in.</p>}
+  {linkEnded && <p class="message note" role="status">Your personal link no longer opens the site, so you were signed out. If we sent you a newer link, open that one. If not, see “Lost your personal link, or need help?” below.</p>}
   <form method="post" action="/sign-in/">
     <input type="hidden" name="to" value={returnTo} />
     {message && <p class="message note" id="password-error" role="alert">{message}</p>}

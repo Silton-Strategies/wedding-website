@@ -9,8 +9,10 @@
 // The words come from both kits' samples (the bar or bat mitzvah and the wedding). Whole phrases are
 // matched, never a first name alone. The town of Quillmere is made up for the kits, so the word alone is
 // enough. The sample's people have names real families have too, like a daughter named Avery or parents
-// named Dana and Chris, so those count only alongside a made-up place, an address or a `sample: true` line,
-// which an untouched sample always still has.
+// named Dana and Chris. So a page that names them counts by itself only when none of the site's own names
+// (the name at the top of the home page, the hosts, the contact and the site's name) share them. That is a
+// page still telling guests about the sample's child, or to ask the sample's parents, on a real family's
+// site. A family that really is Dana and Chris has those names in its own config, so it passes.
 
 import { pageSettings } from '../src/lib/validate.ts';
 
@@ -36,8 +38,9 @@ export const SAMPLE_WORDS = [
 ];
 
 /**
- * The sample's people. Each is reported alongside another leftover, so a real family with one of these names
- * passes. The full names in SAMPLE_FULL_NAMES count on their own too, as below.
+ * The sample's people. Each is reported alongside another leftover. On its own it counts only when none of
+ * the site's own names share its people (sampleStrangers), so a real family with one of these names passes.
+ * The full names in SAMPLE_FULL_NAMES count on their own too, as below.
  */
 export const SAMPLE_NAMES = [
   // Bar or bat mitzvah sample
@@ -47,6 +50,18 @@ export const SAMPLE_NAMES = [
   // Version 1.0.0's samples asked guests to give these when they book a room
   'Goldman bat mitzvah', 'Park and Ellis wedding',
 ];
+
+/**
+ * The first names of the sample's people. A page that still names one of them, like "Avery chants from the
+ * Torah", counts on its own when none of the site's own names is that name (sampleStrangers).
+ */
+export const SAMPLE_FIRST_NAMES = ['Avery', 'Dana', 'Chris', 'Jamie', 'Morgan'];
+
+/**
+ * Every word that names one of the sample's people, first names and family names, so a phrase like "the
+ * Ellis home" is checked against the site's own names by its people and not by words like "home".
+ */
+const SAMPLE_PEOPLE = ['Avery', 'Rose', 'Goldman', 'Dana', 'Chris', 'Jamie', 'Park', 'Morgan', 'Ellis', 'Alex', 'Rivers'];
 
 /**
  * The sample's people by their whole names. A real family may share one, but not two of them, and not the
@@ -76,6 +91,8 @@ const CONFIG_FLAG = `\u0000${SAMPLE_FLAG}`;
 const flagged = (text) => text.startsWith(CONFIG_FLAG) || FLAG_LINE.test(pageSettings(text) ?? '');
 // configText marks the home page's name the same way, so the check can tell it from the other settings.
 const HERO_MARK = '\u0000hero.name: ';
+// The hosts, the contact and the site's name are marked too, as the site's own names (ownNames).
+const OWN_MARK = '\u0000own: ';
 
 /** A note to the hosts in the sample's visible text, like "(Hosts: add the link here.)". */
 export const HOST_NOTE = '(Hosts:';
@@ -95,6 +112,7 @@ const matcher = (word) => new RegExp(`(?<![\\p{L}\\p{N}])${escape(word)}(?![\\p{
 export function configText(config) {
   const out = config?.sample === true ? [CONFIG_FLAG] : [];
   if (typeof config?.hero?.name === 'string') out.push(`${HERO_MARK}${config.hero.name}`);
+  for (const k of ['hosts', 'contact', 'siteName']) if (typeof config?.[k] === 'string') out.push(`${OWN_MARK}${config[k]}`);
   const walk = (v) => {
     if (typeof v === 'string') out.push(v);
     else if (Array.isArray(v)) v.forEach(walk);
@@ -131,6 +149,23 @@ export function holdsSample(config) {
   return SAMPLE_EVENTS.some((s) => s.hero === config.hero?.name && s.placeLine === config.placeLine && eventKeys(s.events) === own);
 }
 
+const nameWords = (text) => (text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []);
+
+/** Every word of the site's own names, as configText marks them in event.config.ts. */
+function ownNames(texts) {
+  const lines = Object.values(texts).flatMap((text) => text.split('\n').filter((l) => l.startsWith(HERO_MARK) || l.startsWith(OWN_MARK)));
+  return new Set(lines.flatMap(nameWords));
+}
+
+/**
+ * Whether a sample name or phrase names only people who aren't the site's own: none of the sample people it
+ * names is a word of the hero name, the hosts, the contact or the site's name.
+ */
+function sampleStrangers(word, own) {
+  const people = nameWords(word).filter((w) => SAMPLE_PEOPLE.some((p) => p.toLowerCase() === w));
+  return people.length > 0 && !people.some((w) => own.has(w));
+}
+
 /** Notes like <!-- Hosts: ... --> are dropped when the site is built (astro.config.mjs), so they are left out. */
 export const visibleText = (markdown) => markdown.replace(/<!--[\s\S]*?(-->|$)/g, ' ');
 
@@ -157,16 +192,28 @@ export function findSampleLeftovers(texts, { photos = [], keep = [] } = {}) {
   look([...SAMPLE_WORDS, HOST_NOTE]);
   const heroNames = Object.values(texts).flatMap((text) => text.split('\n').filter((l) => l.startsWith(HERO_MARK)));
   const fullNames = SAMPLE_FULL_NAMES.filter((n) => !kept.has(n.toLowerCase()) && Object.values(texts).some((text) => matcher(n).test(text)));
-  const ownNames = fullNames.length >= 2 || fullNames.some((n) => heroNames.some((l) => matcher(n).test(l)));
-  if (found.length || ownNames) {
+  const sampleCast = fullNames.length >= 2 || fullNames.some((n) => heroNames.some((l) => matcher(n).test(l)));
+  const own = ownNames(texts);
+  const before = found.length;
+  if (found.length || sampleCast) {
     for (const f of SAMPLE_FILES) {
       const where = Object.keys(texts).filter((file) => file === f || file.endsWith(`/${f}`));
       if (where.length && !kept.has(f)) found.push({ word: f, where });
     }
-    const before = found.length;
     look([...SAMPLE_NAMES, ...SAMPLE_PHRASES]);
+  } else {
+    look(SAMPLE_NAMES.filter((n) => sampleStrangers(n, own)));
+  }
+  // A first name inside a sample phrase on the same page, like "Dana" in "Dana or Chris", adds nothing new to
+  // read, and once the hosts keep that phrase on purpose they mean its names too.
+  const covered = (name, where) => where.every((file) => SAMPLE_NAMES.some((n) => nameWords(n).includes(name.toLowerCase()) && matcher(n).test(texts[file] ?? '')));
+  const firstBefore = found.length;
+  look(SAMPLE_FIRST_NAMES.filter((n) => sampleStrangers(n, own)));
+  found.splice(firstBefore, found.length - firstBefore, ...found.slice(firstBefore).filter((f) => !covered(f.word, f.where)));
+  for (const f of found.slice(before)) {
     // These names stop the deploy by themselves, so the message offers the way to keep them.
-    if (ownNames) for (const f of found.slice(before)) if (fullNames.includes(f.word)) f.alone = fullNames;
+    if (sampleCast && fullNames.includes(f.word)) f.alone = fullNames;
+    else if ((SAMPLE_NAMES.includes(f.word) || SAMPLE_FIRST_NAMES.includes(f.word)) && sampleStrangers(f.word, own)) f.stranger = true;
   }
   // Checked after the names, so a stand-in link alone never makes a family's own names count.
   for (const host of STAND_IN_HOSTS) {
@@ -178,18 +225,19 @@ export function findSampleLeftovers(texts, { photos = [], keep = [] } = {}) {
 
 /** One plain sentence about every leftover, for the deploy check. */
 export function describeLeftovers(found) {
-  const say = ({ word, where, alone }) => {
+  const say = ({ word, where, alone, stranger }) => {
     if (word === SAMPLE_FLAG) return `The line "${SAMPLE_FLAG}" at the top of ${where.join(', ')}. Each of these files is still the kit's sample, with wording, dress codes and promises that may not fit your event. Read each one through, change every detail to yours, and then delete that line from it`;
     if (SAMPLE_FILES.includes(word)) return `The sample's own page ${where.join(', ')}. If it's about your own child of that name, that's fine, and it stops counting once the rest of this list is gone. Otherwise rename the file for your own page, or delete it`;
     if (STAND_IN_HOSTS.includes(word)) return `A link to ${word} in ${where.join(', ')}. It's a stand-in from the sample. Put in the real page, or take that line out`;
     if (alone) return `"${word}" in ${where.join(', ')}. It's one of the sample's made-up people, and ${alone.length > 1 ? `with ${alone.filter((n) => n !== word).map((n) => `"${n}"`).join(' and ')} also still there` : 'as the name at the top of the home page'} the sample's people would still be on your site. Put in your own names. If these really are yours, keep them on purpose with the variable KEEP_SAMPLE_WORDS, for example KEEP_SAMPLE_WORDS="${alone.join(',')}"`;
+    if (stranger) return `"${word}" in ${where.join(', ')}. It names one of the sample's made-up people, and none of your own names in event.config.ts (hero.name, hosts, contact or siteName) is that name, so guests would read about someone who isn't part of your event. Put in your own names. If this really is someone at your event, keep it on purpose with the variable KEEP_SAMPLE_WORDS, for example KEEP_SAMPLE_WORDS="${word}"`;
     if (SAMPLE_NAMES.includes(word)) return `"${word}" in ${where.join(', ')}. If this is your own name, or your child's, that's fine: it stops counting by itself once the rest of this list is gone, so it needs no KEEP_SAMPLE_WORDS`;
     return `${word === HOST_NOTE ? 'A "(Hosts: …)" note' : `"${word}"`} in ${where.join(', ')}`;
   };
   const list = found.map((f) => `\n      ${say(f)}`).join('');
   // The example is a word this site really holds, so it never names the other kit's sample. A name needs no
   // variable, since it stops counting with the rest, so it is never the example.
-  const example = found.map((f) => f.word).find((w) => w !== SAMPLE_FLAG && w !== HOST_NOTE && !SAMPLE_FILES.includes(w) && !SAMPLE_NAMES.includes(w) && !STAND_IN_HOSTS.includes(w));
+  const example = found.map((f) => f.word).find((w) => w !== SAMPLE_FLAG && w !== HOST_NOTE && !SAMPLE_FILES.includes(w) && !SAMPLE_NAMES.includes(w) && !SAMPLE_FIRST_NAMES.includes(w) && !STAND_IN_HOSTS.includes(w));
   const keep = example ? ` If one of these really is yours, like a venue that shares a sample's name, keep it on purpose with the variable KEEP_SAMPLE_WORDS, for example KEEP_SAMPLE_WORDS="${example}" (guides/01-setup.md, "If something goes wrong").` : '';
   return `The sample's made-up text is still in your site, so guests would read it:${list}\n    Replace each with your own words, or remove it (START-HERE.md, step 6). Notes inside <!-- Hosts: --> are fine, because they never reach guests.${keep}`;
 }

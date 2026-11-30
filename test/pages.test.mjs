@@ -107,9 +107,12 @@ test('a thank-you shows only right after a reply is really saved, not from the a
   const thanks = await render('rsvp', { path: '/rsvp/?saved=1', session: household('H1'), cookie: flag });
   assert.match(thanks.html, /Thank you/);
 
-  // The shared-password thank-you needs the flag too.
-  const openThanks = await render('rsvp', { path: '/rsvp/?thanks=yes', session: guest, cookie: '__Host-saved=yes' });
+  // The shared-password thank-you needs the flag too, made for the same sign-in (shared-device-replies.test.mjs).
+  const signIn = { ...guest, i: 'sign-in-one' };
+  const openThanks = await render('rsvp', { path: '/rsvp/?thanks=yes', session: signIn, cookie: `__Host-saved=${encodeURIComponent('yes|sign-in-one')}` });
   assert.match(openThanks.html, /Thank you/);
+  const otherSignIn = await render('rsvp', { path: '/rsvp/?thanks=yes', session: { ...guest, i: 'sign-in-two' }, cookie: `__Host-saved=${encodeURIComponent('yes|sign-in-one')}` });
+  assert.doesNotMatch(otherSignIn.html, /Thank you/);
 });
 
 test('the demo’s thank-you says what the visitor just sent, though nothing is saved', { skip: DEMO_SKIP }, async () => {

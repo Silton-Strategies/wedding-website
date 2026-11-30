@@ -10,7 +10,7 @@ This guide is the short version of setup, for when you want the big picture or n
 ## What you need
 
 - **GitHub**, a free account where your copy of the site's files lives. A file holder like this is called a repository, or repo for short.
-- **Cloudflare**, a free account that runs your site. Your site runs as a Worker, which is a small program on Cloudflare's computers. Your guest list and replies are kept in D1, a small database that comes with it.
+- **Cloudflare**, an account that runs your site. Your site runs as a Worker, which is a small program on Cloudflare's computers. Your guest list and replies are kept in D1, a small database that comes with it. The free plan is enough to set up and try the site. From your first guest list import, even the one-row test in [START-HERE step 11](../START-HERE.md#step-11-test-it-with-yourself-as-a-guest), until after the event, you need its Workers Paid plan, about 5 dollars a month ([the free plan and its limits](#the-free-plan-and-its-limits)).
 - **An AI assistant**, like Claude or ChatGPT, to make changes with you.
 
 You don't need to know how to code. You need to be able to copy, paste and click.

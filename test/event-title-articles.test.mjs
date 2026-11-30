@@ -21,6 +21,21 @@ test('a title with another language\'s own article stays as the hosts wrote it',
   assert.equal(theEvent('Der Polterabend'), 'Der Polterabend');
   assert.equal(theEvent('L’Apéro'), 'L’Apéro');
   assert.equal(theEvent('la fiesta', true), 'La fiesta');
+  assert.equal(theEvent('O Casamento'), 'O Casamento');
+  assert.equal(theEvent('Os Noivos'), 'Os Noivos');
+  assert.equal(theEvent('As Bodas'), 'As Bodas');
+  assert.equal(theEvent('De Bruiloft'), 'De Bruiloft');
+  assert.equal(theEvent('Het Feest'), 'Het Feest');
+});
+
+test('a Hebrew L’Chaim or Le Chaim is a name, not a French article, so it still gets "the"', () => {
+  assert.equal(theEvent('L’Chaim Kiddush'), 'the L’Chaim Kiddush');
+  assert.equal(theEvent("L'Chaim Toast"), "the L'Chaim Toast");
+  assert.equal(theEvent('Le Chaim Toast'), 'the Le Chaim Toast');
+  assert.equal(theEvent('LeChaim Reception', true), 'The LeChaim Reception');
+  // A French title that starts the same way keeps its own article.
+  assert.equal(theEvent('Le Champagne'), 'Le Champagne');
+  assert.equal(theEvent('L’Apéro', true), 'L’Apéro');
 });
 
 test('a word that only starts like an article still gets "the"', () => {

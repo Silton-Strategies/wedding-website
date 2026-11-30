@@ -1,5 +1,8 @@
 // A full check of a running site: the locked door, the shared guest password, a test household
-// with a personal link, the reply, and the admin counts. It removes everything it made.
+// with a personal link, the reply, and the admin counts. It removes the test household, its reply and its
+// shared-password reply. The counts of sign-in tries and saved replies it adds to the database's attempts
+// table stay, since the site keeps them to slow down guessing. They hold no names, and the site clears them
+// on its own after three days.
 // It runs against the site on your own computer, because the test API it uses answers only there:
 //   BASE=http://localhost:8787 GUEST_PASSWORD=… ADMIN_PASSWORD=… npm run smoke
 // KEEP_TEST=1 leaves the test household in place and prints its link, so you can try it by hand.

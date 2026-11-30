@@ -16,20 +16,27 @@ const real = {
     contact: 'Reach Dana or Chris by email.',
     hero: { name: 'Avery Rose Levin' },
     rsvp: { noteLabel: 'A note for Avery (optional)' },
-    events: [{ title: 'Jamie & Morgan’s welcome dinner', place: 'Our own garden' }],
+    events: [{ title: 'Welcome dinner', place: 'Our own garden' }],
   }),
   'content/pages/about-avery.md': visibleText('---\ntitle: About Avery\n---\n\nAvery loves soccer.\n'),
+};
+const couple = {
+  'event.config.ts': configText({ siteName: 'Jamie & Sam', hosts: 'Jamie and Sam', contact: 'Jamie or Sam', hero: { name: 'Jamie & Sam' } }),
   'content/pages/wedding.md': visibleText('---\ntitle: Our day\n---\n\nJamie Park and Sam Lee, with Robin Shaw officiating.\n'),
 };
 
 test('a real family with the sample\'s names passes the sample check', () => {
   assert.deepEqual(findSampleLeftovers(real), []);
+  assert.deepEqual(findSampleLeftovers(couple), []);
 });
 
 test('the names are still reported alongside the sample\'s other leftovers, each saying an own name is fine', () => {
   const found = findSampleLeftovers({ ...real, 'content/pages/travel.md': visibleText('Stay at the Quillmere Wharf Hotel.') });
   const got = words(found);
-  for (const w of ['Quillmere Wharf Hotel', 'Avery’s Bat Mitzvah', 'Dana and Chris', 'Jamie Park', 'about-avery.md']) assert.ok(got.includes(w), `${w}: ${got}`);
+  for (const w of ['Quillmere Wharf Hotel', 'Avery’s Bat Mitzvah', 'Dana and Chris', 'about-avery.md']) assert.ok(got.includes(w), `${w}: ${got}`);
+  const theirs = findSampleLeftovers({ ...couple, 'content/pages/travel.md': visibleText('Stay at the Quillmere Wharf Hotel.') });
+  assert.ok(words(theirs).includes('Jamie Park'), words(theirs).join(', '));
+  found.push(...theirs.filter((f) => f.word === 'Jamie Park'));
   const said = describeLeftovers(found);
   assert.match(said, /"Jamie Park" in content\/pages\/wedding\.md\. If this is your own name, or your child's, that's fine: it stops counting by itself once the rest of this list is gone, so it needs no KEEP_SAMPLE_WORDS/);
   // The way past offered is for the place, never for a name, which needs no variable. The town's name is

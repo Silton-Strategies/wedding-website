@@ -7,7 +7,7 @@ import Site from '../../layouts/Site.astro';
 import SectionHeading from '../../components/SectionHeading.astro';
 import NameList from '../../components/NameList.astro';
 import Button from '../../components/Button.astro';
-import { importGuests, linksShown, newLink, newLinksForUnopened, deleteHousehold, erasePerson, peopleTakenOff, LinksMadeAlready, removeHousehold, openRepliesOf, orphanedEvents, sheetColumns, sheetTemplate, toCsv, type ImportResult } from '../../lib/admin';
+import { importGuests, linksShown, newLink, newLinksForUnopened, deleteHousehold, erasePerson, typedNameAfterErase, peopleTakenOff, LinksMadeAlready, removeHousehold, openRepliesOf, orphanedEvents, sheetColumns, sheetTemplate, toCsv, type ImportResult } from '../../lib/admin';
 import { randomToken } from '../../lib/auth';
 import { db, type Household } from '../../lib/db';
 import { site } from '../../lib/config';
@@ -30,7 +30,12 @@ const utf16Of = (b: Uint8Array): 'utf-16le' | 'utf-16be' | null => {
 // Excel on Windows saves CSV files in Windows-1252, not UTF-8. Reading those as UTF-8 turns "José" into "Jos�".
 // Excel set to another language saves in that language's code page instead, which no file says, so Hebrew,
 // Greek or Polish names read this way come out garbled. The host is told, with a row of the sheet to check.
-const readSheet = (bytes: ArrayBuffer): { text: string; notUtf8: string | null } => {
+// An Excel or Numbers workbook is a zip file, and an older .xls starts with its own mark. Read as text either
+// looks like a file in the wrong encoding, so the host would be told to fix something that isn't the problem.
+const workbook = (b: Uint8Array) => (b[0] === 0x50 && b[1] === 0x4b && b[2] === 0x03 && b[3] === 0x04)
+  || (b[0] === 0xd0 && b[1] === 0xcf && b[2] === 0x11 && b[3] === 0xe0);
+const readSheet = (bytes: ArrayBuffer): { text: string; notUtf8: string | null; workbook?: boolean } => {
+  if (workbook(new Uint8Array(bytes))) return { text: '', notUtf8: null, workbook: true };
   const utf16 = utf16Of(new Uint8Array(bytes));
   if (utf16) return { text: new TextDecoder(utf16).decode(bytes), notUtf8: null };
   try { return { text: new TextDecoder('utf-8', { fatal: true }).decode(bytes), notUtf8: null }; } catch {
@@ -50,7 +55,7 @@ let eraseCheck: { id: string; name: string } | null = null;
 let erasePeople: { id: string; first: string; last: string; plus_one_of: string | null; status: string }[] = [];
 let eraseCounted = false;
 /** One person about to be erased, shown for a yes first. */
-let personCheck: { id: string; name: string; household: string; guest: boolean; guests: string[] } | null = null;
+let personCheck: { id: string; name: string; household: string; guest: boolean; guests: string[]; typedName: { now: string; rebuilt: string } | null } | null = null;
 /** A household about to get a new link, or to be removed, shown for a yes first, so one press never does either. */
 let linkCheck: { id: string; name: string } | null = null;
 let removeCheck: { id: string; name: string } | null = null;
@@ -72,7 +77,8 @@ if (form && isDemo() && action !== 'preview') {
     const file = form.get('file');
     const read = file instanceof File && file.size ? readSheet(await file.arrayBuffer()) : { text: String(form.get('csv') ?? ''), notUtf8: null };
     sheetText = read.text;
-    if (!sheetText.trim()) message = 'Choose the CSV file or paste the sheet first.';
+    if ('workbook' in read && read.workbook) message = 'This is an Excel or Numbers workbook, not a CSV file, so nothing was read. Save it as CSV UTF-8 first, then choose that file. In Excel, that’s File, then Save As, then CSV UTF-8 (Comma delimited). In Numbers, it’s File, then Export To, then CSV, with Unicode (UTF-8) as the text encoding.';
+    else if (!sheetText.trim()) message = 'Choose the CSV file or paste the sheet first.';
     else if (action === 'preview') {
       result = await importGuests(sheetText, Astro.url.origin, { preview: true, keepFor });
       if (read.notUtf8 !== null) result.problems.unshift(`This file wasn’t saved as CSV UTF-8, so it was read as Western European text, the way Excel on Windows saves it in English. Names in another alphabet, or with letters like ł, ğ or ő, may have come out garbled.${read.notUtf8 ? ` For example, one row reads “${read.notUtf8}”.` : ''} If any name looks wrong, save the sheet again as CSV UTF-8 and import that file. In Excel, that’s File, then Save As, then CSV UTF-8 (Comma delimited).`);
@@ -134,16 +140,16 @@ if (form && isDemo() && action !== 'preview') {
     if (!p) message = 'That person is already gone.';
     else if (action === 'erase-person-check') {
       const guests = await db().prepare('SELECT first, last FROM people WHERE plus_one_of = ? ORDER BY sort, id').bind(id).all<{ first: string; last: string }>();
-      personCheck = { id: p.id, name: [p.first, p.last].filter(Boolean).join(' ') || 'A guest whose name wasn’t given', household: p.household, guest: !!p.plus_one_of, guests: guests.results.map((g) => [g.first, g.last].filter(Boolean).join(' ') || 'a guest whose name wasn’t given') };
+      personCheck = { id: p.id, name: [p.first, p.last].filter(Boolean).join(' ') || 'A guest whose name wasn’t given', household: p.household, guest: !!p.plus_one_of, guests: guests.results.map((g) => [g.first, g.last].filter(Boolean).join(' ') || 'a guest whose name wasn’t given'), typedName: await typedNameAfterErase(p.id) };
     } else {
-      const r = await erasePerson(id);
+      const r = await erasePerson(id, { rebuildName: form.get('rebuild_name') === '1' });
       if ('refused' in r) {
         message = r.refused === 'gone' ? 'That person is already gone.'
           : r.refused === 'place' ? 'A family listed by size has numbered places, not names, so there’s nobody to erase one by one. Use Erase for the household, or change its family_size in the sheet and import it again.'
           : 'That’s the last person named in the household, so erase the whole household instead, with Erase beside it.';
       } else {
         const e = r.erased;
-        message = `Erased ${e.name} for good${e.guest ? '' : `, with ${e.guests ? `${e.guests === 1 ? 'the guest' : `the ${e.guests} guests`} they named and ` : ''}every answer they gave`}.${e.noteCleared ? ` They sent the household’s last reply, so the note and dietary or access needs it carried were erased too, even if someone else in the household wrote them first. ${e.household} is asked to finish its reply again.` : ''} ${e.guest ? 'They no longer count.' : `${e.household} stays on the guest list. Its email and phone stay too, so if they were this person’s, change them in your sheet and import it again.`} If they’re still in your sheet, take them out, or the next import adds them again.`;
+        message = `Erased ${e.name} for good${e.guest ? '' : `, with ${e.guests ? `${e.guests === 1 ? 'the guest' : `the ${e.guests} guests`} they named and ` : ''}every answer they gave`}.${e.noteCleared ? ` They sent the household’s last reply, so the note and dietary or access needs it carried were erased too, even if someone else in the household wrote them first. ${e.household} is asked to finish its reply again.` : ''} ${e.guest ? 'They no longer count.' : `${e.household} stays on the guest list. Its email and phone stay too, so if they were this person’s, change them in your sheet and import it again.`}${e.renamed ? ` The household’s name held theirs, so it’s now ${e.household}. In your sheet, change its household_name too, or leave it empty so the site makes it from the people, or the next import puts the old name back.` : ''}${e.nameStill ? ` The household’s name, ${e.household}, still holds their name, on its greeting and in every download. Change its household_name in your sheet, or leave it empty so the site makes it from the people, and import it again.` : ''} If they’re still in your sheet, take them out, or the next import adds them again.`;
       }
     }
   } else if (action === 'erase-check' || action === 'erase') {
@@ -433,6 +439,10 @@ const ageLines = (['child', 'adult'] as const).map((to) => {
         <p class="note">Two copies stay after Erase. Cloudflare keeps a history of the database, called Time Travel, for 7 days on the Free plan and 30 days on paid plans. And any list you downloaded still holds them, so delete or edit those files too. If they’re in your sheet, take them out, or the next import adds them again.</p>
         <form method="post">
           <input type="hidden" name="action" value="erase-person" /><input type="hidden" name="person" value={personCheck.id} />
+          {personCheck.typedName && <p class="note">The name you gave this household, {personCheck.typedName.now}, holds their name, so it would keep showing on the household’s greeting and in every download. Leave the box checked to change it.</p>}
+          {personCheck.typedName && (
+            <p><label><input type="checkbox" name="rebuild_name" value="1" checked /> Change the household’s name from {personCheck.typedName.now} to {personCheck.typedName.rebuilt}, made from the people who stay</label></p>
+          )}
           <div class="actions"><Button type="submit">Erase for good</Button><Button href="/admin/guest-list/" variant="outline">Cancel</Button></div>
         </form>
       </div>

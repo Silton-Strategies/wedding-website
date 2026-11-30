@@ -77,10 +77,13 @@ If the hosts are co-parents in two households, say who is hosting the way you'd 
    **Paste this to your AI assistant:**
 
    ```
-   Write a new page for my event site at content/pages/what-to-expect.md.
-   It's a guide for guests who have never been to a [wedding like ours /
-   bat mitzvah / ceremony like ours]. Use the same front matter as
-   the other pages in content/pages, with menu: Guide and order: 20.
+   Rewrite the guide page on my event site for guests who have never
+   been to a [wedding like ours / bat mitzvah / ceremony like ours].
+   Start from the guide page my kit already has in content/pages:
+   what-to-expect.md in the mitzvah kit, or ceremony-guide.md in the
+   wedding kit. Change that page instead of adding a second one, and
+   keep its front matter, with its own menu and order. If neither page
+   is there, make one with an order no other page in content/pages uses.
    Use ## headings for each section, short paragraphs and plain words.
    Here's what guests should know: [your notes].
    ```

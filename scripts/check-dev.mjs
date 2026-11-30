@@ -15,16 +15,27 @@ import { createServer } from 'node:net';
 import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CookieJar } from './cookie-jar.mjs';
+import { personalFile } from './private-files.mjs';
 import { tempFolder } from './real-folder.mjs';
 
 // A fixed port could already be taken, like by the hosts' own npm run dev, and the check would then talk to
-// that server instead. The system names a free one when asked for port 0.
-const port = Number(process.env.PORT) || await new Promise((done, fail) => {
-  const probe = createServer().once('error', fail).listen(0, 'localhost', () => {
-    const { port: free } = probe.address();
-    probe.close(() => done(free));
+// that server instead. The system names a free one when asked for port 0, and a port given with PORT is
+// tried first, so a taken one stops the check before it sends a password to someone else's server.
+const free = (want) => new Promise((done, fail) => {
+  const probe = createServer().once('error', fail).listen(want, 'localhost', () => {
+    const { port: got } = probe.address();
+    probe.close(() => done(got));
   });
 });
+const asked = Number(process.env.PORT) || 0;
+let port;
+try {
+  port = await free(asked);
+} catch (e) {
+  if (!asked) throw e;
+  console.error(`Port ${asked} is already in use, maybe by another npm run dev, so the check didn't start. Stop the program using it, or run the check with another PORT, or with none and it picks a free one.`);
+  process.exit(1);
+}
 const base = `http://localhost:${port}`;
 const root = fileURLToPath(new URL('..', import.meta.url));
 
@@ -33,10 +44,9 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 // system's temporary folder, where a run stopped partway could leave them.
 const SITE_FILES = ['astro.config.mjs', 'event.config.ts', 'package.json', 'wrangler.jsonc', 'tsconfig.json', 'content', 'src', 'public', 'scripts'];
 // The same kinds of files inside the site's own folders, which the site never shows to guests.
-const personal = /\.(csv|tsv|xlsx?|xls[mbt]|xlt[xm]?|numbers|ods|ots|fods|pdf|docx?|pages|rtf|sql|sqlite3?|db|vcf|eml|msg|mbox|zip)$/i;
 const keep = (src) => {
   const path = relative(root, src).split(sep).join('/');
-  return path === '' || path === 'src/demo/guests.csv' || !personal.test(path);
+  return path === '' || path === 'src/demo/guests.csv' || !personalFile(path);
 };
 // By its real path, since on Windows the system's temporary folder is often given in its short form, like
 // C:\Users\RUNNER~1, which the test server refuses to serve files from.
@@ -102,15 +112,21 @@ function openPage() {
 let failed;
 try {
   let door = { status: 0, body: '' };
-  for (let i = 0; i < 90 && door.status === 0; i++) {
+  // Astro moves to the next port when the one it was given is taken by the time it starts, and then the
+  // server on this port is someone else's.
+  let moved;
+  for (let i = 0; i < 90 && door.status === 0 && !moved; i++) {
     await new Promise((r) => setTimeout(r, 1000));
+    moved = [...log.matchAll(/https?:\/\/localhost:(\d+)/g)].map((m) => Number(m[1])).find((p) => p !== port);
+    if (moved) break;
     try {
       door = await go('/');
     } catch {
       // Not listening yet.
     }
   }
-  if (door.status !== 200) failed = { what: 'the sign-in page', ...door };
+  if (moved) failed = { what: `the sign-in page, because port ${port} was taken and the test server started on port ${moved} instead. Run the check again, with another PORT or none`, status: 0, body: '' };
+  else if (door.status !== 200) failed = { what: 'the sign-in page', ...door };
   else {
     const signIn = await go('/sign-in/', { form: { password: guestPassword, to: '/' } });
     if (signIn.status !== 302 || !jar.header) failed = { what: 'a sign-in with the guest password', ...signIn };

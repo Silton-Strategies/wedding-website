@@ -1,4 +1,4 @@
-import { db, getSetting, type Household, type Invitation, type Person, type Reply } from './db';
+import { db, getSetting, loadHousehold, type Household, type Invitation, type Person, type Reply } from './db';
 import { invitedTo } from './events';
 // The same wording as the RSVP page, so the message after Send matches the question on the form.
 import { theEvent } from '../components/event-title';
@@ -139,12 +139,19 @@ export function replyByPassed(now = Date.now()): boolean {
  * Whether a household has answered every question on its form. A household invited to one more event,
  * or given one more person, after replying is asked again. So is one whose note or accommodations a
  * guest list change cleared (needs_reconfirm), so nobody counts on a need that was lost. A household
- * with nobody left on the guest list has answered nothing.
+ * with nobody left on the guest list, or invited to no event yet, has answered nothing, so it is never
+ * thanked for a reply it didn't send.
  */
 export function householdAnswered(view: { household: Household | null; people: Person[]; invitations: Invitation[]; replies: { person_id: string; event: string }[]; events: { slug: string }[] }): boolean {
   const listed = view.people.filter((p) => !p.plus_one_of);
-  return !!view.household && listed.length > 0 && !view.household.needs_reconfirm
+  return !!view.household && listed.length > 0 && !nothingToAnswer(view) && !view.household.needs_reconfirm
     && listed.every((p) => view.events.every((e) => !invitedTo(view.invitations, p, e.slug) || view.replies.some((r) => r.person_id === p.id && r.event === e.slug)));
+}
+
+/** Whether a household has people on the guest list but none of them is invited to any event yet. */
+export function nothingToAnswer(view: { household: Household | null; people: Person[]; invitations: Invitation[]; events: { slug: string }[] }): boolean {
+  const listed = view.people.filter((p) => !p.plus_one_of);
+  return !!view.household && listed.length > 0 && !listed.some((p) => view.events.some((e) => invitedTo(view.invitations, p, e.slug)));
 }
 
 /**
@@ -173,6 +180,8 @@ export interface HouseholdSave {
   preview?: { coming: number; guests: Person[]; replies: { person_id: string; event: string; attending: number }[] };
   /** Set when nothing was saved because `mayWrite` said no, as when a household has saved too often today. */
   limited?: boolean;
+  /** Set when this save lost a race to an identical one, so nothing was written and the save `mayWrite` took can go back. */
+  unchanged?: boolean;
 }
 
 /**
@@ -191,6 +200,8 @@ export async function saveHouseholdReply(
   const listed = people.filter((p) => !p.plus_one_of);
   // A household whose people were all taken off has nobody to answer for, so nothing is saved for it.
   if (!listed.length) return { missing: ['someone on the invitation'] };
+  // Nor does one whose people are invited to no event yet, which would otherwise be saved as a no.
+  if (!site.events.some((e) => listed.some((p) => invitedTo(invitations, p, e.slug)))) return { missing: ['an event on the invitation'] };
   const missing: string[] = [];
   const invalid: string[] = [];
   const add = (what: string, field: string) => { missing.push(what); invalid.push(field); };
@@ -218,11 +229,10 @@ export async function saveHouseholdReply(
         const raw = String(form.get(g.field) ?? '').trim();
         const n = wholeNumber(raw) ? Number(raw) : NaN;
         if (!(n >= 0 && n <= g.list.length)) {
-          // 1.5 is below the limit, so it is told it needs a whole number rather than a smaller one. -1 is
-          // whole already, so it is only told where the numbers start, as the page's own check says.
+          // 1.5 is below the limit, so it is told it needs a whole number rather than a smaller one. A number
+          // over the limit and -1 are both told the same range, as the page's own check says.
           const at = `for ${g.word ? `the ${g.word} at ` : ''}${titleOf(slug)}`;
           add(raw === '' ? `how many ${g.word ? `${g.word} are` : 'are'} coming to ${titleOf(slug)}`
-            : wholeNumber(raw) ? `a number up to ${g.list.length} ${at}`
             : wholeNumber(raw.replace(/^-/, '')) ? `a number from 0 to ${g.list.length} ${at}` : `a whole number from 0 to ${g.list.length} ${at}`, g.field);
           continue;
         }
@@ -313,18 +323,23 @@ export async function saveHouseholdReply(
   const declining = listed.filter((p) => p.plus_ones > 0 && !answers.some((a) => a.person === p.id && a.attending)).map((p) => p.id);
   const access = coming ? accessNote(form) : null;
   const note = clean(form.get('note'), MAX.text) || null;
-  if (opts.replies && before === (household.rev ?? '') && household.coming === coming && household.access_note === access && household.note === note
-    && household.changed_by_id === (answeredBy?.id ?? null) && !household.needs_reconfirm) {
+  // Whether this form says exactly what a saved reply already says. Its version isn't compared, so a form
+  // sent twice by a double tap, whose second copy carries the version from before the first save, ends on
+  // the thank-you page instead of reading as someone else's change.
+  const sameAsSaved = (h: Household, saved: Person[], replies: Reply[]) => {
+    if (h.coming !== coming || h.access_note !== access || h.note !== note || h.changed_by_id !== (answeredBy?.id ?? null) || h.needs_reconfirm) return false;
     const ids = new Set(listed.map((p) => p.id));
-    const kept = people.filter((x) => x.plus_one_of && ids.has(x.plus_one_of) && !declining.includes(x.plus_one_of));
+    if (saved.filter((x) => !x.plus_one_of).length !== ids.size || !saved.every((x) => x.plus_one_of || ids.has(x.id))) return false;
+    const kept = saved.filter((x) => x.plus_one_of && ids.has(x.plus_one_of) && !declining.includes(x.plus_one_of));
     const sameGuests = kept.length === guests.length
       && guests.every((g) => kept.some((x) => x.id === g.id && x.first === g.first && x.last === g.last));
-    const answered = new Set([...ids, ...people.filter((x) => x.plus_one_of && ids.has(x.plus_one_of)).map((x) => x.id)]);
-    const stored = opts.replies.filter((r) => answered.has(r.person_id));
+    const answered = new Set([...ids, ...saved.filter((x) => x.plus_one_of && ids.has(x.plus_one_of)).map((x) => x.id)]);
+    const stored = replies.filter((r) => answered.has(r.person_id));
     const sameAnswers = stored.length === answers.length
       && answers.every((a) => stored.some((r) => r.person_id === a.person && r.event === a.event && r.attending === a.attending));
-    if (sameGuests && sameAnswers) return { missing: [] };
-  }
+    return sameGuests && sameAnswers;
+  };
+  if (opts.replies && sameAsSaved(household, people, opts.replies)) return { missing: [] };
   if (opts.mayWrite && !(await opts.mayWrite())) return { missing: [], limited: true };
 
   // Every statement after the first runs only if the first one claimed this save. The first one
@@ -372,7 +387,12 @@ export async function saveHouseholdReply(
   ).bind(coming, access, note, answeredBy?.first ?? null, answeredBy?.id ?? null, household.id, after));
   const [claim] = await d.batch(stmts);
   if (claim.meta.changes) return { missing: [] };
-  return { missing: [], stale: (await rsvpOpen()) ? 'changed' : 'closed' };
+  if (!(await rsvpOpen())) return { missing: [], stale: 'closed' };
+  // Two copies of one form sent at once both pass the check above, and the second loses the race to the
+  // first. When what is saved now is what this one says, nothing was lost, so it counts as saved.
+  const now = await loadHousehold(household.id);
+  if (now && sameAsSaved(now.household, now.people, now.replies)) return { missing: [], unchanged: true };
+  return { missing: [], stale: 'changed' };
 }
 
 /**

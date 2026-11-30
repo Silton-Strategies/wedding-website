@@ -243,15 +243,23 @@ const phoneBucket = (v: string | null | undefined) => phoneDigits(v).slice(-7);
 
 /** The words of a name as a guest might shorten them, keeping initials, so "J. Lee" and "K. Lee" stay two names. */
 const guestWords = (v: string | null | undefined) => normName(v).split(/[^\p{L}\p{N}]+/u).filter((w) => w && !['and', 'the', 'family', 'household'].includes(w));
+/** Words that tell a parent and child of the same name apart, each written the one way it is compared. */
+const SUFFIXES: Record<string, string> = { jr: 'jr', junior: 'jr', sr: 'sr', senior: 'sr', ii: 'ii', iii: 'iii', iv: 'iv' };
+const suffixOf = (words: string[]) => words.map((w) => SUFFIXES[w]).filter(Boolean).sort().join(' ');
 /**
  * Whether two names on shared-password replies can be one guest's. Each word of the name with fewer words
  * must match a word of the other, or be the start of it, so "Pat Lee" fits "Pat and Sam Lee" and "Patricia
- * Lee", and "J Lee" fits "Jo Lee". "Pat Lee" and "Sam Lee" share a surname but are two people, often a
- * family replying from one phone or one browser, and the page tells them both replies count.
+ * Lee", and "J Lee" fits "Jo Lee". That also lets "Dan Okafor" fit "Dana Okafor", because nothing in the
+ * letters tells Dana from Daniel, and a guest who changes their reply often writes their name another way.
+ * The older reply is kept and marked with the newer one's name, so the host can spot two people counted
+ * as one. A Jr., Sr., II, III or IV must be on both names or neither, so "Sam Lee" and "Sam Lee Jr." are a
+ * parent and child. "Pat Lee" and "Sam Lee" share a surname but are two people, often a family replying
+ * from one phone or one browser, and the page tells them both replies count.
  */
 export function oneGuestsName(a: string | null | undefined, b: string | null | undefined): boolean {
-  const [short, long] = [guestWords(a), guestWords(b)].sort((x, y) => x.length - y.length);
+  const [short, long] = [guestWords(a), guestWords(b)].map((ws) => ws.map((w) => SUFFIXES[w] ?? w)).sort((x, y) => x.length - y.length);
   if (!short.length) return normName(a) === normName(b);
+  if (suffixOf(short) !== suffixOf(long)) return false;
   return short.every((w) => long.some((l) => l.startsWith(w) || w.startsWith(l)));
 }
 

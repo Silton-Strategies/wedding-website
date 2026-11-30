@@ -8,8 +8,10 @@
 // A second article would give "the Our Wedding Ceremony" or "the A Shabbat Dinner".
 const ENGLISH = /^(the|a|an|our|my|your|their)\s+/i;
 // A family may name an event in another language, with that language's own article ("La Ceremonia",
-// "Der Polterabend", "L’Apéro"). Those stay as the hosts wrote them, since the title is a name in that language.
-const OTHER = /^(?:(?:la|el|los|las|le|les|der|die|das|il|lo|gli|un|una|une)\s|l['’]\p{L})/iu;
+// "Der Polterabend", "L’Apéro", "O Casamento", "De Bruiloft"). Those stay as the hosts wrote them, since the
+// title is a name in that language. L’Chaim and Le Chaim are Hebrew for "to life", not French articles, so
+// "the L’Chaim Kiddush" keeps its "the".
+const OTHER = /^(?!l['’]\s?chaim\b|le\s?chaim\b)(?:(?:la|el|los|las|le|les|der|die|das|il|lo|gli|un|una|une|o|os|as|de|het)\s|l['’]\p{L})/iu;
 
 const upper = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 

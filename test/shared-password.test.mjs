@@ -272,7 +272,9 @@ test('a shared-password guest who comes back sees what they sent, and can change
   const back = await render('rsvp', { path: '/rsvp/', session: guest('sign-in-one'), cookie: note });
   const shown = text(back.html);
   const people = askChildren ? '2 adults and 1 child' : '2 people';
-  assert.match(shown, new RegExp(`What you sent ${literal(openEvent.title)}: Yes, ${people} coming Name: Morgan Example Email: morgan@example\\.com Dietary or accessibility need: A seat near the door`));
+  // The need is only said to be saved, since the sign-in lasts long after the reply (shared-device-replies.test.mjs).
+  assert.match(shown, new RegExp(`What you sent ${literal(openEvent.title)}: Yes, ${people} coming Name: Morgan Example Email: morgan@example\\.com Dietary or accessibility need: saved`));
+  assert.doesNotMatch(back.html, /A seat near the door/);
   // The plain form stays blank.
   assert.doesNotMatch(back.html, /value="Morgan Example"/);
 
@@ -281,7 +283,8 @@ test('a shared-password guest who comes back sees what they sent, and can change
   assert.match(change.html, /value="morgan@example\.com"/);
   assert.match(change.html, /name="adults"[^>]*value="2"|value="2"[^>]*name="adults"/);
   assert.match(change.html, /name="attending" value="yes" checked|value="yes"[^>]*name="attending"[^>]*checked/);
-  assert.match(change.html, />A seat near the door</);
+  assert.doesNotMatch(change.html, /A seat near the door/);
+  assert.match(change.html, /name="keep" value="yes" checked/);
   assert.match(text(change.html), /To reply for someone else instead, start with a blank form/);
 
   // Another sign-in on the same device sees nothing of it.

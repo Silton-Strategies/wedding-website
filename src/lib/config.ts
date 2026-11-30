@@ -58,7 +58,11 @@ export interface OtherName {
 export interface EventConfig {
   /** Marks the kit's sample settings. A deploy stops while it's here, so delete it once these settings are your own. */
   sample?: boolean;
-  /** Which kit this site started from. The build checks it, and it changes nothing a guest sees. */
+  /**
+   * Which kit this site started from, or 'other' for an event that isn't a celebration, like a memorial or an
+   * unveiling. 'other' thanks a shared-password reply with neutral words instead of "celebrate". Nothing else
+   * a guest sees changes with it.
+   */
   kind: 'brit-mitzvah' | 'wedding' | 'other';
   /** The name of the site, in the header and the browser tab once someone is signed in. */
   siteName: string;

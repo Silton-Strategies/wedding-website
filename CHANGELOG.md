@@ -6,11 +6,95 @@ The wedding kit and the bar or bat mitzvah kit share the same engine, so each ve
 
 When a version changes something you have to do yourself, like a new setting in Cloudflare, its entry says so under **What you need to do**.
 
+## 1.0.4
+
+Fixes for copies that say 1.0.3, 1.0.2, 1.0.1 or 1.0.0 in their `package.json`. The update prompt compares your files with this version one by one, so it brings in whatever your copy is missing.
+
+Versions 1.0.0 to 1.0.3 came out on the kit's main branch before the kit had GitHub Releases, and 1.0.0 and 1.0.1 each name several states of the kit. The update works out which files your copy started with from its first commit, the one **Use this template** made. [Early versions and their commits](#early-versions-and-their-commits), at the end of this file, lists the commits behind each of those numbers.
+
+**If your copy says 1.0.2, 1.0.1 or 1.0.0,** read the entries below back to your version as well. Everything under **What you need to do** for those versions is listed again here, so you can do it all in one go. **If your copy says 1.0.0,** paste the update prompt from the kit, not from your copy, as the 1.0.1 entry says.
+
+### Security fixes
+
+- **A shared-password guest's dietary need and note stay private on a shared device.** The thank-you notes a reply leaves in the browser now count only for the sign-in that sent it, and **Sign out** deletes them, so the next person to sign in on that computer is never shown the last guest's reply. A guest who comes back still sees **What you sent**, with the name, contact and how many are coming, but the dietary or accessibility need and the note are only said to be saved, because the sign-in lasts until after the events. **Change this reply** has a **Keep** box, ticked, that carries them into the changed reply without showing them. The shared-password form and its thank-you page now say "On a shared device, sign out when you're done."
+- **An old Apply page can't bring the guest list back after Delete everything or Erase.** Reloading the "Save these personal links now" page, or pressing Apply on a preview made before the delete, saved every household again with its contact details and new links. A preview made before Delete everything or an Erase is now refused, and the site keeps a record of every Apply it ran, so the same one can never run twice.
+- **The privacy check reads the layer names in an SVG in `public/`.** Figma and Illustrator save each layer's name in the drawing, as `id` or `data-name`, and a layer named after the couple or a street went out where anyone could open it. It now stops on a layer name made of real words, a label for screen readers (`aria-label`), a note inside the drawing's styles and a DTD entity. Names a drawing app makes up itself, like `Layer_1` or `clip0_1_2`, still pass.
+- **A deploy from a computer stops when `node_modules` doesn't match `package-lock.json`.** After a pull that brought in a package update, like a security fix merged on GitHub, `npm run deploy` built the site with the old packages and every check passed. It now says "Run npm ci, then deploy again."
+- **A deploy stops on a zone route that would take over a website already on the domain.** A route in `wrangler.jsonc` on a whole domain, its `www` address, or one that starts with `*` sent every visitor of the family's own website there to the event's sign-in page, with nobody asked. A route on an address of its own, like `event.example.com/*`, still passes.
+- **The stop on `--domain`, `--route` and `--routes` works on Windows too.** It reads Wrangler's command line through PowerShell there. Where that can't be read, the deploy says the command wasn't checked instead of passing in silence.
+- **The privacy check catches more ways of writing an email or a phone number.** A phone number with a math minus sign or a middle dot between its parts, a `mailto:` link with `%40` for its @, an address at a domain written in another language's letters, and a copy of the database's rows alone, as `wrangler d1 export --no-schema` makes, or a row with the signing key, now stop it.
+- **A deploy stops while an event with `privateAddress: true` still has an `address` in `event.config.ts`.** The site never showed it, but it stayed in the repository for good. A build and a check still only warn, while you work on your copy.
+
+### Other fixes
+
+- **A double tap on Send reply no longer says the reply wasn't saved.** When a household's form arrives twice, the second copy now ends on the thank-you page when it says exactly what is saved, instead of saying someone else changed the reply. Send also stays pressed once a reply form is on its way, so a double tap on the shared-password form no longer adds a second row marked "replaced by the newer reply".
+- **A household told its reply changed sees which answers differ.** When a relative saved first, the message above the form now lists each answer in the form that differs from the reply saved now, and each of those questions says what the saved reply has, so sending again never quietly undoes someone else's change.
+- **A household invited to no event isn't thanked for a reply it never sent.** Its home page and RSVP page now say there's nothing to reply to yet, and the RSVP page has no form to send.
+- **A household whose link you replaced or removed is told why.** The password door it lands on now says its personal link no longer opens the site and points to "Lost your personal link, or need help?". Only a browser that was signed in with that link sees it.
+- **"Sam Lee" and "Sam Lee Jr." replying from one phone both count.** Two shared-password replies now count as one guest's only when both names have the same Jr., Sr., II, III or IV, or neither does. A shortened first name still fits a longer one, so "Pat Lee" fits "Patricia Lee", and "Dan Okafor" still fits "Dana Okafor", because nothing in the letters tells Dana from Daniel. The older reply stays on the **Replies** page, marked with the newer reply's name, so you can spot two people counted as one.
+- A family that types too big a number, or a number below 0, is now told "a number from 0 to" its limit either way, for adults and children alike.
+- In Windows high contrast mode, a question left open keeps its bar at the left, as a border.
+- The demo banner's styles load only while the banner shows, so a real site no longer downloads them.
+- **The Replies page says the same as guide 6 about a second reply.** It said a newer reply with the same email or phone counts in place of the older one even under another name. A name that fits the first one, like Pat Lee and then Pat and Sam Lee, replaces it, and another name, like Sam Lee, counts as another guest, as the counts have it.
+- **Erasing one person offers to take their name out of a household name you typed.** A name like "Kim & Lee" kept greeting the household with Lee's name after Lee was erased. The confirmation now says so and offers, checked already, to change it to a name made from the people who stay.
+- **Choosing an Excel or Numbers workbook on the Guest list page says to save it as CSV UTF-8 first.** It used to read the file as text and say its encoding was wrong.
+- **Guide 7's prompt for a guide page starts from the page your kit already has,** `what-to-expect.md` in the mitzvah kit or `ceremony-guide.md` in the wedding kit. It used to make a new `what-to-expect.md` every time, which gave the wedding kit a second ceremony guide sharing a menu place with the reception page.
+- **The sample's people stop a deploy on their own.** With every `sample: true` line deleted, a page that still said "Avery chants from the Torah" or "please ask Jamie or Morgan" passed every check, because the sample's names counted only next to another leftover. Now a page that names one of the sample's people counts by itself, unless one of your own names in `event.config.ts` (`hero.name`, `hosts`, `contact` or `siteName`) is that name, so a family named Dana still passes. To keep one on purpose, the message names the `KEEP_SAMPLE_WORDS` to set.
+- **A 1.0.0 copy's old sample photo is called what it is.** The check used to say `content/photos/placeholder.png` held hidden details from your phone or camera. It now says it's the kit's own sample photo from 1.0.0, with notes from the tool that drew it, and to delete it.
+- **The privacy check says when Git couldn't list the files.** Without Git installed, or outside a Git copy, it checked only `content/`, `src/`, `public/` and `event.config.ts` and still printed "passed". It now warns that the other files weren't checked.
+- **`PORT=4400 npm run check:dev` stops when that port is taken,** before it signs in anywhere. It used to send its made-up password to whatever program held the port and fail with a misleading answer.
+- **`npm run check:dev` leaves out every kind of file the privacy check stops on** when it copies your site to the system's temporary folder, archives and slide decks included. The two now share one list.
+- **A missing `wrangler.jsonc` is called missing,** and a `wrangler.json` beside it is named, instead of a message about a missing quote mark.
+- **The command that passes several deploy stops at once counts the stops,** not the variables, in "To pass all N of the checks above that name a variable".
+- **README's folder table says to keep `scripts/`,** with `test/` and `src/demo/`. The tests run the scripts for testing on a computer, so a copy without one stopped every publish with raw errors. Only the two preview scripts may go.
+- **`npm run smoke` says what it leaves behind.** It removes its test household and replies, and the counts of sign-in tries it adds stay until the site clears them after three days.
+- **On Path B, START-HERE says to run `npm ci` before each later `npm run deploy`.** Without it, a change that updated a package, like a security fix merged on GitHub, was built with the old package still on your computer, so the old code went live while every check passed.
+- **AGENTS.md tells assistants never to add `routes` to `wrangler.jsonc`.** A zone route like `example.com/*` takes that whole domain on the next deploy, so a family's own website there would show the event's sign-in page instead. Web addresses are added only in the Cloudflare dashboard.
+- **The update finds your copy's starting commit again.** Its step compared a full tree hash with a shortened one, so no commit ever matched, and it fell back to the version table. It now reads full tree hashes.
+- **The RSVP page reads right for a L'Chaim, and for titles in Portuguese or Dutch.** "Coming to the L’Chaim Kiddush?" keeps its "the", since L'Chaim is Hebrew for "to life", not a French article. A title that starts with its own Portuguese or Dutch article, like "O Casamento" or "De Bruiloft", gets no second one in front.
+- **Guide 4's prompt for a new font has `package.json` and `package-lock.json` change together,** by running `npm install` on a computer or with an assistant that can run commands. A `package.json` edited by hand stops Cloudflare's build with "package.json and package-lock.json are not in sync".
+- **Guide 1 says when you need Workers Paid,** about 5 dollars a month from your first guest list import until after the event, as README and START-HERE do. It used to call Cloudflare a free account.
+- **The bar or bat mitzvah sample says what a gift in multiples of 18 is,** a check or cash, like $36 or $54, with a note to write it in your own currency. Its service dress code reads "Dressy clothes, like a suit or a dress", since dress for a daytime wedding differs from one culture to another.
+- **Both samples' event dates point to guide 6's interfaith calendar,** since they were checked against one calendar only. The bar or bat mitzvah sample's party is on the expected date of Eid al-Adha.
+
+### New things
+
+- **Guide 6 explains `kind: 'other'`** for a memorial, an unveiling or another event that isn't a celebration. Shared-password guests are then thanked with "We look forward to seeing you." instead of "We can’t wait to celebrate with you."
+- **Guide 6 says what to expect right after you announce an open event.** Past 30 shared-password replies in ten minutes, the next guests are asked to try again in a few minutes. It suggests announcing in waves and using personal links for guests you know.
+
+### What you need to do
+
+- **On Path B, run `npm ci` before each `npm run deploy`,** so the packages your copy lists are the ones that go live ([START-HERE.md, step 8B](START-HERE.md#step-8-path-b-put-it-online-from-your-computer)). On Path A, Cloudflare does this for you.
+- **If a deploy now stops on a route in `wrangler.jsonc`,** delete that route, and add the web address in the Cloudflare dashboard instead ([guide 1](guides/01-setup.md#optional-your-own-web-address)). A web address already attached in the dashboard keeps working.
+- **If a deploy now stops on an `address` for an event with `privateAddress: true`,** delete the address lines from `event.config.ts` and type the address in admin Settings.
+- **If your copy says 1.0.0 and the build or the check says `content/photos/placeholder.png` is the kit's own sample photo from version 1.0.0,** delete that file. Its hidden details are notes from the program that drew it, not anything about you or your phone. The kit's newer sample photo doesn't have them. Then put your own photo in `content/photos/`, or take the photo out of your pages, as the sample check asks.
+- **If your copy says 1.0.2, 1.0.1 or 1.0.0, also do these, which came in 1.0.3:**
+  - **If your copy says 1.0.0, read every page of your site again after updating.** The kit's first sample, which some of those copies started from, used other made-up places, like a town named Riverbend, with rooms held at an inn and a ramp at the entrance. The check for the sample's text may not catch every sentence of it, so one you never replaced can still be on a page. Open each file in `content/pages`, and change or remove anything that isn't true for your event.
+  - **If your test household from step 11 is still on your guest list,** select **Erase** or **Remove** next to it on the **Guest list** page, so your test reply isn't counted with your guests' replies ([START-HERE.md, step 11](START-HERE.md#step-11-test-it-with-yourself-as-a-guest)).
+  - **Keep the `test` and `src/demo` folders,** even when you tidy up your copy. README's "What's in the folders" lists them. The site never shows either to guests, but it doesn't build or publish without them.
+  - **If you keep an SVG in `public/`,** run `npm run check:private`. If it stops on a title, a picture or a drawing app's notes, save the drawing again as a plain SVG, or move it to `content/photos/`.
+  - **If a spreadsheet or mail merge of yours reads the `accommodations` column of a download,** point it at `dietary_or_access_needs` instead. The events' lists now call it `household_dietary_or_access_needs (once per household)`.
+- **If your copy says 1.0.1 or 1.0.0, also do these, which came in 1.0.2:**
+  - **If you build or deploy on your own computer (Path B), check your Node.js version.** Run `node --version`. If it says 22 and is older than 22.23.4, or 23 and older than 23.6, install Node.js 24, or the newest LTS version, from nodejs.org ([START-HERE.md, step 8B](START-HERE.md#step-8-path-b-put-it-online-from-your-computer)). On Path A, Cloudflare builds with the version in `.node-version`, which the update brings along, so there's nothing to do.
+  - **On Path A, check your Build command.** In the Cloudflare dashboard, under your Worker's **Settings**, **Build**, it must be exactly `npm run build && npm test`, with `&&` between them. A command joined any other way publishes nothing, and the build's log says so.
+  - **If you made your own theme,** its title color now needs 4.5 to 1 against each background, as reading text does, because titles also color small text. Run `npm run check:contrast` after updating.
+  - **If you turned on demo mode for your own event,** set `DEMO_MODE` to `"false"`. The build says so if it is still on.
+- **If your copy says 1.0.0, also do these, which came in 1.0.1:**
+  - **On Path A, publish from a `live` branch.** Until you do, a build publishes nothing, your site stays on the version it had, and the build's log says what to change. Do these in this order, once the update is merged into main:
+    1. In the Cloudflare dashboard, open your Worker, then **Settings**, **Build**. Set the **Build command** to `npm run build && npm test`.
+    2. On that same page, under **Branch control**, set the production branch to `live`, make sure **Enable Preview Builds** is unchecked, and save.
+    3. On GitHub, make a branch named `live` from main.
+    4. Under your Worker's **Deployments**, check that a build of `live` starts and says the deploy succeeded. If no build of `live` starts within a few minutes, start one: have your assistant make a small change on a separate branch, like one word on a page, and merge it into main. Then merge main into `live` with a pull request, as in [START-HERE.md, step 8A-3](START-HERE.md#8a-3-choose-the-live-branch-and-publish).
+  - **On Path B, install Git** from git-scm.com, even if you use GitHub Desktop. Each deploy uses it to check that your folder matches your copy on GitHub.
+  - **Check your two passwords.** If `ADMIN_PASSWORD` is shorter than 16 characters, or either password is one of the kit's sample ones, the site keeps that door closed until you change it in Cloudflare ([guide 1](guides/01-setup.md), step 5).
+  - **On your own web address, turn on Always Use HTTPS** in Cloudflare too ([guide 1](guides/01-setup.md#optional-your-own-web-address)).
+- Your guest list and replies stay as they are. The database brings its own tables up to date the first time the new version runs.
+
 ## 1.0.3
 
 Fixes for copies that say 1.0.2, 1.0.1 or 1.0.0 in their `package.json`. The update prompt compares your files with this version one by one, so it brings in whatever your copy is missing.
 
-Versions 1.0.0, 1.0.1 and 1.0.2 came out on the kit's main branch before the kit had GitHub Releases, and 1.0.0 and 1.0.1 each name several states of the kit. So the number in your `package.json` doesn't always say which files your copy started with. The update now works that out from your copy's first commit, the one **Use this template** made. [Early versions and their commits](#early-versions-and-their-commits), at the end of this file, lists the commits behind each of those numbers.
+Versions 1.0.0, 1.0.1 and 1.0.2, and this version too, came out on the kit's main branch before the kit had GitHub Releases, and 1.0.0 and 1.0.1 each name several states of the kit. So the number in your `package.json` doesn't always say which files your copy started with. The update now works that out from your copy's first commit, the one **Use this template** made. [Early versions and their commits](#early-versions-and-their-commits), at the end of this file, lists the commits behind each of those numbers.
 
 **If your copy says 1.0.1 or 1.0.0,** read the entries below back to your version as well. Everything under **What you need to do** for those versions is listed again here, so you can do it all in one go. **If your copy says 1.0.0,** paste the update prompt from the kit, not from your copy, as the 1.0.1 entry says.
 
@@ -206,10 +290,11 @@ None. This is the first version.
 
 ## Early versions and their commits
 
-Versions 1.0.0, 1.0.1 and 1.0.2 came out on each kit's `main` branch before the kit had GitHub Releases, and 1.0.0 and 1.0.1 kept their number while more changes went in. Each commit below is on `main` and has that `version` in its `package.json`, oldest first. A copy made with **Use this template** on one of those days started from one of them. The update matches your copy's first commit against these, so it knows which files the kit gave you.
+Versions 1.0.0 to 1.0.3 came out on each kit's `main` branch before the kit had GitHub Releases, and 1.0.0 and 1.0.1 kept their number while more changes went in. Each commit below is on `main` and has that `version` in its `package.json`, oldest first. A copy made with **Use this template** on one of those days started from one of them. The update matches your copy's first commit against these, so it knows which files the kit gave you.
 
 | Version | Bar or bat mitzvah kit (`brit-mitzvah-website`) | Wedding kit (`wedding-website`) |
 | --- | --- | --- |
 | 1.0.0 | `2913a54`, `e9d71e5`, `ea171d8`, `d7f88e0`, `f134ec9` | `0bd9360`, `e703ded`, `970ed3a`, `6e89ec9`, `b9eba81` |
 | 1.0.1 | `325bf1e`, `f8a2b49` | `e414d49`, `1506757` |
 | 1.0.2 | `ef5de26` | `871be42` |
+| 1.0.3 | `d09b98f` | `be7259b` |

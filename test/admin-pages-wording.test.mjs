@@ -112,3 +112,55 @@ test('an Apply sent again after its page was lost points to the one button that 
   assert.match(again, /use New links for households that haven’t opened theirs, under Lost the links file\? below, to make new ones for all of those households at once/);
   assert.match(again, /New links for households that haven’t opened theirs/, 'the button it names is on the page');
 });
+
+test('the Replies page says a reply with another name on the same email counts on its own, as the counts do', async () => {
+  await site();
+  await db().prepare("INSERT INTO open_replies (id, name, email, attending, adults, created_at) VALUES ('o1', 'Pat Lee', 'lee@example.com', 1, 1, '2026-05-01 14:00:00')").run();
+  await db().prepare("INSERT INTO open_replies (id, name, email, attending, adults, created_at) VALUES ('o2', 'Sam Lee', 'lee@example.com', 1, 1, '2026-05-01 15:00:00')").run();
+  const page = text(await render(repliesPage, '/admin/'));
+  assert.doesNotMatch(page, /even when it gives another name/);
+  assert.match(page, /Another name on the same email, phone or browser, like Sam Lee after Pat Lee, is another guest, so both count/);
+  assert.match(page, /but with another name or email, so both count/, 'the older reply says it still counts');
+  assert.doesNotMatch(page, /replaced by the newer reply from Sam Lee/);
+});
+
+test('erasing a person named in a household name the host typed offers to make the name again without them', async () => {
+  await site();
+  const named = [head.replace('first', 'household_name,first'), ...[['H1', 'H1-1', 'Kim & Lee', 'Kim', 'Park'], ['H1', 'H1-2', '', 'Lee', 'Moreau']].map((r) => [...r, ...slugs.map(() => 'Y')].join(','))].join('\n');
+  await importGuests(named, origin);
+  const ask = text(await render(guestListPage, '/admin/guest-list/', { action: 'erase-person-check', person: 'H1-2' }));
+  assert.match(ask, /The name you gave this household, Kim & Lee, holds their name/);
+  assert.match(ask, /Change the household’s name from Kim & Lee to Kim Park, made from the people who stay/);
+  const done = text(await render(guestListPage, '/admin/guest-list/', { action: 'erase-person', person: 'H1-2', rebuild_name: '1' }));
+  assert.match(done, /The household’s name held theirs, so it’s now Kim Park/);
+  assert.equal((await db().prepare("SELECT name FROM households WHERE id = 'H1'").first()).name, 'Kim Park');
+});
+
+test('a household name the host typed stays when the box is unchecked, and the page says it still holds the name', async () => {
+  await site();
+  const named = [head.replace('first', 'household_name,first'), ...[['H1', 'H1-1', 'Kim & Lee', 'Kim', 'Park'], ['H1', 'H1-2', '', 'Lee', 'Moreau']].map((r) => [...r, ...slugs.map(() => 'Y')].join(','))].join('\n');
+  await importGuests(named, origin);
+  const done = text(await render(guestListPage, '/admin/guest-list/', { action: 'erase-person', person: 'H1-2' }));
+  assert.match(done, /The household’s name, Kim & Lee, still holds their name/);
+  assert.equal((await db().prepare("SELECT name FROM households WHERE id = 'H1'").first()).name, 'Kim & Lee');
+});
+
+test('a typed household name that shares only a last name with someone who stays isn’t flagged', async () => {
+  await site();
+  const named = [head.replace('first', 'household_name,first'), ...[['H1', 'H1-1', 'The Park family', 'Kim', 'Park'], ['H1', 'H1-2', '', 'Lee', 'Park']].map((r) => [...r, ...slugs.map(() => 'Y')].join(','))].join('\n');
+  await importGuests(named, origin);
+  const ask = text(await render(guestListPage, '/admin/guest-list/', { action: 'erase-person-check', person: 'H1-2' }));
+  assert.doesNotMatch(ask, /holds their name/);
+});
+
+test('uploading an Excel or Numbers workbook says to save it as CSV UTF-8, not that its encoding is wrong', async () => {
+  await site();
+  const zip = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x06, 0x00, 0xe9, 0xff, 0x00, 0x80, 0x41, 0x42]);
+  const body = new FormData();
+  body.append('action', 'preview');
+  body.append('file', new File([zip], 'guests.xlsx'));
+  const res = await container.renderToResponse(guestListPage, { request: new Request(`${origin}/admin/guest-list/`, { method: 'POST', body }), locals: { session: admin, returnTo: '/admin/guest-list/' } });
+  const page = text(await res.text());
+  assert.match(page, /This is an Excel or Numbers workbook, not a CSV file, so nothing was read\. Save it as CSV UTF-8 first/);
+  assert.doesNotMatch(page, /wasn’t saved as CSV UTF-8/);
+});

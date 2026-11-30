@@ -13,7 +13,7 @@ import HostContact from '../components/HostContact.astro';
 import { site, rsvpBy, dateSpan, clock, weekday, longDate, mediumDate, openRsvpEvent } from '../lib/config';
 import { visibleFor } from '../lib/events';
 import { pages, pageVisible } from '../lib/pages';
-import { rsvpOpen, householdAnswered, replyByPassed, greetingName, nameIn, readReplied, repliedNote } from '../lib/rsvp';
+import { rsvpOpen, householdAnswered, nothingToAnswer, replyByPassed, greetingName, nameIn, readReplied, repliedNote } from '../lib/rsvp';
 import { madeName } from '../lib/sheet';
 import { readContact } from '../lib/contact';
 
@@ -22,8 +22,10 @@ const view = await visibleFor(Astro.locals);
 const { household, people, events } = view;
 const listed = people.filter((p) => !p.plus_one_of);
 const answered = householdAnswered(view);
+// A household invited to no event yet has nothing to reply to, so it gets neither an RSVP button nor a thank-you.
+const emptyInvite = nothingToAnswer(view);
 // A household that replied before the hosts added someone or another event is asked again, and told why.
-const askedAgain = !!household && !answered && household.coming !== null && listed.length > 0;
+const askedAgain = !!household && !answered && !emptyInvite && household.coming !== null && listed.length > 0;
 // When the hosts updated the guest list, a household's note and dietary or access need may have been cleared,
 // so the household is asked to look over its reply again.
 const recheck = askedAgain && household?.needs_reconfirm === 1;
@@ -74,8 +76,9 @@ const changed = household?.changed_at ? new Date(`${household.changed_at}Z`).toL
           {events.length > 0 && <p class="date">{dateSpan(events)}<br />{site.placeLine}</p>}
           {open && askedAgain && !recheck && <p class="note">Your invitation has changed since you replied, so we need a few more answers.</p>}
           {open && recheck && <p class="note">Please look over your reply once more, so we have everything we need.</p>}
-          {open && household && listed.length > 0 && !answered && <div><Button href="/rsvp/">{askedAgain ? 'Finish your reply' : 'RSVP'}</Button></div>}
-          {open && household && listed.length > 0 && !answered && !askedAgain && (late ? <p class="note">We’d still love to hear from you.</p> : <p class="note">Please reply by {rsvpBy.long}.</p>)}
+          {open && emptyInvite && <p class="note">There’s nothing to reply to yet. If you expected to see an event here, please get in touch with <HostContact reach={reach} />.</p>}
+          {open && household && listed.length > 0 && !answered && !emptyInvite && <div><Button href="/rsvp/">{askedAgain ? 'Finish your reply' : 'RSVP'}</Button></div>}
+          {open && household && listed.length > 0 && !answered && !askedAgain && !emptyInvite && (late ? <p class="note">We’d still love to hear from you.</p> : <p class="note">Please reply by {rsvpBy.long}.</p>)}
           {household && listed.length === 0 && <p class="note">We couldn’t find anyone on this invitation. Please get in touch with <HostContact reach={reach} />.</p>}
           {household && answered && <p class="note">Thank you for your reply{changed && `, last changed${changedBy && listed.length > 1 && listed.some((p) => !p.is_child) ? ` by ${changedBy}` : ''} on ${changed}`}. {open ? <a href="/rsvp/">Change your reply</a> : <a href="/rsvp/">See your reply</a>}</p>}
           {open && !household && session.r !== 'admin' && openRsvpEvent && !replied && <div><Button href="/rsvp/">RSVP</Button></div>}

@@ -67,6 +67,8 @@ const v = value === null || value === undefined ? undefined : String(value);
   fieldset.field .field__hint { margin: 0.15em 0 0.35em; }
   /* A question left open after sending: a tinted panel with a bar, easy to spot while scrolling a phone. */
   .field:global(.field--missing) { box-shadow: inset 5px 0 0 var(--focus); background: color-mix(in srgb, var(--ornament) 22%, transparent); padding: .6em .9em .4em 1.1em; }
+  /* High contrast modes drop shadows, so the bar is drawn as a border there. */
+  @media (forced-colors: active) { .field:global(.field--missing) { border-left: 5px solid CanvasText; } }
   /* Color alone can be missed, so an open question or a field with an error also gets a round "!" before its label. */
   .field:global(.field--missing) > .field__label::before,
   .field:has(> [aria-invalid='true']) > .field__label::before {

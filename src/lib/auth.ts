@@ -273,12 +273,30 @@ export async function startSession(cookies: AstroCookies, url: URL, role: Role, 
   });
 }
 
+const REPLY_NOTES = ['saved', 'sent', 'replied'];
 /**
  * Browsers ignore any change to a __Host- cookie that isn't marked Secure, a removal included,
  * so signing out has to repeat the same attributes the cookie was set with.
  */
 export function endSession(cookies: AstroCookies, url: URL) {
-  cookies.delete(cookieName(url), { path: '/', httpOnly: true, secure: url.protocol === 'https:', sameSite: 'lax' });
+  const options = { path: '/', httpOnly: true, secure: url.protocol === 'https:', sameSite: 'lax' as const };
+  cookies.delete(cookieName(url), options);
+  // The notes a reply leaves in the browser (rsvp.astro, repliedNote in rsvp.ts) go with the sign-in, so the
+  // next person to sign in on a shared device never sees what the last one sent.
+  for (const note of REPLY_NOTES) cookies.delete(url.protocol === 'https:' ? `__Host-${note}` : note, options);
+}
+
+/**
+ * Whether this browser holds a household sign-in this site made, not yet run out, that no longer lets it in
+ * because the household's link was replaced or the household was taken off the guest list. Only a browser
+ * that opened the link holds one, so the door can say why without telling anyone else anything.
+ */
+export async function endedLinkSignIn(cookies: AstroCookies, url: URL): Promise<boolean> {
+  try {
+    return (await verify(cookies.get(cookieName(url))?.value))?.r === 'household';
+  } catch {
+    return false;
+  }
 }
 
 /**

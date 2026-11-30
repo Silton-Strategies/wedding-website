@@ -112,7 +112,7 @@ test('the table of early versions lists, for both kits, the main commits behind 
   assert.match(header[1], /`brit-mitzvah-website`/);
   assert.match(header[2], /`wedding-website`/);
   const rows = earlyVersions();
-  assert.deepEqual(rows.map((r) => r.version), ['1.0.0', '1.0.1', '1.0.2'], 'every version before releases has a row');
+  assert.deepEqual(rows.map((r) => r.version), ['1.0.0', '1.0.1', '1.0.2', '1.0.3'], 'every version before releases has a row');
   const versions = [...text.matchAll(/^## (\S+)\s*$/gm)].map((m) => m[1]);
   const seen = new Set();
   for (const { version, kits } of rows) {
@@ -126,8 +126,10 @@ test('the table of early versions lists, for both kits, the main commits behind 
       }
     }
   }
-  // The 1.0.3 entry sends readers to the table, so the link has to land on it.
-  assert.ok(entry('1.0.3').includes('(#early-versions-and-their-commits)'), '1.0.3 links to the table');
+  // The entries send readers to the table, so the link has to land on it.
+  for (const version of ['1.0.3', JSON.parse(read('package.json')).version]) {
+    assert.ok(entry(version).includes('(#early-versions-and-their-commits)'), `${version} links to the table`);
+  }
 });
 
 test('where this clone has the kit\'s history, each listed commit has its version in package.json, oldest first', { skip: KIT_ONLY }, (t) => {
@@ -155,7 +157,9 @@ test('an update finds where the copy started from its first commit, with the ver
   const agents = updateSection();
   assert.match(agents, /`git rev-list --max-parents=0 HEAD`/);
   assert.match(agents, /`git rev-parse <commit>\^\{tree\}`/);
-  assert.match(agents, /`git log --format='%h %t' main` in the kit's clone/);
+  // `%t` is the short tree hash, so it never equals the full one `rev-parse` prints and no tree would match.
+  assert.match(agents, /`git log --format='%h %T' main` in the kit's clone/);
+  assert.doesNotMatch(agents, /%t\b/);
   assert.match(agents, /go by the `version` in the copy's first commit, or else in its `package\.json`/);
   assert.match(agents, /the table under "Early versions and their commits" at the end of the kit's `CHANGELOG\.md`/);
   assert.match(agents, /the files you copy still come only from the release/);

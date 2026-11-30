@@ -3,7 +3,7 @@
 // address that only looks like it starts counting, or if the message offers KEEP_SAMPLE_WORDS for it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { findSampleLeftovers, describeLeftovers, visibleText } from '../scripts/sample-check.mjs';
+import { findSampleLeftovers, describeLeftovers, visibleText, configText } from '../scripts/sample-check.mjs';
 
 const page = 'content/pages/gifts.md';
 const found = (text) => findSampleLeftovers({ [page]: visibleText(text) });
@@ -32,7 +32,9 @@ test('a real address that only looks like a stand-in passes, and so does one ins
 });
 
 test('a stand-in link alone never makes the sample\'s people count, and KEEP_SAMPLE_WORDS doesn\'t pass it', () => {
-  assert.deepEqual(found('Dana and Chris. [x](https://example.com/)'), [{ word: 'example.com', where: [page] }]);
+  // Dana and Chris are this family's own hosts here, so only the link may count.
+  const own = { 'event.config.ts': configText({ hosts: 'Dana and Chris', contact: 'Dana or Chris' }), [page]: visibleText('Dana and Chris. [x](https://example.com/)') };
+  assert.deepEqual(findSampleLeftovers(own), [{ word: 'example.com', where: [page] }]);
   assert.deepEqual(findSampleLeftovers({ [page]: '[x](https://example.com/)' }, { keep: ['example.com'] }), [{ word: 'example.com', where: [page] }]);
 });
 

@@ -70,10 +70,15 @@ Your AI assistant can make a new theme from almost anything: a photo of your pri
 
 ```
 I'd like to use the font Playfair Display for names and headings on my
-event site. Install its Fontsource package, load it in
-src/styles/global.css the same way the other fonts are loaded, and use
-it as the display font in my theme. Keep the reading font as it is.
+event site. Install its Fontsource package with npm install, so that
+package.json and package-lock.json change together, and save both. Load
+it in src/styles/global.css the same way the other fonts are loaded, and
+use it as the display font in my theme. Keep the reading font as it is.
+If you can't run commands, stop and tell me, and don't edit package.json
+by hand.
 ```
+
+Installing a font changes `package.json` and `package-lock.json` together. If only `package.json` changes, Cloudflare's build stops with "package.json and package-lock.json are not in sync". So run `npm install` on a computer, or use an assistant that can run commands, like Claude Code or Codex. An assistant that can only edit files on GitHub can't do this step.
 
 If your invitation uses a paid font, ask your assistant for the closest free match.
 

@@ -132,7 +132,7 @@ test('a family listed by size that types too big a number is told the limit', as
   slugs.forEach((s) => f.set(`n:${s}`, '2'));
   f.set(`n:${first}`, '9');
   const { title } = config.events.find((e) => e.slug === first);
-  assert.deepEqual((await saveHouseholdReply(h.household, h.people, h.invitations, f)).missing, [`a number up to 4 for ${theEvent(title)}`]);
+  assert.deepEqual((await saveHouseholdReply(h.household, h.people, h.invitations, f)).missing, [`a number from 0 to 4 for ${theEvent(title)}`]);
   f.set(`n:${first}`, '');
   assert.deepEqual((await saveHouseholdReply(h.household, h.people, h.invitations, f)).missing, [`how many are coming to ${theEvent(title)}`]);
 });
