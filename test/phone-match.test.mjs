@@ -3,6 +3,7 @@
 // caterer's numbers don't grow with every change. Two families whose numbers only look alike are never
 // merged. Runs on this site's own config with one public event open to replies (support/config-shapes.mjs).
 import { useConfigShape } from './support/config-fixture.mjs';
+import { noonOn } from './support/clock.mjs';
 import './support/astro-hooks.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -10,6 +11,12 @@ import { fakeD1 } from './support/d1.mjs';
 import { GUEST } from './support/passwords.mjs';
 
 useConfigShape('open-rsvp');
+const { default: config } = await import('../event.config.ts');
+// The reply form is gone once the events are over, and a host's own tests run on any day, so these run the
+// day before the reply-by date, while it is open.
+const beforeReplyBy = noonOn(config.rsvpBy, -1) + 3 * 60_000;
+Date.now = () => beforeReplyBy;
+globalThis[Symbol.for('test.clock')] = () => Date.now();
 const { experimental_AstroContainer } = await import('astro/container');
 const { ensureSchema } = await import('../src/lib/db.ts');
 const { saveOpenReply } = await import('../src/lib/rsvp.ts');
@@ -106,8 +113,14 @@ test('a phone too short to call gets its own error instead of counting as a way 
     assert.ok(r.invalid.includes('phone'));
   }
   assert.deepEqual((await saveOpenReply(form('555-0142'), false)).missing, []);
+  // With no email beside it, a blank phone would only bring the next error, so the message offers an email instead.
   const page = await post(guest('sign-in-one'), { attending: 'yes', name: 'Casey Dup', phone: 'call me', adults: '1' });
   assert.equal(page.res.status, 400);
-  assert.match(text(page.html), /Enter the whole phone number, or leave it blank/);
+  assert.match(text(page.html), /Enter the whole phone number, or an email instead\./);
+  assert.doesNotMatch(text(page.html), /or leave it blank/);
+  for (const more of [{ email: 'casey@example.com' }, { attending: 'no' }]) {
+    const fine = await post(guest('sign-in-one'), { attending: 'yes', name: 'Casey Dup', phone: 'call me', adults: '1', ...more });
+    assert.match(text(fine.html), /Enter the whole phone number, or leave it blank\./, JSON.stringify(more));
+  }
   assert.equal((await summary()).open.length, 0);
 });

@@ -67,6 +67,8 @@ if (posted?.has('password') && (inPlace || !sentToDoor(Astro.request, '/admin/si
   {signedOutPost && <p class="message note" role="alert">You were signed out, so what you sent wasn’t saved. Please sign in again and send it once more.</p>}
   <form method="post" action="/admin/sign-in/">
     <input type="hidden" name="to" value={returnTo} />
+    {/* A password manager saves the guest and admin passwords under this name, so one never replaces the other. */}
+    <input type="text" name="username" value="Admin" autocomplete="username" hidden />
     {message && <p class="message note" id="password-error" role="alert">{message}</p>}
     <Field label="Admin password" name="password" type="password" autocomplete="current-password" required
       invalid={!!message} describedBy={message ? 'password-error' : undefined} autofocus={!!message} />

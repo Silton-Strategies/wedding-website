@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { join, relative, sep } from 'node:path';
 import { githubStub } from './support/github-stub.mjs';
 import { cleanEnv, siteRoot } from './support/site-copy.mjs';
+import { approvalFile } from '../scripts/site-name.mjs';
 
 const REPO = 'example-family/garden-party';
 const ID = '0123abcd-4567-89ab-cdef-0123456789ab';
@@ -58,6 +59,8 @@ appendFileSync(join(__dirname, '..', 'calls.log'), args.join(' ') + '\\n');
 const a = JSON.parse(readFileSync(join(__dirname, '..', 'answers.json'), 'utf8'));
 const fail = (text) => { process.stderr.write('\\u2718 [ERROR] ' + text + '\\n'); process.exit(1); };
 if (!a.signedIn) fail("In a non-interactive environment, it's necessary to set a CLOUDFLARE_API_TOKEN environment variable for wrangler to work.");
+const named = /"account_id"/.test(readFileSync(args[args.indexOf('--config') + 1], 'utf8'));
+if (a.manyAccounts && !named) fail('More than one account available but unable to select one in non-interactive mode. Please set the appropriate \`account_id\` in your Wrangler configuration file or assign it to the \`CLOUDFLARE_ACCOUNT_ID\` environment variable. Available accounts are (\`<name>\`: \`<account_id>\`):\\n  \`Our own\`: \`' + 'a'.repeat(32) + '\`\\n  \`A team\`: \`' + 'b'.repeat(32) + '\`');
 if (args[0] === 'd1' && args[1] === 'list') console.log(JSON.stringify(a.databases.map((name, i) => ({ uuid: '00000000-0000-4000-8000-00000000000' + i, name })), null, 2));
 else if (args[0] === 'deployments' && args[1] === 'list') {
   const name = args[args.indexOf('--name') + 1];
@@ -132,6 +135,34 @@ test('when Wrangler isn\'t signed in, a first deploy goes on and says what wasn\
   assert.equal(r.code, 0, r.out);
   assert.match(r.out, /Warning: Nothing checked whether your Cloudflare account already has a database or Worker named garden-party, because Wrangler isn't signed in/);
   assert.match(r.out, /npx wrangler login/);
+});
+
+test('a first deploy stops when Wrangler can reach more than one account and wrangler.jsonc names none, and says to add account_id', async () => {
+  answer({ manyAccounts: true });
+  const r = await deploy(config());
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /Nothing was published, because this computer is signed in to more than one Cloudflare account, and wrangler\.jsonc doesn't say which one this site uses/);
+  assert.match(r.out, /npx wrangler whoami/);
+  assert.match(r.out, /"account_id"/);
+  assert.match(r.out, /The ID isn't a secret/);
+  assert.doesNotMatch(r.out, /Warning: Nothing checked/);
+  // The accounts' IDs that Wrangler listed aren't printed.
+  assert.doesNotMatch(r.out, /a{32}|b{32}/);
+  // With the account named, Wrangler asks that account, and the deploy goes on.
+  const file = join(home, 'wrangler.jsonc');
+  writeFileSync(file, `{ "name": "garden-party", "account_id": "${'c'.repeat(32)}", "d1_databases": [{ "binding": "DB", "database_name": "garden-party" }], "vars": { "DEMO_MODE": "false" } }`);
+  const named = await deploy(file);
+  assert.equal(named.code, 0, named.out);
+  assert.equal(calls().length, 2, calls().join('\n'));
+  // A check that passed writes down the commit it approved, for the check Wrangler runs at the deploy's end.
+  assert.equal(readFileSync(approvalFile(dir), 'utf8').trim(), execFileSync('git', ['-C', dir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim());
+  // An account_id that isn't one stops before anything is asked.
+  writeFileSync(file, `{ "name": "garden-party", "account_id": "our-account", "d1_databases": [{ "binding": "DB", "database_name": "garden-party" }], "vars": { "DEMO_MODE": "false" } }`);
+  const wrong = await deploy(file);
+  assert.equal(wrong.code, 1, wrong.out);
+  assert.match(wrong.out, /"account_id" isn't a Cloudflare Account ID/);
+  // A check that stopped takes the older approval away.
+  assert.equal(existsSync(approvalFile(dir)), false);
 });
 
 test('only npm run deploy asks Cloudflare, so the deploy check run any other way, as in the tests, asks nothing', async () => {

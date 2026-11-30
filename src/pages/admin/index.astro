@@ -6,7 +6,9 @@ import NameList from '../../components/NameList.astro';
 import { summary, householdStatuses, answererName, utcFromLocal, openRepliesSince, removeOpenReplies, revivedBy } from '../../lib/admin';
 import { householdAnswers, chaseOrder } from '../../lib/reply-details';
 import type { Person } from '../../lib/db';
-import { site, eventBySlug, openRsvpEvent } from '../../lib/config';
+import { site, eventBySlug, openRsvpEvent, rsvpBy } from '../../lib/config';
+import { rsvpOpen, replyByPassed, everyEventOver } from '../../lib/rsvp';
+import { readContact } from '../../lib/contact';
 import { isDemo } from '../../lib/env';
 import { theEvent } from '../../components/event-title';
 
@@ -90,11 +92,24 @@ const answerOf = (o: { attending: number; adults: number; children: number }) =>
 const comesBack = (ids: string[]) => revivedBy(s.open, new Set(ids)).map((o) => `${o.name}’s reply from ${fmt(o.created_at)} (${answerOf(o)})`);
 const removeBrings = removeCheck ? comesBack([removeCheck.id]) : [];
 const sinceBrings = sinceCheck ? comesBack(sinceCheck.replies.map((o) => o.id)) : [];
+// Replies stay open until the host closes them, and guests stop seeing the form only once the events are
+// over, so the page says where things stand and where to change it.
+const repliesOpen = await rsvpOpen();
+const over = everyEventOver();
+const late = replyByPassed();
+const repliesLine = !repliesOpen ? 'Replies are closed.'
+  : over ? `Replies are open, but ${site.events.length === 1 ? 'the event is' : 'the events are'} over, so guests no longer see the reply form.`
+    : late ? `Replies are open. The reply-by date was ${rsvpBy.long}, and guests can still reply until you close them.`
+      : `Replies are open until you close them. The reply-by date is ${rsvpBy.long}.`;
+// Without it, a guest who needs help is told only the hosts' names, with no email or phone to use.
+const noContact = !(await readContact());
 ---
 <Site title="Replies · Admin" admin current="/admin/">
   <section class="container block">
     <SectionHeading label="Admin" title="Replies" level="h1" />
     {message && <p class="message" role="status" id="page-message" tabindex="-1">{message}</p>}
+    <p class="note" data-replies-state>{repliesLine} <a href="/admin/settings/">{repliesOpen ? 'Close replies on Settings' : 'Open replies on Settings'}</a></p>
+    {noContact && <p class="message" data-no-contact>Guests who need help see only “{site.contact}”, with no email or phone, because How guests can reach you is empty. <a href="/admin/settings/#f-contact">Add it on Settings</a></p>}
     {sinceCheck && (
       <div class="panel" id="since-check" tabindex="-1">
         <h2 class="heading">Remove {sinceCheck.replies.length} shared-password {sinceCheck.replies.length === 1 ? 'reply' : 'replies'} sent since {fmt(sinceCheck.since)}?</h2>

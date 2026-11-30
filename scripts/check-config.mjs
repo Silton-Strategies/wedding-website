@@ -47,7 +47,7 @@ if (major < 22 || (major === 22 && (minor < 23 || (minor === 23 && patch < 4))) 
 }
 const { validateConfig, configWarnings, privateAddressLeft, privateAddressMessage, privatePlaceLeft, privatePlaceMessage, privateNoteLeft, privateNoteMessage, holdsStreetAddress, parseJsonc, readPageFor, readPageKeys, readPageTitle, pageSettings, pageSettingProblems, unquotedColonProblems, pageApostropheProblems, RESERVED_PAGES } = await import('../src/lib/validate.ts');
 const { configText, describeLeftovers, findSampleLeftovers, holdsSample, ownContent, samplePage, visibleText, SAMPLE_FLAG, SAMPLE_PHOTO } = await import('./sample-check.mjs');
-const { uncommittedFiles } = await import('./site-name.mjs');
+const { uncommittedFiles, approvalFile } = await import('./site-name.mjs');
 const { deployWaivers } = await import('./waivers.mjs');
 
 /** The one branch Cloudflare's GitHub deploys publish. Every other branch, main included, is a draft. */
@@ -60,6 +60,11 @@ const DEMO_WORD = /(^|-)demo(-|$)/i;
 const STAGING_SUFFIX = /-staging$/;
 /** A Cloudflare account id, as the dashboard shows it on the account's home page. */
 const ACCOUNT_ID = /^[0-9a-f]{32}$/i;
+/** A D1 database id, as Cloudflare shows it when the database is made. */
+const DATABASE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** Why the name check couldn't run when Wrangler can reach several accounts and the config names none of them. */
+const MANY_ACCOUNTS = 'this computer is signed in to more than one Cloudflare account, and wrangler.jsonc doesn\'t say which one this site uses';
+
 /** How many of main's latest commits the live branch may match, which also caps how much a shallow copy fetches. */
 const MAIN_COMMITS = 200;
 /** How old a fetch made by GitHub Desktop may be and still stand in for one this check couldn't make. */
@@ -75,14 +80,21 @@ const args = process.argv.slice(2);
 const fromWrangler = args.includes('--from-wrangler');
 if (fromWrangler) {
   if (['dev', 'types'].includes(process.env.WRANGLER_COMMAND ?? '')) process.exit(0);
-  // A web address given to Wrangler on its own command line, like `npm run deploy -- --domain ...`, never
-  // reaches wrangler.jsonc, where the custom-domain stop below reads it. Run with no one to answer, Wrangler
-  // then moves the address from any other Worker and replaces a DNS record there without asking.
-  const { wranglerAddressFlags } = await import('./wrangler-flags.mjs');
-  const flags = wranglerAddressFlags();
-  if (flags === undefined) console.warn(`Warning: the command Wrangler was started with couldn't be read on this computer, so nothing checked it for --domain, --route or --routes. Never add those to a deploy: each would move a web address to this Worker from any other Worker that has it, and replace a DNS record already there, without asking. A new web address is added in the Cloudflare dashboard instead (guides/01-setup.md, "Optional: your own web address").`);
+  // An option given to Wrangler on its own command line, like `npm run deploy -- --domain ...`, never reaches
+  // wrangler.jsonc, where the checks below read the site's name, addresses and variables. Run with no one to
+  // answer, Wrangler then moves an address from any other Worker and replaces a DNS record there without
+  // asking, or publishes over another Worker, or hands the site a password as plain text.
+  const { wranglerRefusedFlags, ADDRESS_FLAGS } = await import('./wrangler-flags.mjs');
+  const flags = wranglerRefusedFlags();
+  const list = (items) => items.join(', ').replace(/, (?=[^,]*$)/, ' and ');
+  if (flags === undefined) console.warn(`Warning: the command Wrangler was started with couldn't be read on this computer, so nothing checked it for --domain, --route, --routes, --name, --var, --env or --keep-vars. Never add those to a deploy. The first three would move a web address to this Worker from any other Worker that has it, and replace a DNS record already there, without asking. The others would publish over another Worker, or get around the checks on wrangler.jsonc, like the one that keeps passwords out of plain sight. A new web address is added in the Cloudflare dashboard instead (guides/01-setup.md, "Optional: your own web address").`);
   else if (flags.length) {
-    console.error(`Nothing was published, because Wrangler was started with ${flags.join(' and ')}. That would move a web address to this Worker from any other Worker that has it, and replace a DNS record already there, without asking. Deploy again without ${flags.length === 1 ? 'it' : 'them'}. A web address that already reaches your site keeps working, and a new one is added in the Cloudflare dashboard, which asks before it changes anything (guides/01-setup.md, "Optional: your own web address").`);
+    const addresses = flags.filter((f) => ADDRESS_FLAGS.includes(f));
+    const settings = flags.filter((f) => !ADDRESS_FLAGS.includes(f));
+    const why = [];
+    if (addresses.length) why.push(`${list(addresses)} would move a web address to this Worker from any other Worker that has it, and replace a DNS record already there, without asking. A web address that already reaches your site keeps working, and a new one is added in the Cloudflare dashboard, which asks before it changes anything (guides/01-setup.md, "Optional: your own web address").`);
+    if (settings.length) why.push(`${list(settings)} would get around the checks on wrangler.jsonc. --name publishes over whichever Worker has that name, --var puts a value like a password where the dashboard shows it as plain text, --env picks settings these checks never read, and --keep-vars keeps plain variables typed in the dashboard. The site's name belongs in wrangler.jsonc, and passwords go in as Secrets (START-HERE.md, step 9).`);
+    console.error(`Nothing was published, because Wrangler was started with ${list(flags)}. Deploy again without ${flags.length === 1 ? 'it' : 'them'}, with npm run deploy and nothing after it. ${why.join(' ')}`);
     endBuild();
   }
   // Only `npm test` leaves the note that the tests passed on this build (scripts/record-tests.mjs).
@@ -125,6 +137,27 @@ if (fromWrangler) {
   if (!ci && process.env.npm_lifecycle_event === 'deploy' && builtFromArg.endsWith('-dirty') && process.env.DEPLOY_OUTSIDE_MAIN !== '1') {
     console.error('Nothing was published, because a file changed while the site was being built, so the build may hold something that isn\'t committed on main. Commit the change to main, or undo it, then run npm run deploy again, and leave the files alone until it finishes.');
     endBuild();
+  }
+  // `npm run deploy` checked the folder's commit before the build, but the build and tests take minutes, and a
+  // commit, a pull or a switch to another branch in that time, as when an assistant goes on working while a deploy
+  // runs in the background, would put up a commit that nothing checked is on main and on GitHub.
+  if (!ci && process.env.npm_lifecycle_event === 'deploy' && built) {
+    let head;
+    let approved;
+    try {
+      head = git('rev-parse', 'HEAD');
+      approved = readFileSync(approvalFile(), 'utf8').trim();
+    } catch {
+      // Read as not approved below.
+    }
+    if (!approved) {
+      console.error('Nothing was published, because nothing shows that the checks before the build approved this commit. Run npm run deploy again, which checks the folder, builds and tests it, and then publishes.');
+      endBuild();
+    }
+    if (approved !== built || head !== approved) {
+      console.error(`Nothing was published, because this folder moved to another commit while the site was being built and tested. The checks before the build approved ${approved.slice(0, 7)}, the build is of ${built.slice(0, 7)}, and the folder now holds ${(head ?? 'none').slice(0, 7)}. That happens when a commit is made or pulled, or another branch is switched to, while a deploy runs. Run npm run deploy again, and leave the folder alone until it finishes.`);
+      endBuild();
+    }
   }
   // Cloudflare's GitHub deploys and `npm run deploy` ran every other check before the build.
   if (ci || process.env.npm_lifecycle_event === 'deploy') process.exit(0);
@@ -303,6 +336,35 @@ if (process.env.WORKERS_CI !== '1') {
   }
 }
 
+// .dev.vars.example is in the repository and goes to GitHub with every commit, while the copy named .dev.vars is
+// never uploaded. A password typed into the example instead of the copy would be committed for anyone who can
+// read the code, and in a public fork of the template for everyone. Only the kit's own sample values belong there.
+{
+  const SAMPLE_VALUES = {
+    GUEST_PASSWORD: 'pick-a-guest-password',
+    ADMIN_PASSWORD: 'pick-a-long-admin-password',
+    LIVESTREAM_LINK: 'https://example.com/your-stream',
+    LIVESTREAM_NOTE: 'Meeting ID 000 000 0000',
+  };
+  let text = '';
+  try {
+    text = readFileSync(join(root, '.dev.vars.example'), 'utf8');
+  } catch {
+    // A copy may delete the example, which the site never reads.
+  }
+  const own = [];
+  for (const line of text.split(/\r?\n/)) {
+    const m = /^\s*(?:export\s+)?([A-Z_]+)\s*=\s*(.*?)\s*$/.exec(line);
+    if (!m || !(m[1] in SAMPLE_VALUES)) continue;
+    const value = m[2].replace(/^(["'])(.*)\1$/, '$2').trim();
+    if (value && value !== SAMPLE_VALUES[m[1]] && !own.includes(m[1])) own.push(m[1]);
+  }
+  if (own.length) {
+    const one = own.length === 1;
+    problems.push(`.dev.vars.example holds ${one ? 'a value' : 'values'} of your own for ${own.join(' and ')}. That file is in your code on GitHub, so ${one ? 'it isn\'t' : 'they aren\'t'} secret there. Copy .dev.vars.example to a file named .dev.vars, which is never uploaded, and put your own ${one ? 'value' : 'values'} in that copy. Then put the kit's sample ${one ? 'value' : 'values'} back in .dev.vars.example: ${own.map((k) => `${k}="${SAMPLE_VALUES[k]}"`).join(' and ')}. If you committed ${one ? 'it' : 'them'} already, ask your assistant to take ${one ? 'it' : 'them'} out of your Git history too (START-HERE.md, step 8B).${own.some((k) => /PASSWORD/.test(k)) ? ' Pick new passwords as well, since the old ones may have been seen.' : ''}`);
+  }
+}
+
 // Read the way Wrangler reads it, so a line someone commented out doesn't count as set.
 let wrangler = {};
 let read = true;
@@ -335,6 +397,8 @@ const demoMode = wrangler.vars?.DEMO_MODE;
 const demo = demoMode === 'true';
 // The site compares DEMO_MODE with the text "true", so an unquoted true would quietly run as a real site.
 if (demoMode !== undefined && demoMode !== 'true' && demoMode !== 'false') problems.push(`${file}: DEMO_MODE should be "false", in quotes, for your event (only the kit's demo uses "true"), not ${JSON.stringify(demoMode)}.`);
+// Wrangler publishes into the account named here, and refuses one that isn't an account's ID only after the build.
+if (wrangler.account_id !== undefined && !ACCOUNT_ID.test(String(wrangler.account_id))) problems.push(`${file}: "account_id" isn't a Cloudflare Account ID, which is 32 letters and numbers. Run npx wrangler whoami to see each account's ID, and paste the one this site belongs in, or delete the line if this computer is signed in to only one account.`);
 if (dbName && dbName !== name) problems.push(`${file}: "database_name" (${dbName}) should match "name" (${name}), so this site keeps its own guest list.`);
 // The site reads its passwords and livestream link from what Cloudflare hands the Worker, where a plain variable
 // works the same as a Secret, so one written under "vars" goes live and no other check says a word. But that
@@ -378,7 +442,7 @@ if (deploying) {
   // The demo publishes its passwords and links, so a demo and a real site must never be mistaken for each other.
   if (demo && !DEMO_WORD.test(name ?? '')) problems.push(`${file}: set DEMO_MODE to "false". DEMO_MODE "true" turns a site into the kit's demo, with published passwords and made-up guests. Only the kit's own demo uses it, and its "name" includes the word demo.`);
   if (!demo && DEMO_WORD.test(name ?? '')) problems.push(`${file}: "name" (${name}) includes the word demo, but DEMO_MODE is "false". For your event, pick a name without "demo". Only the kit's own demo uses that word, with DEMO_MODE "true".`);
-  if (dbId !== undefined && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(dbId))) problems.push(`${file}: "database_id" (${dbId || 'empty'}) isn’t a real database id. Paste the id Cloudflare showed when you made the database${ci ? ', which the D1 page of the Cloudflare dashboard shows too' : ', or remove the line to let Wrangler make one'}.`);
+  if (dbId !== undefined && !DATABASE_ID.test(String(dbId))) problems.push(`${file}: "database_id" (${dbId || 'empty'}) isn’t a real database id. Paste the id Cloudflare showed when you made the database${ci ? ', which the D1 page of the Cloudflare dashboard shows too' : ', or remove the line to let Wrangler make one'}.`);
   // Wrangler publishes into whichever account it is signed in to, and the demo must never land in an account
   // that holds a real event (CONTRIBUTING.md). The id is read from the environment, so none is ever committed.
   if (demo && !ACCOUNT_ID.test(process.env.CLOUDFLARE_ACCOUNT_ID ?? '')) problems.push(`A demo deploy needs CLOUDFLARE_ACCOUNT_ID set to the 32-character id of the demo's own Cloudflare account, the one with no real event site in it, so Wrangler can't publish the demo into another account it's signed in to. Set it in this terminal before deploying, and never write it into a file in the repository.`);
@@ -473,6 +537,12 @@ if (!demo && !args.includes('--test-without-sample-check')) {
     if (words) notReady.push(`${words} of the sample's made-up names, places, sentences, links or files`);
   }
 }
+// A deploy also stops on these, so a pull request into live, which runs no deploy check, says so before the merge.
+if (!deploying && read) {
+  if (!demo && DEMO_WORD.test(name ?? '')) notReady.push(`the word demo in the name ${name} in ${file}, which only the kit's own demo uses`);
+  if (demo && !DEMO_WORD.test(name ?? '')) notReady.push(`DEMO_MODE "true" in ${file}, which only the kit's own demo uses`);
+  if (dbId !== undefined && !DATABASE_ID.test(String(dbId))) notReady.push(`a "database_id" in ${file} that isn't a real database id`);
+}
 
 // `npm run deploy` publishes whatever is in this folder, so only main, with every change committed,
 // goes live from a computer. Cloudflare's GitHub deploys check their own branch below.
@@ -519,6 +589,8 @@ let gitCopy = true;
 /** Why the terminal's Git can't be used, when it can't. */
 let gitProblem;
 const INSTALL_GIT = 'Git isn\'t installed for the terminal, so this folder can\'t be compared with your copy on GitHub. GitHub Desktop keeps its own Git, which the terminal can\'t use. Install Git from git-scm.com, then close this terminal, open a new one in the same folder and deploy again (START-HERE.md, step 8B).';
+/** The commit `npm run deploy`'s first check found in this folder, which it approves when nothing stops it. */
+let checkedHead;
 if (deploying && !ci) {
   const waived = process.env.DEPLOY_OUTSIDE_MAIN === '1';
   const pass = () => `If you really mean to publish from here, run it as ${wayPast('DEPLOY_OUTSIDE_MAIN')} (guides/01-setup.md).`;
@@ -530,6 +602,7 @@ if (deploying && !ci) {
     branch = git('rev-parse', '--abbrev-ref', 'HEAD');
     changed = uncommittedFiles();
     head = git('rev-parse', 'HEAD');
+    checkedHead = head;
   } catch (err) {
     const refused = gitRefused(err);
     gitProblem = err?.code === 'ENOENT' ? INSTALL_GIT : (refused ?? gitCantRun());
@@ -727,6 +800,10 @@ if (deploying && !demo) {
 if (deploying && !ci && !problems.length && read && !dbId && name && process.env.npm_lifecycle_event === 'deploy') {
   const taken = process.env.EXISTING_NAME_CONFIRMED === '1' ? 'waived' : await nameInCloudflare(dbName ?? name, name);
   if (taken === 'waived') warnings.push(`Nothing checked whether your Cloudflare account already has a database or Worker named ${name}, because EXISTING_NAME_CONFIRMED is 1. This deploy connects to a database of that name, and replaces a Worker of that name, if there is one.`);
+  // With no account named, Wrangler asks in the terminal which account to publish into, where the wrong pick puts
+  // the Worker and the guest list in another account, or it stops partway when an assistant runs it. Another site
+  // of the same name may also be in one of those accounts, and nothing could check that.
+  else if (taken.manyAccounts) problems.push(`Nothing was published, because ${MANY_ACCOUNTS}, so Wrangler would ask which one to publish into, and nothing could check whether another site there already uses the name ${name}. Run npx wrangler whoami, which lists each account's name and its 32-character Account ID. Then add a line to ${file}, right under "name", that reads "account_id": "", with the ID of the account this site belongs in between the last two quote marks, and a comma at the end of the line. Then deploy again. The ID isn't a secret, so it's fine in your code on GitHub (START-HERE.md, step 8B).`);
   else if (taken.unknown) warnings.push(`Nothing checked whether your Cloudflare account already has a database or Worker named ${name}, because ${taken.unknown}. If another site in this account already uses that name, this first deploy replaces that site and shares its guest list. While the build and tests run, check in the Cloudflare dashboard, under Workers & Pages and on the D1 page, that nothing there is named ${name}. If something is, press Ctrl+C to stop the deploy, and pick another name (START-HERE.md, step 4).`);
   else if (taken.database || taken.worker) {
     const what = taken.database && taken.worker ? 'a Worker and a D1 database' : taken.database ? 'a D1 database' : 'a Worker';
@@ -1037,7 +1114,7 @@ async function nameInCloudflare(databaseName, workerName) {
   const why = (r) => {
     const text = `${r.err}\n${r.out}`;
     if (/non-interactive environment|not authenticated|wrangler login|\[code: 10000\]|Invalid access token|token.*expired/i.test(text)) return 'Wrangler isn\'t signed in to Cloudflare on this computer yet. Run npx wrangler login and deploy again, and this is checked';
-    if (/More than one account/i.test(text)) return 'this computer is signed in to more than one Cloudflare account, and wrangler.jsonc doesn\'t say which one this site uses';
+    if (/More than one account/i.test(text)) return MANY_ACCOUNTS;
     // Wrangler's error can hold the account's id, which is left out.
     const line = text.split('\n').map((l) => l.replace(/^[^\w]*\[ERROR\]\s*/, '').trim()).find((l) => l && !/^[▲⛅─]/.test(l));
     return `Wrangler couldn't ask Cloudflare${line ? ` (Wrangler said: "${line.replace(/[0-9a-f]{32}/gi, '…').slice(0, 200)}")` : ''}`;
@@ -1048,12 +1125,13 @@ async function nameInCloudflare(databaseName, workerName) {
   } catch {
     // Read as unknown below.
   }
-  if (!Array.isArray(databases)) return { unknown: why(list) };
+  const unknown = (r) => ({ unknown: why(r), manyAccounts: why(r) === MANY_ACCOUNTS });
+  if (!Array.isArray(databases)) return unknown(list);
   let worker;
   if (deployments.status === 0) worker = true;
   // The Cloudflare API's own codes for a Worker that isn't in the account.
   else if (/\[code: 100(?:07|90)\]/.test(deployments.err)) worker = false;
-  else return { unknown: why(deployments) };
+  else return unknown(deployments);
   return { database: databases.some((d) => d?.name === databaseName), worker };
 }
 
@@ -1075,6 +1153,20 @@ function branchMovedOn() {
   const tip = r.status === 0 ? r.stdout.split(/\s/)[0].toLowerCase() : '';
   if (!/^[0-9a-f]{40,64}$/.test(tip) || building.length < 7) return { branch, unread: true };
   return tip.startsWith(building) ? undefined : { branch, tip, building };
+}
+
+/**
+ * Writes down the commit `npm run deploy`'s first check approved, or takes an older one away when this check
+ * stopped, for the check Wrangler runs at the deploy's end. Only that first check writes it.
+ */
+function noteApproval(commit) {
+  if (ci || fromWrangler || !deploying || process.env.npm_lifecycle_event !== 'deploy') return;
+  try {
+    if (commit) writeFileSync(approvalFile(), `${commit}\n`);
+    else rmSync(approvalFile(), { force: true });
+  } catch {
+    // Without Git nothing is written, and the build then holds no commit for Wrangler's check to compare.
+  }
 }
 
 /**
@@ -1343,9 +1435,14 @@ if (problems.length) {
   const others = problems.filter((p) => ![...offered].some((v) => p.includes(runWith(v)))).length;
   if (!ci && offered.size > 1) console.error(`${others ? `Once the ${others === 1 ? 'other thing' : `other ${others} things`} above ${others === 1 ? 'is' : 'are'} fixed, which no variable gets past: to` : 'To'} pass all ${problems.length - others} of the checks above that name a variable, on purpose and in one run, run it as ${runWith(...offered)}.`);
   if (fromWrangler) endBuild();
+  noteApproval(undefined);
   process.exit(1);
 }
+noteApproval(checkedHead);
 if (!summary) console.log(`event.config.ts, the pages and ${file} look right.`);
 // Last, so it is what the build's log shows just before Astro's own long output.
 if (!summary) for (const w of loud) console.warn(loudly(w));
-if (notReady.length) console.warn(`Not ready to publish yet. That's expected until your own details replace the sample's, and a deploy stops until they do. Still there: ${notReady.join(', ')} (START-HERE.md, steps 4 and 6).`);
+// `npm run check` gets this far only when every check and test before it passed, and thousands of lines of test
+// results end in figures a host can't easily read, so it says so in one plain line.
+if (summary && process.env.npm_lifecycle_event === 'check') console.log(notReady.length ? 'All checks passed.' : 'All checks passed. Ready to publish.');
+if (notReady.length) console.warn(`Not ready to publish yet. A deploy stops on each of these, which is expected until your own details replace the sample's. Still there: ${notReady.join(', ')} (START-HERE.md, steps 4 and 6).`);

@@ -25,7 +25,8 @@ test('a quote inside an unquoted cell stays as typed', () => {
 
 test('blank rows are skipped and row numbers still match the spreadsheet', () => {
   const { rows } = readSheet('first\n\nAnn\n,\nBo\n"two\nlines"\nCy\n');
-  assert.deepEqual(rows.map((r) => [r.row, r.cells.first]), [[3, 'Ann'], [5, 'Bo'], [6, 'two\nlines'], [7, 'Cy']]);
+  // A name is one line, so the line break in its quoted cell becomes a space.
+  assert.deepEqual(rows.map((r) => [r.row, r.cells.first]), [[3, 'Ann'], [5, 'Bo'], [6, 'two lines'], [7, 'Cy']]);
 });
 
 test('blank header cells are dropped instead of reported', () => {

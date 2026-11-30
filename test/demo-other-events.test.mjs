@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fakeD1 } from './support/d1.mjs';
 import { pathToFileURL } from 'node:url';
-import { kitVariants, kitWorkspace, sampleConfig, variantsDir } from './support/sample-shape.mjs';
+import { asSampleConfig, kitVariants, kitWorkspace, sampleConfig, variantsDir } from './support/sample-shape.mjs';
 import { holdsSample, SAMPLE_EVENTS, SAMPLE_WORDS } from '../scripts/sample-check.mjs';
 
 const { ensureSchema, getSetting, db } = await import('../src/lib/db.ts');
@@ -42,7 +42,7 @@ test('demo mode runs only on the kit’s own sample, never on a copy that holds 
   assert.equal(demoRefusal() === null, sampleConfig, 'the site asks about its own event.config.ts');
   // Each kit's sample, as its event.config.ts has it, so this runs in a host's copy too.
   for (const s of SAMPLE_EVENTS) {
-    const sample = { ...config, sample: true, hero: { ...config.hero, name: s.hero }, placeLine: s.placeLine, events: s.events.map(([slug, title, date, place]) => ({ slug, title, date, place })) };
+    const sample = asSampleConfig(s, config);
     assert.equal(demoRefusal(sample), null, `the ${s.hero} sample itself runs as a demo`);
     const own = (change) => {
       const c = structuredClone(sample);
@@ -58,6 +58,16 @@ test('demo mode runs only on the kit’s own sample, never on a copy that holds 
       own((c) => (c.events.at(-1).place = 'Lakeside Park')),
       own((c) => c.events.push({ slug: 'lakeside-coffee', title: 'Lakeside Coffee', date: '2027-06-13', place: 'Lakeside Cafe' })),
       own((c) => c.events.pop()),
+      // The hosts' own names, contact, site name, venue address, times or notes beside the sample's events.
+      own((c) => (c.hosts = 'Riley and Sam')),
+      own((c) => (c.contact = 'Riley')),
+      own((c) => (c.siteName = 'Riley’s Party')),
+      own((c) => (c.siteNameLines = ['Riley’s', 'Party'])),
+      own((c) => (c.events.at(-1).address = ['12 Lakeside Lane', 'Elm Town'])),
+      own((c) => (c.events[0].address = ['12 Lakeside Lane', 'Elm Town'])),
+      own((c) => (c.events[0].time = '19:15')),
+      own((c) => (c.events[0].endTime = '22:15')),
+      own((c) => (c.events[0].note = 'Park on the street, the driveway is for the caterers.')),
       JSON.parse(JSON.stringify(sample).replace(new RegExp(SAMPLE_WORDS.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'gi'), 'Elm Town')),
     ];
     for (const c of real) {

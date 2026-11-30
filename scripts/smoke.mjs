@@ -33,6 +33,12 @@ const pub = events.filter((e) => e.public);
 const openEvent = pub.find((e) => e.openRsvp);
 const invite = events.filter((e) => !e.public);
 const col = (slug) => slug.replace(/-/g, '_');
+// From the day after an event, where it takes place, the site shows no reply form for it (src/lib/rsvp.ts,
+// eventsOver), so a reply step for events that are all over is skipped instead of failing. The same reckoning
+// as rsvp.ts, which can't be loaded here, since it reads the site's database and Cloudflare's settings.
+const today = new Intl.DateTimeFormat('en-CA', { timeZone: config.timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(Date.now());
+const over = (list) => list.length > 0 && list.every((e) => e.date < today);
+const skip = (what, list) => console.log(`skip ${what}, because ${list.length === 1 ? `${list[0].title} on ${list[0].date} is` : `every event it needs, the last on ${list.map((e) => e.date).sort().at(-1)}, is`} over, and the site takes no replies then`);
 
 let failures = 0;
 const ok = (cond, what) => { console.log(`${cond ? 'ok  ' : 'FAIL'} ${what}`); if (!cond) failures++; };
@@ -96,7 +102,9 @@ for (const e of invite) {
 }
 const smokeEmail = `smoke-${Date.now()}@example.com`;
 let openRowId;
-if (openEvent) {
+const openSaved = !!openEvent && !over([openEvent]);
+if (openEvent && !openSaved) skip('the shared-password reply', [openEvent]);
+if (openSaved) {
   let open = await guest.go('/rsvp/', { method: 'POST', form: { name: 'Smoke Test Guest', email: smokeEmail, attending: 'yes', adults: '2', children: '1', access: 'Dietary or accessibility need' } });
   // The site may answer on the same page or send the guest on to a thank-you page.
   if (open.status === 303 || open.status === 302) open = await guest.go(new URL(open.location, BASE).pathname + new URL(open.location, BASE).search);
@@ -110,7 +118,7 @@ const admin = new Visitor();
 const a = await admin.go('/admin/sign-in/', { method: 'POST', form: { password: ADMIN_PASSWORD, to: '/admin/settings/' } });
 ok(a.status === 302 && a.location.endsWith('/admin/settings/') && !!admin.cookie, 'the admin password signs in at /admin/ and returns to the page asked for');
 const before = JSON.parse((await admin.go('/admin/api/summary')).text);
-if (openEvent) {
+if (openSaved) {
   openRowId = before.open.find((o) => o.email === smokeEmail)?.id;
   ok(!!openRowId, 'the admin sees the shared-password reply');
 }
@@ -167,21 +175,31 @@ for (const e of events) {
     if (answer === 'yes') expectYes[e.slug]++;
   }
 }
-const reply = await family.go('/rsvp/', { method: 'POST', form });
-ok([302, 303].includes(reply.status) && reply.location.includes('saved=1'), 'the household reply is saved');
-// The thank-you shows once, on the first page after the save, so it's checked before anything else is sent.
-const thanks = await family.go('/rsvp/?saved=1');
-ok(thanks.text.includes('Thank you') && thanks.text.includes('Pat'), 'the confirmation lists who is coming');
-// A second form opened before that save still carries the old version, so it must not replace the reply.
-const stale = await family.go('/rsvp/', { method: 'POST', form: { ...form, rev: '', [`a:${hid}-1:${events[0].slug}`]: 'no' } });
-ok(stale.status === 409 && has(stale.text, 'changed since this page was opened'), 'a reply from a form opened before the last save is not saved over it');
+// Pat is invited to every event, so the household's form is gone only once all of them are over.
+const replied = !over(events);
+if (replied) {
+  const reply = await family.go('/rsvp/', { method: 'POST', form });
+  ok([302, 303].includes(reply.status) && reply.location.includes('saved=1'), 'the household reply is saved');
+  // The thank-you shows once, on the first page after the save, so it's checked before anything else is sent.
+  const thanks = await family.go('/rsvp/?saved=1');
+  ok(thanks.text.includes('Thank you') && thanks.text.includes('Pat'), 'the confirmation lists who is coming');
+  // A second form opened before that save still carries the old version, so it must not replace the reply.
+  const stale = await family.go('/rsvp/', { method: 'POST', form: { ...form, rev: '', [`a:${hid}-1:${events[0].slug}`]: 'no' } });
+  ok(stale.status === 409 && has(stale.text, 'changed since this page was opened'), 'a reply from a form opened before the last save is not saved over it');
+} else {
+  skip('the household reply', events);
+  // With no reply saved, the counts below stay where they were.
+  for (const e of events) expectYes[e.slug] = 0;
+}
 
 // 5. The admin counts include the reply.
 const after = JSON.parse((await admin.go('/admin/api/summary')).text);
 const yes = (s, slug) => { const c = s.counts.find((x) => x.slug === slug); return c.yesAdults + c.yesKids + (c.yesPlaces ?? 0); };
-for (const e of events) ok(yes(after, e.slug) === yes(before, e.slug) + expectYes[e.slug], `the admin count for ${e.title} includes the reply (${expectYes[e.slug]} more yes)`);
-const csvOut = await admin.go(`/admin/export/${events[events.length - 1].slug}.csv`);
-ok(csvOut.text.includes('Tester'), 'the download for the last event includes the reply');
+for (const e of events) ok(yes(after, e.slug) === yes(before, e.slug) + expectYes[e.slug], replied ? `the admin count for ${e.title} includes the reply (${expectYes[e.slug]} more yes)` : `the admin count for ${e.title} is unchanged`);
+if (replied) {
+  const csvOut = await admin.go(`/admin/export/${events[events.length - 1].slug}.csv`);
+  ok(csvOut.text.includes('Tester'), 'the download for the last event includes the reply');
+}
 
 // 6. Importing the household again without Sam takes Sam off the list and keeps the link working.
 const samEvents = events.filter((e) => e !== only).length;

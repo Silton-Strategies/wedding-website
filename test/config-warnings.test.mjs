@@ -69,3 +69,20 @@ test('a home address typed into a home event\'s note is pointed out, and an ordi
   // A venue's address in its note is its own business, and guests need it.
   assert.deepEqual(configWarnings({ events: [event({ place: 'The Quillmere Boathouse', note })] }), []);
 });
+
+// A start time like 00:30 typed with the wedding day's date is the start of that day, not the night after it.
+test('an event in the first hours of a day that holds a later event is pointed out, with the next day\'s date', () => {
+  const c = { events: [event({ slug: 'ceremony', date: '2027-09-18', time: '16:00' }), event({ slug: 'reception', date: '2027-09-18', time: '17:00' }), event({ slug: 'after-party', date: '2027-09-18', time: '00:30' })] };
+  const said = configWarnings(c);
+  assert.equal(said.length, 1, said.join('\n'));
+  assert.match(said[0], /^event\.config\.ts: the event "after-party" starts at 00:30 on 2027-09-18, in the first hours of that day, before the event "reception" at 17:00 the same day\./);
+  assert.match(said[0], /give it the next day's date, 2027-09-19\. If it really starts early on 2027-09-18, you can leave it\./);
+  // The next day, at the end of a month too, and midnight itself.
+  assert.match(configWarnings({ events: [event({ date: '2027-09-30', time: '0:00' }), event({ slug: 'party', date: '2027-09-30', time: '20:00' })] }).join('\n'), /2027-10-01/);
+  // With the next day's date, on a day of its own, or from 05:00 on, nothing is said.
+  assert.deepEqual(configWarnings({ events: [event({ slug: 'reception', date: '2027-09-18', time: '17:00' }), event({ slug: 'after-party', date: '2027-09-19', time: '00:30' })] }), []);
+  assert.deepEqual(configWarnings({ events: [event({ slug: 'sunrise-walk', date: '2027-09-19', time: '04:30' })] }), []);
+  assert.deepEqual(configWarnings({ events: [event({ slug: 'breakfast', date: '2027-09-19', time: '05:00' }), event({ slug: 'brunch', date: '2027-09-19', time: '11:00' })] }), []);
+  // A date that doesn't exist is the build's own stop, and this says nothing more.
+  assert.deepEqual(configWarnings({ events: [event({ date: '2027-02-30', time: '01:00' }), event({ slug: 'party', date: '2027-02-30', time: '20:00' })] }), []);
+});

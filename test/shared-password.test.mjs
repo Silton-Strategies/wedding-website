@@ -5,7 +5,7 @@
 import { useConfigShape } from './support/config-fixture.mjs';
 import './support/astro-hooks.mjs';
 import { test } from 'node:test';
-import { holdClock } from './support/clock.mjs';
+import { holdClock, noonOn } from './support/clock.mjs';
 import assert from 'node:assert/strict';
 import { fakeD1 } from './support/d1.mjs';
 import { literal } from './support/event-words.mjs';
@@ -24,6 +24,11 @@ const { GET: exportCsv } = await import('../src/pages/admin/export/[kind].csv.ts
 
 // The caps count by ten-minute block and by day, so the clock holds still through every test here (support/clock.mjs).
 holdClock();
+// The reply form is gone once the events are over, and a host's own tests run on any day, so these run the
+// day before the reply-by date, while it is open.
+const beforeReplyBy = noonOn(config.rsvpBy, -1) + 3 * 60_000;
+Date.now = () => beforeReplyBy;
+globalThis[Symbol.for('test.clock')] = () => Date.now();
 const container = await experimental_AstroContainer.create();
 
 const slugs = config.events.map((e) => e.slug);
@@ -258,7 +263,8 @@ test('a shared-password guest who comes back sees that they replied, and only fr
 
 // A guest who comes back to change a headcount sees what they sent, and can start from it instead of
 // typing everything again. The form starts blank unless they ask, so a reply for someone else never
-// carries the earlier email, which would replace the earlier reply.
+// carries the earlier email, which would replace the earlier reply. The email and phone are never filled
+// back in, since the next person on a shared computer could read them, and a change keeps them when left empty.
 test('a shared-password guest who comes back sees what they sent, and can change it without typing it again', async () => {
   await site();
   const party = askChildren ? { adults: '2', children: '1' } : { adults: '2' };
@@ -275,20 +281,22 @@ test('a shared-password guest who comes back sees what they sent, and can change
   // The need is only said to be saved, since the sign-in lasts long after the reply (shared-device-replies.test.mjs).
   assert.match(shown, new RegExp(`What you sent ${literal(openEvent.title)}: Yes, ${people} coming Name: Morgan Example Email: m…@example\\.com Dietary or accessibility need: saved`));
   assert.doesNotMatch(back.html, /A seat near the door|morgan@example\.com/);
-  // The page says what it leaves out, and that changing the reply shows the whole email.
+  // The page says what it leaves out.
   assert.match(shown, /In case someone else uses this device, we show only part of your email, and we don’t show the need or the note again here\./);
-  assert.match(shown, /Change this reply to fill in the form below with it, including your whole email\./);
+  assert.match(shown, /Change this reply to fill in the form below with it\./);
   // The plain form stays blank.
   assert.doesNotMatch(back.html, /value="Morgan Example"/);
 
   const change = await render('rsvp', { path: '/rsvp/?change=1', session: guest('sign-in-one'), cookie: note });
   assert.match(change.html, /name="name"[^>]*value="Morgan Example"|value="Morgan Example"[^>]*name="name"/);
-  assert.match(change.html, /value="morgan@example\.com"/);
+  assert.doesNotMatch(change.html, /morgan@example\.com/);
+  assert.match(change.html, /name="change" value="1"/);
   assert.match(change.html, /name="adults"[^>]*value="2"|value="2"[^>]*name="adults"/);
   assert.match(change.html, /name="attending" value="yes" checked|value="yes"[^>]*name="attending"[^>]*checked/);
   assert.doesNotMatch(change.html, /A seat near the door/);
   assert.match(change.html, /name="keep" value="yes" checked/);
-  assert.match(text(change.html), /We filled in your email in full, so your change replaces this reply\. To reply for someone else instead, start with a blank form/);
+  assert.match(text(change.html), /Change anything below and send it again\. To reply for someone else instead, start with a blank form/);
+  assert.match(text(change.html), /Leave this blank to keep the email from your earlier reply/);
 
   // Another sign-in on the same device sees nothing of it.
   const other = await render('rsvp', { path: '/rsvp/?change=1', session: guest('sign-in-two'), cookie: note });

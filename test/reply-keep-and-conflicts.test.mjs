@@ -11,7 +11,7 @@ import './support/astro-hooks.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { holdClock } from './support/clock.mjs';
+import { holdClock, noonOn } from './support/clock.mjs';
 import { fakeD1 } from './support/d1.mjs';
 import { GUEST } from './support/passwords.mjs';
 
@@ -23,6 +23,11 @@ const { importGuests } = await import('../src/lib/admin.ts');
 const { keepsFor } = await import('../src/lib/rsvp.ts');
 
 holdClock();
+// The reply form is gone once the events are over, and a host's own tests run on any day, so these run the
+// day before the reply-by date, while it is open.
+const beforeReplyBy = noonOn(config.rsvpBy, -1) + 3 * 60_000;
+Date.now = () => beforeReplyBy;
+globalThis[Symbol.for('test.clock')] = () => Date.now();
 const container = await experimental_AstroContainer.create();
 
 const slugs = config.events.map((e) => e.slug);

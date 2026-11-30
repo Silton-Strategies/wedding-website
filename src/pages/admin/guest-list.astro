@@ -57,6 +57,8 @@ const readSheet = (bytes: ArrayBuffer): { text: string; notUtf8: string | null; 
 };
 let result: ImportResult | null = null;
 let sheetText = '';
+/** A sheet pasted into the box, put back in it with the preview, so a fix typed there isn't lost to an error. */
+let pastedSheet = '';
 let single: { name: string; url: string } | null = null;
 let message = '';
 /** Households about to get new links because they haven't opened theirs, shown for a yes before anything changes. */
@@ -97,6 +99,7 @@ if (form && isDemo() && action !== 'preview') {
     const file = form.get('file');
     const read = file instanceof File && file.size ? readSheet(await file.arrayBuffer()) : { text: String(form.get('csv') ?? ''), notUtf8: null };
     sheetText = read.text;
+    if (action === 'preview' && !(file instanceof File && file.size) && form.get('box') === '1') pastedSheet = sheetText;
     if ('workbook' in read && read.workbook) message = 'This is an Excel or Numbers workbook, not a CSV file, so nothing was read. Save it as CSV UTF-8 first, then choose that file. In Excel, that’s File, then Save As, then CSV UTF-8 (Comma delimited). In Numbers, it’s File, then Export To, then CSV, with Unicode (UTF-8) as the text encoding.';
     else if (!sheetText.trim()) message = 'Choose the CSV file or paste the sheet first.';
     else if (action === 'preview') {
@@ -228,6 +231,9 @@ const linksCsv = madeLinks.length ? toCsv([['household_id', 'household', 'email'
 const csvHref = (text: string) => `data:text/csv;charset=utf-8,%EF%BB%BF${encodeURIComponent(text)}`;
 // A refresh or a second press sends the same Apply again, so each preview carries its own one-time mark.
 const applyToken = result?.previewOnly ? randomToken(12) : '';
+// The test site on the host's own computer makes links with its own address, which open only there. Its
+// database is a folder in the project, which a cloud drive may copy, so a real guest list belongs on the live site.
+const localSite = !isDemo() && ['localhost', '127.0.0.1', '[::1]'].includes(Astro.url.hostname);
 const n = (count: number, word: string, many = `${word}s`) => `${count} ${count === 1 ? word : many}`;
 const template = sheetTemplate();
 // Who gains or loses each event, one line per event and direction, so a column sorted on its own shows up.
@@ -275,6 +281,7 @@ const ageLines = (['child', 'adult'] as const).map((to) => {
 <Site title="Guest list · Admin" admin current="/admin/guest-list/">
   <section class="container block">
     <SectionHeading label="Admin" title="Guest list" level="h1" />
+    {localSite && <p class="message local-site"><b>This is the test site on your computer.</b> Personal links made here start with this computer’s address, so they open only on this computer and won’t work for your guests. Import your real guest list on your live site’s address instead. If you imported real guests here, delete the .wrangler/state folder in your copy of the kit when you’re done testing.</p>}
     {message && <p class="message" role="status" id="page-message" tabindex="-1">{message}</p>}
     {lostEvents && <p class="message">{lostEvents}</p>}
 
@@ -297,7 +304,7 @@ const ageLines = (['child', 'adult'] as const).map((to) => {
           {result.plusChanges.map((c) => <li>{c.name} ({c.household}) may now bring {n(c.to, 'guest')}, {c.to > c.from ? 'up' : 'down'} from {c.from}.</li>)}
           {result.moves.map((m) => <li>{m.name} moves from household {m.from} to {m.to}. Their old answers are cleared.</li>)}
           {result.renames.map((m) => <li>{m.from} is renamed {m.to} and keeps their answers.</li>)}
-          {result.householdRenames.map((h) => <li>Household {h.from} ({h.name}) is now household {h.to}, with all the same people. It keeps its personal link, reply and note. Anyone signed in with its link opens the link again to sign back in.</li>)}
+          {result.householdRenames.map((h) => <li>Household {h.from} ({h.name}) is now household {h.to}, with all the same people. It keeps its personal link, reply and note. Anyone already signed in with its link stays signed in.</li>)}
           {result.toCounted.map((h) => <li>Household {h.id} is now listed by size, so {h.names.join(', ')} {h.names.length === 1 ? 'becomes a numbered place' : 'become numbered places'}, like Guest 1. Their answers carry over as how many are coming, where those still fit. To keep their names, list them by name with their person_ids.</li>)}
           {result.comingBack.map((h) => <li>Household {h.id} ({h.name}) comes back after being removed or uninvited. It counts again, gets a new personal link, and its earlier reply and note come back with it. If you meant to keep it off, mark its rows uninvited.</li>)}
           {result.restarted.filter((h) => !otherFamily.has(h.id)).map((h) => <li>Household {h.id} ({h.name}) has none of the people it had before, so it starts over as a new household. Its earlier reply, note and personal link are cleared, and it gets a new personal link.</li>)}
@@ -330,6 +337,7 @@ const ageLines = (['child', 'adult'] as const).map((to) => {
           <form method="post" class="keep">
             <input type="hidden" name="action" value="preview" />
             <textarea name="csv" hidden aria-hidden="true">{sheetText}</textarea>
+            {pastedSheet && <input type="hidden" name="box" value="1" />}
             {result.newFamily.map((f) => <label class="check"><input type="checkbox" name="keep" value={f.id} checked={f.kept} /> {f.name} is the same family as {f.was}, with their names fixed. Keep its personal link, reply and note.</label>)}
             <div><Button type="submit" variant="outline">Check again</Button></div>
           </form>
@@ -351,7 +359,7 @@ const ageLines = (['child', 'adult'] as const).map((to) => {
     )}
     {result && !result.previewOnly && (
       <div class="panel" id="import-result" tabindex="-1">
-        <h2 class="heading">{result.stopped ? 'The import stopped partway' : 'The sheet is applied'}</h2>
+        <h2 class="heading">{result.nothingSaved ? 'Nothing from this import was saved' : result.stopped ? 'The import stopped partway' : 'The sheet is applied'}</h2>
         {!result.stopped && <p>It has {n(result.households, 'household')} and {n(result.people, 'person', 'people')}. {n(result.added + result.addedUninvited.length, 'household')} {result.added + result.addedUninvited.length === 1 ? 'is' : 'are'} new, and {result.households - result.added - result.addedUninvited.length} {result.households - result.added - result.addedUninvited.length === 1 ? 'was' : 'were'} already on the guest list.</p>}
         {/* After a stop, these say only what the import meant to do, so the stop message alone says what was saved. */}
         {!result.stopped && (
@@ -372,8 +380,9 @@ const ageLines = (['child', 'adult'] as const).map((to) => {
         {result.problems.map((p) => <p class="note">{p}</p>)}
         {result.links.length > 0 ? (
           <>
+            {localSite && <p class="message local-site">These links open only on this computer, because this is the test site. Don’t send them to guests. Make their links on your live site.</p>}
             <p><b>Save these personal links now.</b> They show only once. Send each household its own personal link from your email or phone.</p>
-            <a class="note" download="personal-links.csv" href={csvHref(linksCsv)}>Download the personal links as a CSV</a>
+            <a class="download-button" download="personal-links.csv" href={csvHref(linksCsv)}>Download the personal links as a CSV</a>
             {linksInline ? (
               <div class="table-wrap"><table role="table" aria-label="New personal links"><thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Household</th><th role="columnheader" scope="col">Email</th><th role="columnheader" scope="col">Phone</th><th role="columnheader" scope="col">Personal link</th></tr></thead>
                 <tbody role="rowgroup">{madeLinks.map((l) => <tr role="row"><th role="rowheader" scope="row">{l.name}</th><td role="cell" data-label="Email">{l.email}</td><td role="cell" data-label="Phone">{l.phone}</td><td role="cell" data-label="Personal link" class="link-cell">{l.url}</td></tr>)}</tbody></table></div>
@@ -423,8 +432,9 @@ const ageLines = (['child', 'adult'] as const).map((to) => {
           : `${n(unopened.skipped, 'household')} opened ${unopened.skipped === 1 ? 'its link' : 'their links'}, or ${unopened.skipped === 1 ? 'its link' : 'their links'} changed since you asked, so ${unopened.skipped === 1 ? 'it keeps the link it has' : 'they keep the links they have'}.`}</p>}
         {unopened.links.length > 0 && (
           <>
+            {localSite && <p class="message local-site">These links open only on this computer, because this is the test site. Don’t send them to guests. Make their links on your live site.</p>}
             <p><b>Save these personal links now.</b> They show only once. The old links for these households no longer work.</p>
-            <a class="note" download="personal-links.csv" href={csvHref(linksCsv)}>Download the personal links as a CSV</a>
+            <a class="download-button" download="personal-links.csv" href={csvHref(linksCsv)}>Download the personal links as a CSV</a>
             {linksInline ? (
               <div class="table-wrap"><table role="table" aria-labelledby="unopened-title"><thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Household</th><th role="columnheader" scope="col">Email</th><th role="columnheader" scope="col">Phone</th><th role="columnheader" scope="col">Personal link</th></tr></thead>
                 <tbody role="rowgroup">{madeLinks.map((l) => <tr role="row"><th role="rowheader" scope="row">{l.name}</th><td role="cell" data-label="Email">{l.email}</td><td role="cell" data-label="Phone">{l.phone}</td><td role="cell" data-label="Personal link" class="link-cell">{l.url}</td></tr>)}</tbody></table></div>
@@ -452,6 +462,7 @@ const ageLines = (['child', 'adult'] as const).map((to) => {
       <div class="panel" id="remove-check" tabindex="-1">
         <h2 class="heading">Remove {removeCheck.name} from the guest list?</h2>
         <p>Their personal link stops working and they no longer count. Their details and replies stay saved, so you can bring them back by importing their rows again with the status invited.</p>
+        <p>Also mark their rows uninvited in your sheet, or the next import brings them back with a new link.</p>
         <form method="post">
           <input type="hidden" name="action" value="remove" /><input type="hidden" name="id" value={removeCheck.id} /><input type="hidden" name="mark" value={removeCheck.mark} /><input type="hidden" name="token" value={onceToken} />
           <div class="actions"><Button type="submit">Remove</Button><Button href="/admin/guest-list/" variant="outline">Cancel</Button></div>
@@ -519,6 +530,7 @@ const ageLines = (['child', 'adult'] as const).map((to) => {
     {single && (
       <div class="panel" id="single-link" tabindex="-1">
         <h2 class="heading">New personal link for {single.name}</h2>
+        {localSite && <p class="message local-site">This link opens only on this computer, because this is the test site. Don’t send it to the household. Make its link on your live site.</p>}
         <p class="note">The old personal link stops working now. Save this one. It shows only once.</p>
         <p class="link-cell" id="single-url">{single.url}</p>
         <div class="actions"><button class="mini" type="button" data-copy="single-url">Copy the link</button><span class="note" role="status" data-copied></span></div>
@@ -526,12 +538,12 @@ const ageLines = (['child', 'adult'] as const).map((to) => {
     )}
 
     <form method="post" enctype="multipart/form-data" class="panel">
-      <input type="hidden" name="action" value="preview" />
+      <input type="hidden" name="action" value="preview" /><input type="hidden" name="box" value="1" />
       <h2 class="heading">Import the sheet</h2>
       <p>In Google Sheets, use File, then Download, then Comma-separated values. One row per person. You’ll see the changes before anything is saved. Importing again updates the list without wiping anyone’s answers or changing links that went out.</p>
       {isDemo() && <p class="note">This site is in demo mode, so don’t upload a real guest list here. Try it with the sheet template or made-up names.</p>}
       <label class="file"><span class="field__label">CSV file</span><input type="file" name="file" accept=".csv,text/csv" /></label>
-      <details><summary>Or paste the sheet</summary><label class="field__label" for="csv-text">CSV text, or cells copied from your spreadsheet, with the header row</label><textarea id="csv-text" name="csv" rows="6"></textarea></details>
+      <details open={!!pastedSheet}><summary>Or paste the sheet</summary><label class="field__label" for="csv-text">CSV text, or cells copied from your spreadsheet, with the header row</label><textarea id="csv-text" name="csv" rows="6">{pastedSheet}</textarea></details>
       <div><Button type="submit">Import</Button></div>
       <p class="note"><a download="guest-list-template.csv" href={csvHref(template)}>Download the sheet template</a>. Put Y or N in each event’s column: {eventColumns}. A household that leaves out household_name shows by its people’s first names, like “Sam and Lee Rivera,” or “Jamie, Morgan and Sky” when their last names differ. Put a household_name to greet them another way, like “The Rivera family.” For a family you’d rather not list by name, leave first empty, put how many are invited in family_size, and how many of them are children in children.</p>
       <details><summary class="note">All the columns</summary><p class="note">{sheetColumns().join(', ')}</p></details>
@@ -657,5 +669,9 @@ const ageLines = (['child', 'adult'] as const).map((to) => {
   .field__label { font-weight: var(--text-strong); }
   .no-link { display: block; font-weight: normal; }
   .links-text { font-size: .85rem; white-space: pre; overflow-wrap: normal; }
+  .local-site { border-left-width: 6px; font-size: 1.05rem; }
+  /* The links show only once, so their download looks like the page's main action, the same as a solid Button. */
+  .download-button { justify-self: start; display: inline-flex; align-items: center; justify-content: center; min-height: 2.75rem; padding: .65em min(1.5em, 6.25vw); border-radius: var(--radius); font: var(--text-strong) .9375rem/1.2 var(--font-text); letter-spacing: min(.1em, .42vw); text-transform: uppercase; text-decoration: none; background: var(--button); color: var(--button-text); border: 1px solid var(--button); box-shadow: inset 0 0 0 3px var(--button), inset 0 0 0 4px color-mix(in srgb, var(--button-text) 40%, transparent); }
+  .download-button:hover { background: color-mix(in srgb, var(--button) 85%, var(--background)); }
   textarea { font: inherit; width: 100%; border: 1px solid var(--edge); border-radius: var(--radius); padding: .6rem; background: var(--background); color: var(--text); }
 </style>

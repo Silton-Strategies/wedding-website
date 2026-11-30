@@ -13,11 +13,12 @@ const yml = KIT_ONLY ? {} : parse(readFileSync(new URL('../.github/workflows/che
 
 /**
  * Works out one of the check job's GitHub expressions for a repository and a push, for the few forms the
- * job uses: == and != on the repository, startsWith on the commit's message, !, &&, || and parentheses.
+ * job uses: == and != on the repository and the branch, startsWith on the commit's message, !, &&, || and parentheses.
  */
-function evaluate(expression, { repository, event = 'push', message = '' }) {
+function evaluate(expression, { repository, event = 'push', message = '', ref = 'refs/heads/main' }) {
   const js = expression.replace(/^\$\{\{|\}\}$/g, '')
     .replace(/github\.event_name/g, JSON.stringify(event))
+    .replace(/github\.ref\b/g, JSON.stringify(ref))
     .replace(/github\.repository/g, JSON.stringify(repository))
     .replace(/startsWith\(github\.event\.head_commit\.message, '([^']*)'\)/g, (_, start) => String(message.startsWith(start)))
     .replace(/'([^']*)'/g, (_, s) => JSON.stringify(s));
@@ -35,6 +36,20 @@ test('a merge into main is checked in the kit\'s own repositories, and skipped i
   assert.equal(evaluate(yml.jobs.check.if, { repository: family, ...merge }), false);
   assert.equal(evaluate(yml.jobs.check.if, { repository: family, message: 'Fix a page' }), true);
   assert.equal(evaluate(yml.jobs.check.if, { repository: family, event: 'pull_request', ...merge }), true);
+});
+
+test('a push to release-check runs every job in the kit\'s own repositories, and none in a family\'s copy', { skip: KIT_ONLY }, () => {
+  // The kit's repositories check a release there before main is moved to it, so every job the ruleset on
+  // main requires has to run. A family's copy may have a branch of that name by chance, and pays for each run.
+  assert.ok(yml.on.push.branches.includes('release-check'), 'a push to release-check starts the check');
+  const ref = 'refs/heads/release-check';
+  for (const repository of KITS) {
+    for (const [name, job] of Object.entries(yml.jobs)) assert.equal(evaluate(job.if, { repository, ref, message: 'Release 1.0.7' }), true, `${repository}: ${name}`);
+  }
+  const family = 'example-family/spring-party';
+  for (const [name, job] of Object.entries(yml.jobs)) assert.equal(evaluate(job.if, { repository: family, ref, message: 'Fix a page' }), false, name);
+  // A push there and the push that later moves main to the same commit are kept apart, so neither cancels the other.
+  assert.match(yml.concurrency.group, /github\.ref\b/);
 });
 
 test('the weekly run checks the kit\'s own repositories, and every job skips it in a family\'s copy', { skip: KIT_ONLY }, () => {

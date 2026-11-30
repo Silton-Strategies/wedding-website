@@ -2,7 +2,7 @@ import { db, type Household, type Person } from './db';
 import { giveBackOpenReplies, randomToken, replaceSigningKey, replySaves, sha256 } from './auth';
 import { site, SLUGS, openRsvpEvent } from './config';
 import { wallToUtc } from './calendar';
-import { readSheet, planImport, householdRenames, householdName, inNameOrder, lettersLost, questionMarkName, questionMarkLetter, garbledName, eventCellRead, fullEmail, rowList, madeName, toCsv, textPhone, unreadablePhone, phoneLostFormat, yes, markLatest, normName, normEmail, phoneDigits, samePhone, placeNumber, type ExistingPerson } from './sheet';
+import { readSheet, tidyCells, planImport, householdRenames, householdName, inNameOrder, lettersLost, questionMarkName, questionMarkLetter, garbledName, eventCellRead, fullEmail, rowList, madeName, toCsv, textPhone, unreadablePhone, phoneLostFormat, yes, markLatest, normName, normEmail, phoneDigits, samePhone, placeNumber, type ExistingPerson } from './sheet';
 
 export { parseCsv, readSheet, toCsv, householdName } from './sheet';
 
@@ -191,6 +191,8 @@ export interface ImportResult {
   problems: string[];
   /** Set when an Apply stopped partway. Its first problem says why and what was saved. */
   stopped?: boolean;
+  /** Set when an Apply stopped before any part of it was saved. */
+  nothingSaved?: boolean;
   /** Anything here stopped the import before it changed anything. */
   blockers: string[];
 }
@@ -294,8 +296,11 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
   // A sheet sent back from the preview's text box comes with CRLF line breaks, where the file had LF. A line
   // break inside a quoted cell would then read differently at Apply and look like a change nobody made.
   const { columns, rows, repeated, headerBelow } = readSheet(csv.replace(/\r\n?/g, '\n'));
-  const problems: string[] = [];
+  const problems: string[] = tidyCells(rows);
   const blockers: string[] = [];
+  // An empty template, a header row alone or the wrong file would otherwise preview as 0 households and apply
+  // as if it worked, though nothing was read.
+  if (!rows.length && !headerBelow) blockers.push(`This sheet has no guest rows${columns.length ? ', only a header row' : ''}, so there’s nothing to import. Check that you chose the right file and that it was saved with your guests in it.`);
   if (headerBelow) blockers.push(`Row ${headerBelow.titleRow} isn’t the header row, so the site can’t tell which column is which. The header row, with household_id, is row ${headerBelow.headerRow}. Delete the ${headerBelow.headerRow - headerBelow.titleRow === 1 ? 'row' : 'rows'} above it, then import again.`);
   // Only the first of two columns with the same name is read. For a column the import uses, the other may be
   // the one the host filled in, such as an old party column of N beside a newer Party column of Y.
@@ -934,14 +939,14 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
     if (c.note || c.access_note) result.clearedNotes.push({ id: c.id, name: plan.households.find((h) => h.id === c.id)?.name ?? c.name, by: writer ? fullName(writer) : c.changed_by ?? '', note: c.note, access: c.access_note });
     // A reply saved since this import began is left alone when someone who stays saved it, and cleared too when
     // one of the people leaving saved it. The household's page asks for its reply again, so an allergy written
-    // by someone who left isn't lost without anyone noticing. D1 takes at most 100 values per statement, far
-    // more people than one household has.
-    const out = (notStaying.get(c.id) ?? []).slice(0, 90);
+    // by someone who left isn't lost without anyone noticing. The people leaving go in as one list, because D1
+    // takes at most 100 values per statement and a household can be bigger than that.
+    const out = notStaying.get(c.id) ?? [];
     const stmt = d.prepare(
       `UPDATE households SET note = NULL, access_note = NULL, changed_by = NULL, changed_by_id = NULL,
          needs_reconfirm = CASE WHEN note IS NOT NULL OR access_note IS NOT NULL THEN 1 ELSE needs_reconfirm END
-       WHERE id = ? AND (rev IS ?${out.length ? ` OR changed_by_id IN (${out.map(() => '?').join(', ')})` : ''})`,
-    ).bind(c.id, c.rev, ...out);
+       WHERE id = ? AND (rev IS ? OR changed_by_id IN (SELECT value FROM json_each(?)))`,
+    ).bind(c.id, c.rev, JSON.stringify(out));
     clearing.set(stmt, c.id);
     early.push(stmt);
   }
@@ -1173,6 +1178,8 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
   const guards = [notDeleted, notErased, notChanged, newVersion(d, ownMark)];
   /** The part of the new links being saved, until the database answers for it. */
   let unsureTag: string | null = null;
+  /** How many batches were saved, so a stop before the first one can say that nothing was. */
+  let saved = 0;
   try {
     const runs: D1PreparedStatement[][] = [];
     for (const x of all) {
@@ -1187,6 +1194,7 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
     }
     for (const b of batches) {
       const done = (await d.batch([...guards, ...b])).slice(guards.length);
+      saved++;
       b.forEach((x, j) => {
         if (clearing.has(x) && !done[j]?.meta.changes) notCleared.add(clearing.get(x)!);
         if (recountCleanups.has(x) && !done[j]?.meta.changes) notRecounted.add(recountCleanups.get(x)!);
@@ -1203,6 +1211,7 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
       unsureTag = tag;
       const done = (await d.batch([...guards, ...mark, ...part.flatMap((x) => [x.stmt, x.reset])])).slice(guards.length + mark.length);
       unsureTag = null;
+      saved++;
       if (opts.markUnshown) result.unshown!.push(`${UNSHOWN}${tag}`);
       part.forEach((x, j) => {
         if (done[2 * j]?.meta.changes) result.links.push(x.link);
@@ -1223,9 +1232,15 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
     const now = await d.prepare(`SELECT value FROM settings WHERE key = '${DELETED}'`).first<{ value: string }>().catch(() => null);
     const erased = await d.prepare(`SELECT value FROM settings WHERE key = '${ERASED}'`).first<{ value: string }>().catch(() => null);
     const version = await d.prepare(`SELECT value FROM settings WHERE key = '${LIST_VERSION}'`).first<{ value: string }>().catch(() => null);
-    if (now && now.value !== deletedMark) problems.unshift('Delete everything was used on the Settings page while this import was saving, so the rest of it wasn’t saved, and the guest list stays empty. If you want the guest list back, import the sheet again.');
-    else if (erased && erased.value !== erasedMark) problems.unshift(`A household or a person was erased while this import was saving, so the rest of it wasn’t saved${result.links.length ? '. The personal links below were saved and work now, so keep them' : ''}. Take whoever was erased out of the sheet, then import it again to finish. Left in, they’re added again as new.`);
-    else if (version && version.value !== versionMark && version.value !== ownMark) problems.unshift(`The guest list changed while this import was saving, from another tab or by someone else signed in as admin, so the rest of it wasn’t saved${result.links.length ? '. The personal links below were saved and work now, so keep them' : ''}. Import the same sheet again to see what’s left to change, then apply it.`);
+    const byDelete = !!now && now.value !== deletedMark;
+    const byErase = !!erased && erased.value !== erasedMark;
+    const byChange = !!version && version.value !== versionMark && version.value !== ownMark;
+    // Each of these three stops fails the whole batch it is in, so a stop at the first batch saved nothing at all.
+    result.nothingSaved = !saved && (byDelete || byErase || byChange);
+    const rest = saved ? 'the rest of it wasn’t saved' : 'nothing from this import was saved';
+    if (byDelete) problems.unshift(`Delete everything was used on the Settings page while this import was saving, so ${rest}, and the guest list stays empty. If you want the guest list back, import the sheet again.`);
+    else if (byErase) problems.unshift(`A household or a person was erased while this import was saving, so ${rest}${result.links.length ? '. The personal links below were saved and work now, so keep them' : ''}. Take whoever was erased out of the sheet, then import it again${saved ? ' to finish' : ''}. Left in, they’re added again as new.`);
+    else if (byChange) problems.unshift(`The guest list changed while this import was saving, from another tab or by someone else signed in as admin, so ${rest}${result.links.length ? '. The personal links below were saved and work now, so keep them' : ''}. Import the same sheet again to see what’s left to change, then apply it.`);
     else if (result.linksUnsure) problems.unshift(`The import stopped partway while it was saving new personal links${result.links.length ? '. The personal links below were saved and work now, so keep them' : ''}. ${unsure ? 'Others were' : 'Others may have been'} saved without showing here, so nobody has them yet. Import the same sheet again to finish, then use New links for the import that didn’t finish, below, so those households get links you can see.`);
     else problems.unshift(`The import stopped partway${result.links.length ? '. The personal links below were saved and work now, so keep them' : ', before any new personal link was saved'}. Import the same sheet again to finish.`);
   }

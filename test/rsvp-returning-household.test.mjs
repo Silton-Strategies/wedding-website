@@ -2,10 +2,16 @@
 // replied, and who changed it last, and "Who is answering?" is left for whoever is filling it in now, so a
 // change isn't credited to the last person who answered. Fails if the page reads like a first reply again.
 import './support/astro-hooks.mjs';
+import { noonOn } from './support/clock.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeD1 } from './support/d1.mjs';
 import config from '../event.config.ts';
+// The reply form is gone once the events are over, and a host's own tests run on any day, so these run the
+// day before the reply-by date, while it is open.
+const beforeReplyBy = noonOn(config.rsvpBy, -1) + 3 * 60_000;
+Date.now = () => beforeReplyBy;
+globalThis[Symbol.for('test.clock')] = () => Date.now();
 
 const { experimental_AstroContainer } = await import('astro/container');
 const { ensureSchema, setSetting, loadHousehold } = await import('../src/lib/db.ts');

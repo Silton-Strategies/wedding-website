@@ -22,10 +22,15 @@ function site() {
   return dir;
 }
 
-/** The test script from package.json, run the way npm runs it. */
-const npmTest = (dir) => spawnSync(scripts.test, { cwd: dir, shell: true, encoding: 'utf8', env: cleanEnv({ npm_lifecycle_event: 'test' }) });
+/**
+ * The test script from package.json, run the way npm runs it, with its reporter named, since which one Node picks
+ * by itself depends on its version and the terminal.
+ */
+const pinned = scripts.test.replace(/--test(?= )/, '--test --test-reporter=tap');
+const npmTest = (dir) => spawnSync(pinned, { cwd: dir, shell: true, encoding: 'utf8', env: cleanEnv({ npm_lifecycle_event: 'test' }) });
 
 test('npm test stops, and leaves no note for a deploy, in a copy whose test folder is gone', () => {
+  assert.notEqual(pinned, scripts.test, 'the test script in package.json no longer runs node --test, so this test runs something else');
   const dir = site();
   try {
     const r = npmTest(dir);

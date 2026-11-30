@@ -181,14 +181,17 @@ test('a Path B site moving to Path A keeps its name and database, and 8A-1 sends
   assert.match(flat(read('AGENTS.md')), /To move a Path B site to Workers Builds \(Path A\), keep all three/);
 });
 
-test('assistants are told the kit\'s own wording in src is pinned by its tests, so they keep to themes and styles', { skip: KIT_ONLY }, () => {
+test('assistants are told some of the kit\'s own wording in src is pinned by its tests, so they keep to themes and styles', { skip: KIT_ONLY }, () => {
   // A reworded sign-in sentence fails the tests that every publish runs, so the site can't be published until it's undone.
   const agents = flat(read('AGENTS.md'));
-  assert.match(agents, /\*\*The site's own wording and markup in `src\/` are covered by the kit's tests\.\*\*/);
+  // Only some sentences are pinned, so the docs mustn't promise a test catches every reworded line.
+  assert.match(agents, /\*\*Some of the site's own wording and much of its markup in `src\/` are covered by the kit's tests\.\*\*/);
+  assert.match(agents, /Not every sentence has a test, so a change that passes can still remove something that matters/);
   assert.match(agents, /nothing can be published until the change is undone/);
   assert.match(agents, /the next update from the kit copies `test\/` whole/);
   assert.match(agents, /the look in `src\/themes\/` and `src\/styles\/global\.css`/);
-  assert.match(flat(read('START-HERE.md')), /The sentences and buttons the kit itself shows, like those on the sign-in page and the RSVP form, are fixed: the kit's tests check them, and changing one stops every publish/);
+  assert.match(flat(read('START-HERE.md')), /The sentences and buttons the kit itself shows, like those on the sign-in page and the RSVP form, are best left as they are: the kit's tests check some of them, and changing one of those stops every publish/);
+  assert.doesNotMatch(flat(read('START-HERE.md')), /the kit's tests check them, and changing one stops/);
   // The sign-in door's help sentence, the example the docs give, really is one the tests check.
   assert.match(read('test/help-page.test.mjs'), /Lost your personal link\?/);
 });
@@ -260,4 +263,129 @@ test('the wedding sample\'s notes get the UK evening custom right, and name the 
   assert.match(wedding, /It is also a Saturday, so a Jewish ceremony would start after nightfall \(guide 6\)/);
   // That is the date the note is about.
   assert.equal(new Date('2027-09-18T12:00:00Z').getUTCDay(), 6);
+});
+
+test('a name in another script is taken exactly as the family writes it, never made up by the assistant', { skip: KIT_ONLY }, () => {
+  // A Hebrew name is usually the name a child is called to the Torah by, not the English name in Hebrew
+  // letters, and the build checks only the letters, so a guessed one goes live in the site's largest type.
+  const start = read('START-HERE.md');
+  const step3 = flat(start.slice(start.indexOf('## Step 3.'), start.indexOf('## Step 4.')));
+  assert.match(step3, /Their name in another script, if you'd like it shown, exactly as your family writes it:/);
+  assert.match(step3, /For a Hebrew name, the name they're called to the Torah by, spelled as your rabbi or tutor gave it\./);
+  assert.match(step3, /Ask me about anything you'd otherwise have to invent\. Never write a name in another script yourself/);
+  assert.doesNotMatch(step3, /Their name in another script, if you'd like it shown: \(optional/);
+  const rules = flat(read('AGENTS.md')).split('## The rules')[1]?.split('## How to talk')[0] ?? '';
+  assert.match(rules, /\*\*Never make up a name or a word in another script\.\*\* Don't transliterate, translate or guess a name in Hebrew letters or any other script \(`hero\.hebrewName`, `hero\.otherName`\), a Hebrew name, a Torah portion, or candle-lighting and Havdalah times\./);
+  assert.match(rules, /Take each one exactly as the owner gives it, or ask\./);
+  const guide = flat(read('guides/05-accessibility.md'));
+  const step6 = guide.split('6. **Mark other languages.**')[1]?.split('7. **Test on a phone.**')[0] ?? '';
+  assert.match(step6, /Give your assistant that name exactly as your family writes it/);
+  assert.match(step6, /take its spelling from your rabbi or tutor/);
+  assert.match(step6, /an assistant should never make them up or translate them/);
+});
+
+test('every host checks the account\'s workers.dev name for a family name, even on a new Cloudflare account', { skip: KIT_ONLY }, () => {
+  // Cloudflare may pick that name for a new account by itself, and it sits in every personal link sent.
+  const start = read('START-HERE.md');
+  const connect = flat(start.slice(start.indexOf('### 8A-2.'), start.indexOf('### 8A-3.')));
+  assert.match(connect, /Then check it either way, even if your Cloudflare account is brand new, because Cloudflare may have picked one for you/);
+  assert.match(connect, /If any part of it names your family, change it there before you send any links/);
+  assert.doesNotMatch(connect, /If you've used Workers before, your account already has one/);
+  const pathB = flat(start.slice(start.indexOf('## Step 8, Path B.'), start.indexOf('## Step 9.')));
+  assert.match(pathB, /Then check the address it prints either way, even if your Cloudflare account is brand new, because Cloudflare may have picked that name for you\./);
+  assert.doesNotMatch(pathB, /If you've used Workers before, check the one/);
+  for (const readme of ['README.md', ...(kitWorkspace ? [`${variantsDir}wedding/README.md`] : [])]) {
+    const text = flat(readme.startsWith('README') ? read(readme) : readFileSync(readme, 'utf8'));
+    assert.match(text, /Check that it holds no family name either, even on a brand-new account, before you send any links/, readme);
+    assert.doesNotMatch(text, /so if you already use Cloudflare, check that it holds no family name/, readme);
+  }
+});
+
+test('a Cloudflare login that reaches more than one account names the site\'s account in wrangler.jsonc first', { skip: KIT_ONLY }, () => {
+  // Logging in again changes nothing then, and Wrangler would ask, or fail, which account gets the site and its guest list.
+  const start = read('START-HERE.md');
+  const pathB = flat(start.slice(start.indexOf('## Step 8, Path B.'), start.indexOf('## Step 9.')));
+  assert.match(pathB, /If it lists more than one account, your login reaches all of them, so logging in again won't help\. Add the line `"account_id": /);
+  assert.match(pathB, /If it lists more than one account, ask me which one is for this site, and add its id to wrangler\.jsonc as "account_id" before you deploy\./);
+  const guide = flat(read('guides/01-setup.md'));
+  assert.match(guide, /If it lists more than one account, your login reaches all of them, so add the line `"account_id": /);
+  assert.match(guide, /When your login reaches more than one Cloudflare account and `wrangler\.jsonc` has no `account_id`, the deploy stops/);
+});
+
+test('an open-reply event without a guest password still takes household replies, and the docs say so', { skip: KIT_ONLY }, () => {
+  const start = read('START-HERE.md');
+  const step9 = flat(start.slice(start.indexOf('## Step 9.'), start.indexOf('## Step 10.')));
+  assert.match(step9, /An event with `openRsvp: true` then gets no shared-password replies/);
+  assert.match(flat(read('guides/01-setup.md')), /An event with `openRsvp: true` then gets no shared-password replies/);
+  assert.match(flat(read('AGENTS.md')), /an `openRsvp` event gets no shared-password replies, though households with personal links can still reply to it/);
+  for (const text of [start, read('guides/01-setup.md'), read('AGENTS.md')]) assert.doesNotMatch(flat(text), /`?openRsvp(: true)?`? event gets no replies/);
+});
+
+test('assistants are told never to set a waiver variable, as one of the numbered rules and at the top', { skip: KIT_ONLY }, () => {
+  const agents = flat(read('AGENTS.md'));
+  const rules = agents.split('## The rules')[1]?.split('## How to talk')[0] ?? '';
+  assert.match(rules, /12\. \*\*Never set a variable that gets past a stop\.\*\*/);
+  for (const name of ['DEPLOY_OUTSIDE_MAIN', 'DEPLOY_FROM_COMPUTER', 'EXISTING_NAME_CONFIRMED', 'REPO_PRIVATE_CONFIRMED', 'ALLOW_UNKNOWN_BRANCH', 'ALLOW_LIVE_NOT_ON_MAIN', 'KEEP_SAMPLE_WORDS']) {
+    assert.ok(rules.includes(`\`${name}\``), name);
+  }
+  assert.match(agents.split('## What this project is')[0], /Never set a variable that gets past a deploy's stop yourself, even when the message offers one/);
+});
+
+test('START-HERE keeps family names out of the repository name and the copy out of synced folders', { skip: KIT_ONLY }, () => {
+  const start = read('START-HERE.md');
+  const step1 = flat(start.slice(start.indexOf('## Step 1.'), start.indexOf('## Step 2.')));
+  assert.match(step1, /like `our-celebration`, with no family names in it/);
+  const pathB = flat(start.slice(start.indexOf('## Step 8, Path B.'), start.indexOf('## Step 9.')));
+  assert.match(pathB, /Put it in a folder that OneDrive, iCloud Drive, Dropbox or Google Drive doesn't keep in sync/);
+  assert.doesNotMatch(pathB, /into your own user folder, like Documents/);
+});
+
+test('guide 6 gives Kharmas both its seasons, and an after-midnight event the next day\'s date', { skip: KIT_ONLY }, () => {
+  const guide = flat(read('guides/06-rsvp-and-events.md'));
+  assert.match(guide, /Kharmas, which comes twice a year, roughly mid-December to mid-January and mid-March to mid-April/);
+  assert.match(guide, /An event that starts after midnight, like an after-party at `00:30`, takes the next day's `date`/);
+});
+
+test('the samples point to guide 6 for an interfaith calendar without promising one it doesn\'t name', { skip: workspace }, () => {
+  for (const kit of ['brit-mitzvah', 'wedding']) {
+    const config = flat(variant(kit, 'event.config.ts').replace(/\n\s*\/\/ ?/g, ' '));
+    assert.doesNotMatch(config, /the interfaith calendar guide 6 points to/, kit);
+    assert.match(config, /on an interfaith calendar \(guide 6, "Your events"\)/, kit);
+  }
+});
+
+test('the wedding ceremony guide\'s note names a wedding Mass and the Orthodox crowning', { skip: workspace }, () => {
+  const guide = flat(variant('wedding', 'content/pages/ceremony-guide.md'));
+  assert.match(guide, /a wedding Mass, where guests who aren't Catholic usually come forward for a blessing or stay seated at communion/);
+  assert.match(guide, /the crowning at an Orthodox wedding/);
+});
+
+test('a release that skips the pull request reaches main only as a commit whose release-check run passed all 8 jobs', { skip: KIT_ONLY }, () => {
+  const steps = flat(read('CONTRIBUTING.md')).split('**Release steps, in this order.**')[1]?.split('### How the two kits are made')[0] ?? '';
+  assert.match(steps, /A release that doesn't go through a pull request is pushed to `release-check` first, and `main` is moved only to that exact commit, once all 8 jobs of that push's run have passed/);
+  // The 8 the docs name are every job the check runs, matrix entries included.
+  const yml = parse(read('.github/workflows/check.yml'));
+  const jobs = Object.entries(yml.jobs).flatMap(([id, job]) => job.strategy?.matrix?.include?.map((m) => m.name) ?? [id]);
+  assert.equal(jobs.length, 8);
+  for (const job of jobs) assert.ok(steps.includes(`\`${job}\``), job);
+});
+
+test('the CHANGELOG\'s example of a phone number in pairs is one the check doesn\'t pass as a made-up number', { skip: KIT_ONLY }, () => {
+  // A 555 number is set aside for examples, so giving one as the newly caught shape shows a number the check lets through.
+  assert.doesNotMatch(read('CHANGELOG.md'), /last digits in pairs, like 555/);
+  assert.match(flat(read('CHANGELOG.md')), /last digits in pairs, written like `212 xxx xx xx`/);
+});
+
+test('guides 1 and 6 describe the reply form and the local database as the site now behaves', { skip: KIT_ONLY }, () => {
+  const events = flat(read('guides/06-rsvp-and-events.md'));
+  assert.match(events, /a start at `00:00` as "12:00 AM \(the start of Saturday\)"/);
+  assert.doesNotMatch(events, /Guests see `00:00` as midnight/);
+  assert.match(events, /"Enter the whole phone number, or an email instead\."/);
+  assert.match(events, /fills in the form with the name and the answers, but never the email or phone/);
+  assert.match(events, /its RSVP page shows no form, even while replies are open/);
+  const setup = flat(read('guides/01-setup.md'));
+  assert.doesNotMatch(setup, /holds only local test data/);
+  assert.match(setup, /which can include a guest list you imported there, never the guest list of your online site/);
+  // The docs' example of copy no test pins must not be one a test now pins.
+  assert.doesNotMatch(flat(read('CHANGELOG.md')), /others, like the sign-in page's advice to use a private window, aren't/);
 });

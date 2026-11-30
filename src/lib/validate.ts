@@ -590,5 +590,19 @@ export function configWarnings(c: any, pages: { slug: string; for?: unknown }[] 
       out.push(`event.config.ts: the event "${e?.slug ?? e?.title ?? '?'}" looks like it's at a home (place: '${e.place}'), and its address is typed here, so ${who} sees it, and it's in your code on GitHub. To show it only to invited households, delete the address lines, add privateAddress: true${e?.public === true ? ', take out public: true' : ''} and type the address in admin Settings (guides/06-rsvp-and-events.md). If it isn't anyone's home, you can leave it.`);
     }
   }
+  // An after-party meant for the night of a wedding, typed with that day's date and a time like 00:30, is the
+  // start of that day instead: it sorts first, and guests' calendars hold it the night before.
+  const day = /^\d{4}-\d{2}-\d{2}$/;
+  const clock = (t: string) => t.padStart(5, '0');
+  const named = (x: any) => x?.slug ?? x?.title ?? '?';
+  for (const e of events) {
+    if (!realTime(e?.time) || clock(e.time) >= '05:00' || typeof e?.date !== 'string' || !day.test(e.date)) continue;
+    const later = events.filter((o: any) => o !== e && o?.date === e.date && realTime(o?.time) && clock(o.time) > clock(e.time)).sort((a: any, b: any) => clock(b.time).localeCompare(clock(a.time)))[0];
+    if (!later) continue;
+    const next = new Date(`${e.date}T12:00:00Z`);
+    if (Number.isNaN(next.getTime()) || next.toISOString().slice(0, 10) !== e.date) continue;
+    next.setUTCDate(next.getUTCDate() + 1);
+    out.push(`event.config.ts: the event "${named(e)}" starts at ${e.time} on ${e.date}, in the first hours of that day, before the event "${named(later)}" at ${later.time} the same day. Guests see it listed first, and their calendars hold it the night before. If it starts after midnight following "${named(later)}", give it the next day's date, ${next.toISOString().slice(0, 10)}. If it really starts early on ${e.date}, you can leave it.`);
+  }
   return out;
 }

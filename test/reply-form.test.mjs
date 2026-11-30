@@ -3,6 +3,7 @@
 // shared-password reply repeats what was sent, and a household asked again sees which questions are new.
 // Each one fails if the problem comes back.
 import './support/astro-hooks.mjs';
+import { noonOn } from './support/clock.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeD1 } from './support/d1.mjs';
@@ -11,6 +12,11 @@ import { GUEST } from './support/passwords.mjs';
 
 const { experimental_AstroContainer } = await import('astro/container');
 const { default: config } = await import('../event.config.ts');
+// The reply form is gone once the events are over, and a host's own tests run on any day, so these run the
+// day before the reply-by date, while it is open.
+const beforeReplyBy = noonOn(config.rsvpBy, -1) + 3 * 60_000;
+Date.now = () => beforeReplyBy;
+globalThis[Symbol.for('test.clock')] = () => Date.now();
 const { site: siteConfig } = await import('../src/lib/config.ts');
 const { ensureSchema, loadHousehold } = await import('../src/lib/db.ts');
 const { importGuests } = await import('../src/lib/admin.ts');

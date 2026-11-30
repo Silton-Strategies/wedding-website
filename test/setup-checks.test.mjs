@@ -118,6 +118,35 @@ test('npm run check ends by saying again whether the site is ready to publish', 
   assert.equal((await check(['--summary', '--config', wrangler()], { cwd: root })).out.trim(), '');
 });
 
+// Thousands of lines of test results end in figures a host can't easily read, so the last line says plainly that
+// everything passed, and only `npm run check` says it, since only there did every check and test run first.
+test('npm run check ends with one plain line saying every check passed', async () => {
+  const ready = await check(['--summary', '--config', wrangler()], { cwd: root, env: { npm_lifecycle_event: 'check' } });
+  assert.equal(ready.code, 0, ready.out);
+  assert.equal(ready.out.trim(), 'All checks passed. Ready to publish.');
+  const sample = join(configs, 'sample-check.jsonc');
+  writeFileSync(sample, '{ "name": "my-event-site", "d1_databases": [{ "binding": "DB", "database_name": "my-event-site" }], "vars": { "DEMO_MODE": "false" } }');
+  const notYet = await run(process.execPath, [script, '--summary', '--config', sample], { cwd: root, env: { npm_lifecycle_event: 'check' } });
+  assert.equal(notYet.code, 0, notYet.out);
+  assert.match(notYet.out, /^All checks passed\.\r?\nNot ready to publish yet\./);
+  assert.doesNotMatch(notYet.out, /Ready to publish\./);
+});
+
+// A site name with the word demo and a malformed database id pass a plain check and stop only a deploy, so the
+// summary on a pull request into live names them before the merge, not after it.
+test('the not-ready summary names the stops only a deploy makes, a demo name and a database id that isn\'t one', async () => {
+  const demoName = await check(['--summary', '--config', wrangler({ name: 'spring-demo-party' })], { cwd: root });
+  assert.equal(demoName.code, 0, demoName.out);
+  assert.match(demoName.out, /^Not ready to publish yet\..*the word demo in the name spring-demo-party/s);
+  const badId = join(configs, 'bad-id.jsonc');
+  writeFileSync(badId, '{ "name": "lakeside-party", "d1_databases": [{ "binding": "DB", "database_name": "lakeside-party", "database_id": "paste-it-here" }], "vars": { "DEMO_MODE": "false" } }');
+  const id = await check(['--summary', '--config', badId], { cwd: root });
+  assert.equal(id.code, 0, id.out);
+  assert.match(id.out, /^Not ready to publish yet\..*a "database_id" in bad-id\.jsonc that isn't a real database id/s);
+  // The deploy check stops on both, as the summary says it would.
+  assert.equal((await check(['--deploy', '--config', badId], { cwd: root, env: { REPO_PRIVATE_CONFIRMED: '1', DEPLOY_OUTSIDE_MAIN: '1' } })).code, 1);
+});
+
 // The privacy check, run in a throwaway Git copy.
 function privateCheck(files) {
   const repo = mkdtempSync(join(tmpdir(), 'setup-checks-private-'));
@@ -330,7 +359,7 @@ test('an older Node is told which version to install, before any .ts file is rea
 test('GitHub\'s check runs once for each pull request commit and stops a run a newer push replaced', { skip: KIT_ONLY }, () => {
   // Read with its line ends made plain, since Git on Windows may check the file out with CRLF.
   const yml = readFileSync(join(root, '.github/workflows/check.yml'), 'utf8').replace(/\r\n/g, '\n');
-  assert.match(yml, /push:\n\s+branches: \[main\]\n\s+pull_request:/);
+  assert.match(yml, /push:\n\s+branches: \[main, release-check\]\n\s+pull_request:/);
   assert.match(yml, /concurrency:\n\s+group: .+\n\s+cancel-in-progress: true/);
   // Every action is pinned to a full commit, never a tag that can move.
   for (const [, ref] of yml.matchAll(/uses: [\w/-]+@(\S+)/g)) assert.match(ref, /^[0-9a-f]{40}$/);

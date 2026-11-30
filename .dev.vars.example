@@ -1,6 +1,8 @@
-# Copy this file to .dev.vars to run the site on your own computer. .dev.vars is never uploaded.
-# Replace both passwords with made-up ones of your own. These two sample values are printed in the
-# kit's public repositories, so the site treats them as not set, on your computer and on Cloudflare.
+# To run the site on your own computer, copy this file to a new file named .dev.vars, then edit the copy.
+# Leave this file as it is: it goes to GitHub with your code, and .dev.vars is never uploaded. In the copy,
+# replace both passwords with made-up ones of your own. These two sample values are printed in the kit's
+# public repositories, so the site treats them as not set, on your computer and on Cloudflare. A build stops
+# when this file holds values of its own.
 # On Cloudflare, set real passwords as secrets instead, never the ones you use here (see guides/01-setup.md).
 GUEST_PASSWORD="pick-a-guest-password"
 ADMIN_PASSWORD="pick-a-long-admin-password"

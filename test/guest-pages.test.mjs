@@ -45,6 +45,11 @@ test('a note to the hosts in a page never reaches the page a guest is sent', asy
 const { experimental_AstroContainer } = await import('astro/container');
 const { fakeD1 } = await import('./support/d1.mjs');
 const { default: config } = await import('../event.config.ts');
+// The reply form is gone once the events are over, and a host's own tests run on any day, so these run the
+// day before the reply-by date, while it is open. The tests about later days pin their own.
+const beforeReplyBy = noonOn(config.rsvpBy, -1) + 3 * 60_000;
+Date.now = () => beforeReplyBy;
+globalThis[Symbol.for('test.clock')] = () => Date.now();
 const { site: siteConfig } = await import('../src/lib/config.ts');
 const { ensureSchema, db, loadHousehold } = await import('../src/lib/db.ts');
 const { importGuests } = await import('../src/lib/admin.ts');
@@ -224,20 +229,26 @@ test('the reply-by date on the home page may break onto two lines on a small scr
   assert.doesNotMatch(html, /class="nowrap/);
 });
 
-// Hosts keep publishing changes after the reply-by date and after the event, so both wordings are
+// Hosts keep publishing changes after the reply-by date and after the event, so each wording is
 // checked on days pinned around the host's own date, never on today's.
-test('a household that hasn’t replied is asked to reply by the date, and after it is still welcome to', async () => {
+test('a household that hasn’t replied is asked to reply by the date, after it is still welcome to, and is no longer asked once the events are over', async () => {
   await site();
   await importGuests([header, row('H1', 'H1-1', 'Pat', 'Tester', 'adult', 0, '', '', ...all)].join('\n'), 'https://x.test');
   const last = [...config.events.map((e) => e.date)].sort().pop();
+  const dayIn = (t) => new Intl.DateTimeFormat('en-CA', { timeZone: config.timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(t);
+  // A day after the reply-by date where the event is, and no later than the last event. There is none when both fall on one day.
+  const late = [1, 2, 3].map((d) => noonOn(config.rsvpBy, d)).find((t) => dayIn(t) > config.rsvpBy && dayIn(t) <= last);
+  const page = async (name, day) => text((await atTime(day, () => render(name, { path: name === 'rsvp' ? '/rsvp/' : '/', session: household('H1') }))).html);
   for (const name of ['index', 'rsvp']) {
-    const on = text((await atTime(noonOn(config.rsvpBy, -1), () => render(name, { path: name === 'rsvp' ? '/rsvp/' : '/', session: household('H1') }))).html);
-    assert.match(on, /Please reply by/, `${name} the day before the reply-by date`);
-    for (const day of [noonOn(config.rsvpBy, 2), noonOn(last, 30)]) {
-      const after = text((await atTime(day, () => render(name, { path: name === 'rsvp' ? '/rsvp/' : '/', session: household('H1') }))).html);
-      assert.doesNotMatch(after, /Please reply by/, `${name} on ${new Date(day).toISOString()}`);
-      assert.match(after, /We’d still love to hear from you\./, `${name} on ${new Date(day).toISOString()}`);
+    assert.match(await page(name, noonOn(config.rsvpBy, -1)), /Please reply by/, `${name} the day before the reply-by date`);
+    if (late) {
+      const after = await page(name, late);
+      assert.doesNotMatch(after, /Please reply by/, `${name} on ${new Date(late).toISOString()}`);
+      assert.match(after, /We’d still love to hear from you\./, `${name} on ${new Date(late).toISOString()}`);
     }
+    const over = await page(name, noonOn(last, 30));
+    assert.doesNotMatch(over, /Please reply by|We’d still love to hear from you|Send reply|Change your reply/, `${name} after the events`);
+    assert.match(over, /Replies are closed now that the events? (is|are) over\./, `${name} after the events`);
   }
 });
 

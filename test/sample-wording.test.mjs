@@ -39,7 +39,7 @@ test('a real host\'s own words that share an ordinary word or two with the sampl
   const mine = {
     'event.config.ts': configText({ ...lior, events: [{ place: 'The Boathouse', note: 'Dinner, dancing and lemon cake.' }] }),
     'content/pages/about.md': visibleText('Lior plays the piano and loves the Decatur Public Library. Our cat Biscuit says hello.'),
-    'content/pages/travel.md': visibleText('The Glenwood Inn has a free breakfast and parking. Rideshares are easy to find.'),
+    'content/pages/travel.md': visibleText('The Hollyfield Inn has a free breakfast and parking. Rideshares are easy to find.'),
   };
   assert.deepEqual(findSampleLeftovers(mine), []);
 });
@@ -54,7 +54,7 @@ test(`fewer than ${SENTENCES_ENOUGH} of the sample's plainer sentences pass alon
 });
 
 test('an event\'s note kept from the sample doesn\'t count toward the plainer sentences that stop by themselves', () => {
-  const note = { ...lior, events: [{ place: 'The Glenwood Garden', note: 'Please arrive 15 minutes early to find a seat, with chairs for everyone. And one last goodbye before everyone heads home.' }] };
+  const note = { ...lior, events: [{ place: 'The Hollyfield Garden', note: 'Please arrive 15 minutes early to find a seat, with chairs for everyone. And one last goodbye before everyone heads home.' }] };
   assert.deepEqual(findSampleLeftovers({ 'event.config.ts': configText(note) }), []);
   assert.deepEqual(findSampleLeftovers({ 'event.config.ts': configText(note), 'content/pages/schedule.md': visibleText('Evenings in September can be cool, so bring a layer.') }), []);
   // The same sentences on the pages still stop the deploy, and next to another leftover the note's are named too.
@@ -63,7 +63,7 @@ test('an event\'s note kept from the sample doesn\'t count toward the plainer se
 });
 
 test('the way to keep a sample sentence is shown with a plain one, never with a line of the sample\'s made-up story', () => {
-  const note = { ...lior, events: [{ place: 'The Glenwood Garden', note: 'Please arrive 15 minutes early to find a seat.' }] };
+  const note = { ...lior, events: [{ place: 'The Hollyfield Garden', note: 'Please arrive 15 minutes early to find a seat.' }] };
   const texts = { 'event.config.ts': configText(note), 'content/pages/travel.md': visibleText(`There are small cabins a short walk from the venue. ${SAMPLE_SENTENCES.slice(0, SENTENCES_ENOUGH).map((x) => `${x}.`).join(' ')}`) };
   const said = describeLeftovers(findSampleLeftovers(texts));
   assert.match(said, /for example KEEP_SAMPLE_WORDS="Please arrive 15 minutes early to find a seat"/);

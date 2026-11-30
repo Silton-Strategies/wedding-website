@@ -4,7 +4,7 @@
 // sites never share one guest list.
 import { readFileSync } from 'node:fs';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { parseJsonc } from '../src/lib/validate.ts';
 
 export const SITE_NAME_MODULE = 'virtual:site-name';
@@ -66,6 +66,16 @@ export function buildSource(root) {
   } catch {
     return undefined;
   }
+}
+
+/**
+ * Where `npm run deploy`'s first check writes the commit it approved: inside the Git folder of the copy at `cwd`,
+ * which is never committed or uploaded. The check Wrangler runs at the deploy's end publishes only a build of that
+ * commit, so one made, pulled or switched to while the build and tests run never goes live without the checks.
+ * Throws when Git can't be used there.
+ */
+export function approvalFile(cwd = process.cwd()) {
+  return resolve(cwd, execFileSync('git', ['rev-parse', '--git-path', 'event-site-deploy-approved'], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim());
 }
 
 /**

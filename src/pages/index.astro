@@ -10,10 +10,10 @@ import Button from '../components/Button.astro';
 import EventCard from '../components/EventCard.astro';
 import SectionHeading from '../components/SectionHeading.astro';
 import HostContact from '../components/HostContact.astro';
-import { site, rsvpBy, dateSpan, clock, weekday, longDate, mediumDate, openRsvpEvent } from '../lib/config';
-import { visibleFor } from '../lib/events';
+import { site, rsvpBy, dateSpan, startTime, startOfDayNote, weekday, longDate, mediumDate, openRsvpEvent } from '../lib/config';
+import { visibleFor, invitedTo } from '../lib/events';
 import { pages, pageVisible } from '../lib/pages';
-import { rsvpOpen, householdAnswered, nothingToAnswer, replyByPassed, greetingName, nameIn, readReplied, repliedNote } from '../lib/rsvp';
+import { rsvpOpen, householdAnswered, nothingToAnswer, replyByPassed, greetingName, nameIn, readReplied, repliedNote, joinNames, ownDirections, eventsOver } from '../lib/rsvp';
 import { madeName } from '../lib/sheet';
 import { readContact } from '../lib/contact';
 
@@ -33,7 +33,9 @@ const recheck = askedAgain && household?.needs_reconfirm === 1;
 const late = replyByPassed();
 // While the database isn't answering, nothing is read from it and no reply is offered or said to be closed.
 const offline = !!Astro.locals.withoutDatabase;
-const open = !offline && (await rsvpOpen());
+// Once the events this visitor can reply for are over, nobody is asked to reply, even while the hosts leave replies open.
+const over = eventsOver(view);
+const open = !offline && !over && (await rsvpOpen());
 // A name in Hebrew or Yiddish letters takes the theme's Hebrew font, which is drawn for them. Any other
 // script keeps the page's font, and the browser finds the letters it lacks.
 const other = site.hero.otherName;
@@ -45,11 +47,12 @@ const guide = site.guide && pages.find((p) => p.slug === site.guide!.page && pag
 const namedBySheet = !!household && !madeName(household.name, listed, !!household.headcount, household.id);
 // A family name follows "Welcome," without "the" ("Welcome, Lee family"). Other names keep it
 // ("Welcome, the Park household", "Welcome, the Cohens"). A family listed only by size, with no name to greet, is just welcomed.
+// Each name in a list the site made keeps its own direction, so Hebrew or Arabic names read in their order.
 const greeting = !household ? ''
-  : !namedBySheet && !household.headcount && listed.length && listed.length <= 2 ? listed.map((p) => nameIn(p, listed)).join(' and ')
+  : !namedBySheet && !household.headcount && listed.length && listed.length <= 2 ? joinNames(listed.map((p) => nameIn(p, listed)))
   : !namedBySheet && /^the guest family$/i.test(household.name.trim()) ? ''
-  : /\bfamil(y|ies)$/i.test(household.name.trim()) ? greetingName(household.name).replace(/^the\s+/i, '')
-  : greetingName(household.name);
+  : /\bfamil(y|ies)$/i.test(household.name.trim()) ? ownDirections(greetingName(household.name).replace(/^the\s+/i, ''))
+  : ownDirections(greetingName(household.name));
 const reach = offline ? null : await readContact();
 // A shared-password guest who already replied from this sign-in sees that, instead of an RSVP button.
 const replied = !household && session.r === 'guest' ? readReplied(Astro.cookies.get(repliedNote(Astro.url).name)?.value, session.i) : null;
@@ -87,7 +90,7 @@ const changed = household?.changed_at ? new Date(`${household.changed_at}Z`).toL
           {open && replied && openRsvpEvent && <p class="note">Thank you for your reply on {mediumDate(replied.day)}. {replied.reachable ? <a href="/rsvp/">Change your reply</a> : <>If plans change, please get in touch with <HostContact reach={reach} />.</>}</p>}
           {/* Once replies close, everyone who hasn't a reply to look back on is still told where things stand. */}
           {!open && !offline && session.r !== 'admin' && !(household && answered) && (household ? listed.length > 0 : !!openRsvpEvent) && (
-            <p class="note">Replies are closed. If something has changed, please get in touch with <HostContact reach={reach} />.{household && household.coming !== null && <> <a href="/rsvp/">See your reply</a></>}</p>
+            <p class="note">{over ? <>Replies are closed now that {household && events.filter((e) => listed.some((p) => invitedTo(view.invitations, p, e.slug))).length !== 1 ? 'the events are' : 'the event is'} over. To reach us, please get in touch with <HostContact reach={reach} />.</> : <>Replies are closed. If something has changed, please get in touch with <HostContact reach={reach} />.</>}{household && household.coming !== null && <> <a href="/rsvp/">See your reply</a></>}</p>
           )}
         </div>
       </Frame>
@@ -103,7 +106,7 @@ const changed = household?.changed_at ? new Date(`${household.changed_at}Z`).toL
         {days.map((d) => (
           <div class="day">
             <dt>{days.length > 1 ? weekday(d.date) : longDate(d.date)}</dt>
-            {d.items.map((e) => <dd><span class="time">{clock(e.time)}</span> {e.title}</dd>)}
+            {d.items.map((e) => <dd><span class="time">{startTime(e.time)}</span>{startOfDayNote(e.date, e.time)} {e.title}</dd>)}
           </div>
         ))}
       </dl>

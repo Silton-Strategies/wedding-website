@@ -17,6 +17,9 @@ const NAME_COLUMNS = new Set(['first', 'last', 'household_name', 'group', 'side'
 const invisibleInName = /[\u00ad\u200b\u2060\ufeff]/g;
 const invisible = /[\p{Cf}\u034f\u115f\u1160\u3164\uffa0]/gu;
 const visibleCell = (k: string, v: string) => v.replace(NAME_COLUMNS.has(k) ? invisibleInName : invisible, '');
+// A name with a line break or a run of spaces in it, as a quoted cell can hold, would greet the household over
+// two lines in a mail merge and in the links file. These cells are names and greetings, so each is one line.
+const ONE_LINE = new Set(['first', 'last', 'household_name', 'group', 'side']);
 
 /**
  * Reads CSV as exported from Google Sheets, Excel or Numbers: quoted fields, commas and line breaks
@@ -67,7 +70,11 @@ export function readSheet(text: string): { columns: string[]; rows: SheetRow[]; 
     const cells: Record<string, string> = {};
     // The mark toCsv puts before a cell that starts like a formula comes off, so a downloaded sheet imports as it was.
     // So does the one the guest list sheet puts before a phone number made only of digits (textPhone).
-    keys.forEach((k, j) => { if (k && !(k in cells)) cells[k] = visibleCell(k, r[j] ?? '').trim().replace(k === 'phone' ? /^'(?=[\s\u00a0]*[\d=+\-@＝＋－＠])/ : /^'(?=[\s\u00a0]*[=+\-@＝＋－＠])/, ''); });
+    keys.forEach((k, j) => {
+      if (!k || k in cells) return;
+      const v = visibleCell(k, r[j] ?? '').trim().replace(k === 'phone' ? /^'(?=[\s\u00a0]*[\d=+\-@＝＋－＠])/ : /^'(?=[\s\u00a0]*[=+\-@＝＋－＠])/, '');
+      cells[k] = ONE_LINE.has(k) ? v.replace(/\s+/g, ' ').trim() : v;
+    });
     // Each record is one spreadsheet row, even when a quoted cell holds a line break, so this matches what the host sees.
     rows.push({ row: i + 1, cells });
   }
@@ -441,6 +448,65 @@ const DATE_ID = new RegExp(`^(\\d{1,2}[-/.]\\d{1,2}([-/.]\\d{2,4})?|\\d{4}[-/.]\
 export const looksLikeDate = (id: string) => DATE_ID.test(id.trim());
 /** The number of a family's numbered place, like 2 for Guest 2, or 0 for anyone listed by name. */
 export const placeNumber = (p: { first: string }) => Number(/^Guest (\d+)$/.exec(p.first)?.[1] ?? 0);
+
+/**
+ * The most characters each of these cells keeps, the same as the reply form's boxes (MAX in rsvp.ts): a guest's
+ * name for first and last, a household's name for household_name, and the form's email and phone. group and
+ * side have no box, so they keep a household name's length. A cell longer than that is almost always a note or
+ * a whole message pasted into the wrong column, and it would land in every greeting, download and links file.
+ */
+export const CELL_LIMITS = { first: 80, last: 80, household_name: 120, group: 120, side: 120, email: 200, phone: 40 } as const;
+const ADDRESS = /[^\s@;,/<>()"“”]+@[^\s@;,/<>()"“”]+/g;
+/** Every email address in a cell, so two typed into one, as a couple's often are, can be told apart. */
+export const emailsIn = (v: string | null | undefined) => (v ?? '').match(ADDRESS) ?? [];
+/**
+ * Every phone number in a cell, split where a host writes two, at ; , / & or "or" or "and". Only a part with
+ * enough digits to call counts, so "555/555-0100" or "555-0100, ext. 12" stays one number.
+ */
+export const phonesIn = (v: string | null | undefined) => (v ?? '').split(/[;,/&]|\s(?:or|and)\s/i).map((x) => x.trim()).filter((x) => phoneDigits(x));
+
+/**
+ * Cuts cells longer than CELL_LIMITS, and keeps only the first email or phone number of a cell that holds two.
+ * Two numbers read as one would join their digits into one long number that matches neither, so a guest who
+ * replies with the shared password from the first number is never matched to the household. Changes the rows
+ * in place, before anything reads them, and returns a line for the preview naming each row it changed.
+ */
+export function tidyCells(rows: SheetRow[]): string[] {
+  const lines: string[] = [];
+  const two = { email: [] as { row: number; was: string; kept: string }[], phone: [] as { row: number; was: string; kept: string }[] };
+  const long = new Map<keyof typeof CELL_LIMITS, number[]>();
+  for (const r of rows) {
+    const c = r.cells;
+    const emails = emailsIn(c.email);
+    if (emails.length > 1) {
+      two.email.push({ row: r.row, was: c.email, kept: emails[0] });
+      c.email = emails[0];
+    }
+    const phones = phonesIn(c.phone);
+    if (phones.length > 1) {
+      two.phone.push({ row: r.row, was: c.phone, kept: phones[0] });
+      c.phone = phones[0];
+    }
+    for (const k of Object.keys(CELL_LIMITS) as (keyof typeof CELL_LIMITS)[]) {
+      // Cut by whole characters, so an emoji or a letter outside the basic set is never split in half.
+      const chars = [...(c[k] ?? '')];
+      if (chars.length <= CELL_LIMITS[k]) continue;
+      c[k] = chars.slice(0, CELL_LIMITS[k]).join('').trim();
+      long.set(k, [...(long.get(k) ?? []), r.row]);
+    }
+  }
+  for (const kind of ['email', 'phone'] as const) {
+    const at = two[kind];
+    if (!at.length) continue;
+    const what = kind === 'email' ? 'email addresses' : 'phone numbers';
+    lines.push(`${rowList(at.map((x) => x.row))} ${at.length === 1 ? 'has' : 'have'} two ${what} in the ${kind} cell, like “${at[0].was}”. The site keeps one email and one phone number for each household, so it keeps the first, “${at[0].kept}”, and leaves the other out. Keep the one the household’s link should go to in the ${kind} cell. To keep the other in your sheet, move it to the notes column, which the site leaves alone, then import again.`);
+  }
+  if (long.size) {
+    const said = [...long].map(([k, at]) => `${rowList(at)} ${at.length === 1 ? 'has' : 'have'} a ${k} longer than the ${CELL_LIMITS[k]} characters the site keeps.`);
+    lines.push(`${said.join(' ')} Only the start of each was kept. A cell that long is usually a note or a whole message pasted into the wrong column. Fix those cells in the sheet and import again.`);
+  }
+  return lines;
+}
 
 /**
  * Works out who each row is. A person_id in the sheet wins. A row without one keeps the id of the

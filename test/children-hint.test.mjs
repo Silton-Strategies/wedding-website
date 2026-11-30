@@ -3,6 +3,7 @@
 // site's own config with one public event open to replies and children asked (support/config-shapes.mjs).
 // It fails if the line stops showing, or the count stops pointing to it.
 import { useConfigShape } from './support/config-fixture.mjs';
+import { noonOn } from './support/clock.mjs';
 import './support/astro-hooks.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -14,6 +15,11 @@ const { experimental_AstroContainer } = await import('astro/container');
 const { ensureSchema } = await import('../src/lib/db.ts');
 const { configWarnings } = await import('../src/lib/validate.ts');
 const { default: config } = await import('../event.config.ts');
+// The reply form is gone once the events are over, and a host's own tests run on any day, so these run the
+// day before the reply-by date, while it is open.
+const beforeReplyBy = noonOn(config.rsvpBy, -1) + 3 * 60_000;
+Date.now = () => beforeReplyBy;
+globalThis[Symbol.for('test.clock')] = () => Date.now();
 const container = await experimental_AstroContainer.create();
 const guest = { r: 'guest', v: 'x', i: 'sign-in-guest', exp: Date.now() + 3600_000 };
 

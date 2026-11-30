@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { copySite, cleanEnv } from './support/site-copy.mjs';
 import { BUILD_PASSED, TESTS_PASSED } from '../scripts/record-tests.mjs';
+import { approvalFile } from '../scripts/site-name.mjs';
 
 const script = fileURLToPath(new URL('../scripts/check-config.mjs', import.meta.url));
 const ID = '0123abcd-4567-89ab-cdef-0123456789ab';
@@ -67,6 +68,8 @@ test('a bare wrangler deploy from a computer publishes only a build the tests pa
   assert.equal((await gate({ npm_lifecycle_event: 'deploy' })).code, 1);
   // With the notes the build and `npm test` leave, `npm run deploy` publishes, and a bare deploy goes on to the deploy checks.
   writeFileSync(join(copy, 'dist', BUILD_PASSED), 'The build finished.\n');
+  // npm run deploy's first check approves the commit it checked, as it does before the build.
+  writeFileSync(approvalFile(copy), `${head}\n`);
   const deploy = await gate({ npm_lifecycle_event: 'deploy' });
   assert.equal(deploy.code, 0, deploy.out);
   assert.ok(!(await gate()).out.includes(untested));

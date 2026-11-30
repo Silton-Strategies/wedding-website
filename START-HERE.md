@@ -25,7 +25,7 @@ Steps 1 to 7 are the same for both. Step 8 splits into A and B.
 
 ## Step 1. Make your own copy
 
-**Do this:** On this kit's GitHub page, select **Use this template**, then **Create a new repository**. Give it a name, like `our-celebration`. Choose **Private**. Then select **Create repository**.
+**Do this:** On this kit's GitHub page, select **Use this template**, then **Create a new repository**. Give it a name, like `our-celebration`, with no family names in it, because Cloudflare suggests the repository's name for your site's public address later. Choose **Private**. Then select **Create repository**.
 
 Keep it private. Your event details, pages and photos will live in this copy, and a public repository lets anyone on the internet read them, even though the site itself has a password. GitHub's check fails on a public copy. Every deploy, from Cloudflare or from your computer, asks GitHub whether your copy is public or a fork, and stops when it is, or when GitHub can't say ([guide 1](guides/01-setup.md#what-every-deploy-checks-first)). Don't use GitHub's **Fork** button for this, because a fork of the kit is always public, and GitHub turns its checks off at first in a new fork.
 
@@ -72,7 +72,7 @@ Tell me plainly which of these you can't do, so I know which steps are mine.
 
 **Do this:** Fill in the blanks below and paste it. Leave out anything you don't know yet. You can change all of it later.
 
-**You'll see:** Your assistant updates `event.config.ts`, the one file that holds your event's names, dates, times and places. Right now it holds this kit's made-up sample event, with made-up names and places. All of that gets replaced with yours. Each event also gets a short id, its slug, like `party`, which becomes a column in your guest list. It uses lowercase letters, numbers and hyphens, up to 31 characters, and your assistant picks it. If you'd like, your assistant can also show the name in a second script, under the name on the home page. For a script like Korean, Chinese, Arabic or Devanagari, it uses `hero.otherName`, with the name and its language, like `otherName: { text: '하늘', lang: 'ko' }`, so screen readers read it in that language's voice. For a name in Hebrew letters, it uses `hero.hebrewName` instead, which shows in a Hebrew font, right to left. If you have both, the other script shows under the Hebrew name. For a language written right to left, like Arabic, Farsi, Urdu or Yiddish, it adds `dir: 'rtl'` ([guide 5, step 6](guides/05-accessibility.md)).
+**You'll see:** Your assistant updates `event.config.ts`, the one file that holds your event's names, dates, times and places. Right now it holds this kit's made-up sample event, with made-up names and places. All of that gets replaced with yours. Each event also gets a short id, its slug, like `party`, which becomes a column in your guest list. It uses lowercase letters, numbers and hyphens, up to 31 characters, and your assistant picks it. If you'd like, your assistant can also show the name in a second script, under the name on the home page. Give it that name exactly as your family writes it. A Hebrew name is often a different name from the English one, the one a child is called to the Torah by, and a name in Chinese or Korean characters is one your family chose, so nobody can work either out from the English spelling. For a script like Korean, Chinese, Arabic or Devanagari, it uses `hero.otherName`, with the name and its language, like `otherName: { text: '하늘', lang: 'ko' }`, so screen readers read it in that language's voice. For a name in Hebrew letters, it uses `hero.hebrewName` instead, which shows in a Hebrew font, right to left. If you have both, the other script shows under the Hebrew name. For a language written right to left, like Arabic, Farsi, Urdu or Yiddish, it adds `dir: 'rtl'` ([guide 5, step 6](guides/05-accessibility.md)).
 
 The sign-in page stays neutral. It says “You’re invited” and shows no names, dates or places to anyone who isn't signed in. Your assistant can change those words with `doorTitle`. To show your event's name there instead, it can set `showNameOnDoor: true`, but then anyone who has the address can read the name.
 
@@ -83,7 +83,8 @@ Please update event.config.ts for my event. Replace every made-up detail.
 
 What kind of event: (for example: a wedding, a bar, bat or b'mitzvah, b'nai or b'not mitzvah for twins or a group of adults, or another celebration)
 Whose celebration: (for example: Jamie Park and Morgan Ellis, our daughter Avery Rose Goldman, or our child Avery)
-Their name in another script, if you'd like it shown: (optional, like Hebrew, Korean or Arabic, and which language it is)
+Their name in another script, if you'd like it shown, exactly as your family writes it: (optional, like Hebrew, Korean or Arabic, and which language it is.
+  For a Hebrew name, the name they're called to the Torah by, spelled as your rabbi or tutor gave it.)
 Their pronouns, so the site's wording fits: (for example: she, he, they, or each person's own)
 What we call the ceremony: (for example: wedding, bat mitzvah, b'mitzvah, b'nai mitzvah, or your community's own name for it)
 Hosted by: (as you'd sign a card, for example: Dana and Chris, Dana, or Dana and Sam with Chris)
@@ -104,7 +105,10 @@ The events, one per line, in order:
 - Is any event at a private home? If so, don't put its address in the file.
   I'll type it on the admin page later.
 
-When you're done, show me what you changed in plain words.
+Ask me about anything you'd otherwise have to invent. Never write a name
+in another script yourself, in Hebrew letters or any other: if I haven't
+given it exactly, ask me for it. When you're done, show me what you
+changed in plain words.
 ```
 
 ## Step 4. Give your site its name
@@ -268,7 +272,7 @@ Cloudflare calls this Workers Builds. A Worker is the small program that runs yo
 
 The build command builds the site and runs its checks and tests. They stop a deploy if something private would be left out in the open, if your copy is public, if the sample's made-up names are still in it, or if a test fails. The deploy command puts it online.
 
-If this is your first time using Cloudflare Workers, the dashboard may ask you to pick your free `workers.dev` name first. That name becomes part of every address, so pick something neutral, with no family names. If you've used Workers before, your account already has one, and it may hold your family name. Look on the **Workers & Pages** overview, under **Account details**, for **Subdomain**, and change it there before you send any links, because links already sent stop working when it changes.
+Your account's free `workers.dev` name becomes part of every address, like `spring-celebration.your-name.workers.dev`. If the dashboard asks you to pick it, pick something neutral, with no family names. Then check it either way, even if your Cloudflare account is brand new, because Cloudflare may have picked one for you, and an account you've used before may hold your family name. Look on the **Workers & Pages** overview, under **Account details**, for **Subdomain**. If any part of it names your family, change it there before you send any links, because links already sent stop working when it changes.
 
 **You'll see:** A build log scrolling by. This first build stops before going live, with a message that only the `live` branch publishes the site. If you picked the live branch here, it lists several things to fix instead, like the site's name, the sample's text and the `database_id`. That's expected too, because live was made before your changes reached main, and 8A-3 brings them in. Go on to 8A-3.
 
@@ -315,7 +319,7 @@ Now skip ahead to step 9.
 
 1. Install **Node.js** from nodejs.org, version 24 or the newest one marked LTS, which means long-term support. It's the engine that builds the site. The kit is tested on both, and Cloudflare's builds use 24. On a Windows computer with an ARM processor (Windows **Settings**, **System**, **About** says "ARM-based processor"), pick the **x64** installer, not ARM64. The local test site that Cloudflare's tools start on your computer has no ARM64 version for Windows, and `npm run deploy` needs it too, because one of the tests it runs starts your built site that way. If you already have the ARM64 Node, uninstall it, install the x64 one, and run `npm ci` again in your site's folder before you deploy.
 2. Install **Git** from git-scm.com, and take the choices the installer suggests. The deploy uses it to check that your folder matches your copy on GitHub. GitHub Desktop has a Git of its own, but a terminal can't use that one, so install Git even if you use GitHub Desktop. Claude Code and Codex usually have it already. On a Mac, if the deploy later says Git is installed but can't run, run `xcode-select --install`, which adds the Apple tools Git needs.
-3. Get your copy onto your computer. Claude Code and Codex do this for you. Otherwise, use GitHub Desktop: on your repository's page, select the green **Code** button, then **Open with GitHub Desktop**. Don't choose **Download ZIP**. A ZIP copy isn't connected to GitHub, so nothing you change in it is saved there, and the deploy refuses it.
+3. Get your copy onto your computer. Claude Code and Codex do this for you. Otherwise, use GitHub Desktop: on your repository's page, select the green **Code** button, then **Open with GitHub Desktop**. Don't choose **Download ZIP**. A ZIP copy isn't connected to GitHub, so nothing you change in it is saved there, and the deploy refuses it. Put it in a folder that OneDrive, iCloud Drive, Dropbox or Google Drive doesn't keep in sync, like a new folder named `sites` in your user folder (`C:\Users\(your name)\sites` on Windows). On many Windows computers, Documents is synced to OneDrive, and GitHub Desktop suggests a folder inside it. A synced folder copies the site's tools, several hundred MB, to the cloud, and its locks on files can make `npm ci` fail.
 4. Open a terminal in the folder, or ask your assistant to run these for you. In GitHub Desktop, open the **Repository** menu, then **Open in Command Prompt** on Windows or **Open in Terminal** on a Mac.
 
    ```sh
@@ -327,7 +331,7 @@ Now skip ahead to step 9.
 
    **On Windows,** Command Prompt is the simplest choice. PowerShell, the other terminal Windows has, may refuse with "running scripts is disabled on this system". Then type `npm.cmd` in place of `npm` and `npx.cmd` in place of `npx`, which run the same tools without that setting. Or change the setting once with `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`, which lets PowerShell run scripts that are on your own computer, like npm's, and still refuses a downloaded script that its maker didn't sign.
 
-   `npm ci` downloads the exact tools the kit was tested with. `npx wrangler login` opens your browser so you can let your computer publish to your Cloudflare account. `npx wrangler whoami` shows which Cloudflare account that is. Check it before your first deploy, because the deploy makes the site and its database in that account. If it's the wrong one, run `npx wrangler logout` and log in again with the right one. `npm run deploy` runs the checks, builds the site, runs the kit's tests and puts it online, which takes a few minutes.
+   `npm ci` downloads the exact tools the kit was tested with. `npx wrangler login` opens your browser so you can let your computer publish to your Cloudflare account. `npx wrangler whoami` shows which Cloudflare account that is. Check it before your first deploy, because the deploy makes the site and its database in that account. If it's the wrong one, run `npx wrangler logout` and log in again with the right one. If it lists more than one account, your login reaches all of them, so logging in again won't help. Add the line `"account_id": "(the Account ID of this site's account, from that list)",` near the top of `wrangler.jsonc` before you deploy, and save it to GitHub. An account id isn't a secret. Without it, the deploy stops and says so. `npm run deploy` runs the checks, builds the site, runs the kit's tests and puts it online, which takes a few minutes.
 
    **Normal publish.** The deploy publishes whatever is in the folder, so it wants the folder on main, with every change committed, and matching main on GitHub. Before each deploy:
 
@@ -343,13 +347,13 @@ Now skip ahead to step 9.
    - Your copy is public, or GitHub can't say whether it is.
    - The sample's made-up names are still there.
    - Your copy on GitHub has a `live` branch, because then the site publishes from Cloudflare (Path A).
-   - It says "Git won't open this folder". The folder belongs to another user account or sits on a drive like a USB stick, so move it into your own user folder, like Documents.
+   - It says "Git won't open this folder". The folder belongs to another user account or sits on a drive like a USB stick, so move it into your own user folder, like a `sites` folder there.
 
    [Guide 1](guides/01-setup.md#what-every-deploy-checks-first) lists every stop. For a deliberate exception, run `DEPLOY_OUTSIDE_MAIN=1 npm run deploy` on a Mac or Linux, or `cmd /c "set DEPLOY_OUTSIDE_MAIN=1&& npm run deploy"` on Windows, in Command Prompt or PowerShell. It passes only another branch, changes that aren't committed and a GitHub that can't be reached, and still lists each check it skipped. A folder behind or ahead of main on GitHub always stops, so another branch passes only when it holds just what GitHub's main holds. When the deploy stops on two or more of these at once, its message ends with one command that passes them all for that run.
 
    That login lets your computer, and any assistant working on it, reach everything in your Cloudflare account, including the guest list. When setup is done, run `npx wrangler logout`, and log in again only when you publish.
 
-**You'll see:** The first `npm run deploy` creates your database by itself, using the database name from step 4, and prints your site's address. When you run it in your own terminal, it also writes the new database's id into `wrangler.jsonc`. When your AI assistant runs it, the id usually isn't written, because Wrangler only does that in a terminal where you can answer it. Your assistant then finds the id with `npx wrangler d1 info (your site name) --json`, or in the list from `npx wrangler d1 list`, and pastes it in as `database_id`. The database already exists, so it never needs a new one. If this is your first time using Cloudflare Workers, it may ask you to pick your free `workers.dev` name first. That name becomes part of every address, so leave out family names. If you've used Workers before, check the one your account already has on the dashboard's **Workers & Pages** overview, under **Account details**, **Subdomain**, and change it before you send any links. Your site shows a sign-in box, but no password works until step 9. That's expected.
+**You'll see:** The first `npm run deploy` creates your database by itself, using the database name from step 4, and prints your site's address. When you run it in your own terminal, it also writes the new database's id into `wrangler.jsonc`. When your AI assistant runs it, the id usually isn't written, because Wrangler only does that in a terminal where you can answer it. Your assistant then finds the id with `npx wrangler d1 info (your site name) --json`, or in the list from `npx wrangler d1 list`, and pastes it in as `database_id`. The database already exists, so it never needs a new one. If it asks you to pick your free `workers.dev` name first, leave out family names, because that name becomes part of every address. Then check the address it prints either way, even if your Cloudflare account is brand new, because Cloudflare may have picked that name for you. If any part of it names your family, change it on the dashboard's **Workers & Pages** overview, under **Account details**, **Subdomain**, before you send any links. Your site shows a sign-in box, but no password works until step 9. That's expected.
 
 **Keep that id.** Save the changed `wrangler.jsonc` to GitHub (in GitHub Desktop, commit it to main, then select **Push origin**), so every later deploy uses the same database and no replies are lost. It also lets you switch to Path A later ([guide 1](guides/01-setup.md#switching-from-path-b-to-path-a)).
 
@@ -359,6 +363,8 @@ Now skip ahead to step 9.
 Please run npm ci, then npm run build and npm run check, and tell me if
 they passed. Then ask me before you run npx wrangler login and npm run deploy,
 and run npx wrangler whoami in between, so I can check it's my account.
+If it lists more than one account, ask me which one is for this site, and
+add its id to wrangler.jsonc as "account_id" before you deploy.
 After the first deploy, check whether wrangler.jsonc now has a database_id.
 If it doesn't, run npx wrangler d1 info (my site name) --json, paste the
 id it shows into wrangler.jsonc as "database_id", and save that change to
@@ -379,7 +385,7 @@ The site uses two passwords, and they're the only ones it needs.
 - **The guest password** opens the general view of the site, for anyone you tell it to. Make it three or more ordinary random words that are easy to type on a phone, like `maple river lantern` or `blue kite orchard sunday`, but not those exact words, because the site refuses the guides' examples. Don't take words from your invitation, like a name or the date, because anyone who has seen the invitation could guess them. It must be at least 8 characters, not counting spaces or dashes. Capital letters, spaces and dashes don't matter when guests type it, so a guest who heard it said aloud, or whose phone turns - into –, still gets in.
 - **The admin password** is yours alone. It opens the guest list, the replies and the settings, and it works only at the `/admin/` address. It must be at least 16 characters and different from the guest password. Let a password manager make one for you. The site refuses an admin password that's too short or the same as the guest one, and it has to be typed exactly.
 
-**Personal links only, if you like.** The guest password is optional. If every guest will get a personal link and you'd rather nobody came in any other way, set only `ADMIN_PASSWORD` and leave `GUEST_PASSWORD` out. The site works the same for households with their links. The front door then lets nobody in with a password, so a guest who lost their link and types something there is turned away. Make sure each household has its link, and that the message it came in says how to reach you. An event with `openRsvp: true` needs the guest password, because that's how its guests come in. You can add `GUEST_PASSWORD` later at any time.
+**Personal links only, if you like.** The guest password is optional. If every guest will get a personal link and you'd rather nobody came in any other way, set only `ADMIN_PASSWORD` and leave `GUEST_PASSWORD` out. The site works the same for households with their links. The front door then lets nobody in with a password, so a guest who lost their link and types something there is turned away. Make sure each household has its link, and that the message it came in says how to reach you. An event with `openRsvp: true` then gets no shared-password replies, because those guests come in with the guest password. Households with personal links can still reply to it. You can add `GUEST_PASSWORD` later at any time.
 
 You type both into Cloudflare yourself. They're called secrets because Cloudflare keeps them hidden after you save them.
 
@@ -499,7 +505,7 @@ Your site is live, tested and on its way to your guests.
 
 ## After launch
 
-- **Making changes:** tell your assistant what to change, on a separate branch. On Path A, the change waits on main and goes live once main is merged into live, so your assistant asks you first. On Path B, run `npm run deploy` again. Your event's details, your pages, the theme's colors and fonts are all yours to change. The sentences and buttons the kit itself shows, like those on the sign-in page and the RSVP form, are fixed: the kit's tests check them, and changing one stops every publish until it's put back.
+- **Making changes:** tell your assistant what to change, on a separate branch. On Path A, the change waits on main and goes live once main is merged into live, so your assistant asks you first. On Path B, run `npm run deploy` again. Your event's details, your pages, the theme's colors and fonts are all yours to change. The sentences and buttons the kit itself shows, like those on the sign-in page and the RSVP form, are best left as they are: the kit's tests check some of them, and changing one of those stops every publish until it's put back. Some of the others carry safety advice for your guests.
 - **Undoing a publish:** if something looks wrong after a change goes live, put the last good version back from your Worker's **Deployments** tab in the Cloudflare dashboard. Then your assistant undoes the change on main, and you publish main as usual. [Guide 1](guides/01-setup.md#undo-a-publish) has the steps.
 - **From before your first guest list import until after the event:** use Cloudflare's Workers Paid plan, about 5 dollars a month. Importing needs it, from the test household in step 11 on. And the free plan's daily limits count every site in your account together, so a stranger can use them up on purpose and take the site down until midnight UTC. Only Workers Paid prevents that. Its use is billed with no cap unless you set a Workers spending limit, and a limit reached on your event day takes the site down. So set a billing notification too ([guide 1](guides/01-setup.md#the-free-plan-and-its-limits)).
 - **Your own web address:** this is optional, and the free `workers.dev` address works well. [Guide 1](guides/01-setup.md#optional-your-own-web-address) walks through it. Do it before you import your guest list if you can.
@@ -517,7 +523,11 @@ Your site is live, tested and on its way to your guests.
   as they are in that release, not its main branch. If the kit has no
   release yet, stop and tell me. Don't read its main branch instead. If
   my version is the same as that release's, or newer, stop and tell me
-  my copy is up to date, and change nothing. Otherwise read the kit's
+  my copy is up to date, and change nothing. The one exception is a copy
+  that started from a kit commit that the table at the end of the kit's
+  CHANGELOG.md marks as broken (find that commit as below). That copy
+  isn't up to date even when its version equals the release's, so go on
+  with the update. Otherwise read the kit's
   CHANGELOG.md from the newest entry back to my version, starting with
   any security fixes and anything I need to do myself. To tell my own
   edits from the kit's changes, first find the kit commit my copy started

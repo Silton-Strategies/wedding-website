@@ -137,6 +137,8 @@ const linkEnded = !posted && !session && !reloadedLink && !justSignedOut && (awa
   {linkEnded && <p class="message note" role="status">Your personal link no longer opens the site, so you were signed out. If we sent you a newer link, open that one. If not, see “Lost your personal link, or need help?” below.</p>}
   <form method="post" action="/sign-in/">
     <input type="hidden" name="to" value={returnTo} />
+    {/* A password manager saves the guest and admin passwords under this name, so one never replaces the other. */}
+    <input type="text" name="username" value="Guest" autocomplete="username" hidden />
     {message && <p class="message note" id="password-error" role="alert">{message}</p>}
     <Field label="Password" name="password" type="password" autocomplete="current-password" required
       invalid={!!message} describedBy={message ? 'password-error' : undefined} autofocus={!!message} />

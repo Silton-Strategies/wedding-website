@@ -150,6 +150,16 @@ export function clock(time: string): string {
   return `${((h + 11) % 12) + 1}:${String(m).padStart(2, '0')} ${suffix}`;
 }
 
+/**
+ * An event's start time. A start at 00:00 is the very start of its day, not the night before it, so it is
+ * shown as "12:00 AM (the start of Saturday)". "Midnight" there reads like the end of the evening before, and
+ * would hide an after-party given the wedding's own date when it meant the night after it.
+ */
+const startOfDay = (time: string) => /^0?0:00$/.test(time.trim());
+export const startTime = (time: string) => (startOfDay(time) ? '12:00 AM' : clock(time));
+export const startOfDayNote = (date: string, time: string) => (startOfDay(time) ? ` (the start of ${weekday(date)})` : '');
+export const startClock = (date: string, time: string) => `${startTime(time)}${startOfDayNote(date, time)}`;
+
 export const rsvpBy = { long: mediumDate(site.rsvpBy), short: shortDate(site.rsvpBy) };
 
 /** The headline date: one day, or the first and last day of a weekend. */

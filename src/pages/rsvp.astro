@@ -16,9 +16,9 @@ import SectionHeading from '../components/SectionHeading.astro';
 import HostContact from '../components/HostContact.astro';
 import { theEvent } from '../components/event-title';
 import { phoneMatchesAlone } from '../lib/sheet';
-import { rsvpBy, site, clock, weekday, openRsvpEvent, longDate, shortDate } from '../lib/config';
+import { rsvpBy, site, weekday, openRsvpEvent, longDate, shortDate, startClock } from '../lib/config';
 import { visibleFor, invitedTo } from '../lib/events';
-import { saveHouseholdReply, saveOpenReply, rsvpOpen, replyLines, accessDetail, accessNote, replyByPassed, nameIn, joinNames, clean, MAX, OPEN_REPLY_MAX, repliedNote, repliedValue, readReplied, lastOpenReplyFrom, keepsFor, nothingToAnswer, partEmail, partPhone, type HouseholdSave, type SentOpenReply } from '../lib/rsvp';
+import { saveHouseholdReply, saveOpenReply, rsvpOpen, replyLines, accessDetail, accessNote, replyByPassed, nameIn, joinNames, clean, MAX, OPEN_REPLY_MAX, repliedNote, repliedValue, readReplied, lastOpenReplyFrom, keepsFor, nothingToAnswer, partEmail, partPhone, eventsOver, ownDirection, type HouseholdSave, type SentOpenReply } from '../lib/rsvp';
 import { giveBackReplySave, openReplyTry, takeReplySave } from '../lib/auth';
 import { isDemo } from '../lib/env';
 import { readContact } from '../lib/contact';
@@ -26,7 +26,9 @@ import type { Person } from '../lib/db';
 
 const session = Astro.locals.session!;
 let view = await visibleFor(Astro.locals);
-let open = await rsvpOpen();
+// Once the events this visitor can reply for are over, replies count as closed for them, even while the hosts leave them open.
+const over = eventsOver(view);
+let open = !over && (await rsvpOpen());
 let missing: string[] = [];
 let saved = false;
 let limited = false;
@@ -46,14 +48,24 @@ let keptFrom: SentOpenReply | null = null;
  * page says the need and note stay with the earlier reply, so the new guest can add their own instead.
  */
 let keptOther: SentOpenReply | null = null;
+/** The earlier shared-password reply a form sent from "Change this reply" changes, whose email and phone it keeps when left empty. */
+let changeFrom: SentOpenReply | null = null;
+/** What a shared-password form was checked as, with anything kept from the earlier reply filled in. */
+let checkedForm: FormData | null = null;
 /**
  * The form to save: what the guest typed, with the earlier reply's need and note filled in where they left
  * those boxes empty. Anything they typed there takes its place, and unticking "Keep" drops them.
+ * `contactFrom` is the earlier reply a guest is changing with "Change this reply". Its email and phone are
+ * never put back in the form, where the next person on a shared computer could read them, so a box the
+ * guest leaves empty keeps the one sent before.
  */
-const withKept = (form: FormData, earlier: SentOpenReply | null) => {
-  if (!earlier) return form;
+const withKept = (form: FormData, earlier: SentOpenReply | null, contactFrom: SentOpenReply | null = null) => {
+  if (!earlier && !contactFrom) return form;
   const out = new FormData();
   for (const [k, v] of form) out.append(k, v);
+  if (contactFrom?.email && !clean(form.get('email'))) out.set('email', contactFrom.email);
+  if (contactFrom?.phone && !clean(form.get('phone'))) out.set('phone', contactFrom.phone);
+  if (!earlier) return out;
   if (earlier.access_note && !clean(form.get('access_detail'))) {
     out.delete('access_detail');
     if (accessDetail(earlier.access_note)) out.set('access_detail', accessDetail(earlier.access_note));
@@ -141,10 +153,15 @@ if (Astro.request.method === 'POST' && open && session.r !== 'admin') {
     // prankster from filling the counts.
     // "Keep" on a changed reply carries the earlier need and note forward without showing them (keptFrom
     // below). What the guest typed stays as it is, for the form and for anything shown back to them.
-    const earlier = posted.get('keep') && session.i && !isDemo() ? await lastOpenReplyFrom(session.i) : null;
-    keptFrom = earlier && keepsFor(earlier, posted) ? earlier : null;
-    keptOther = earlier && !keptFrom && (earlier.access_note || earlier.note) ? earlier : null;
-    const toSave = withKept(posted, keptFrom);
+    const earlier = (posted.get('keep') || posted.get('change')) && session.i && !isDemo() ? await lastOpenReplyFrom(session.i) : null;
+    const same = !!earlier && keepsFor(earlier, posted);
+    // Only the same guest's change keeps the earlier email and phone, so someone replying for another
+    // person under their own name never sends in the earlier guest's.
+    changeFrom = posted.get('change') && same ? earlier : null;
+    keptFrom = posted.get('keep') && same ? earlier : null;
+    keptOther = posted.get('keep') && earlier && !same && (earlier.access_note || earlier.note) ? earlier : null;
+    const toSave = withKept(posted, keptFrom, changeFrom);
+    checkedForm = toSave;
     const checked = await saveOpenReply(toSave, false);
     const attempt = checked.missing.length || keptOther ? null : await openReplyTry(Astro.request);
     // A form Keep held back was only checked, never sent to the caps, so it wasn't refused by one.
@@ -165,7 +182,7 @@ if (Astro.request.method === 'POST' && open && session.r !== 'admin') {
         // A guest can change their reply from anywhere only with an email or a whole phone number. Without one,
         // or with a shorter number, like one typed without its area code, a newer reply surely counts in its place
         // only when it comes from the same browser with the same name (markLatest), so the thank-you says that.
-        const reachable = !!(clean(posted.get('email')) || phoneMatchesAlone(clean(posted.get('phone'))));
+        const reachable = !!(clean(toSave.get('email')) || phoneMatchesAlone(clean(toSave.get('phone'))));
         if (session.i && !isDemo()) Astro.cookies.set(repliedCookie.name, repliedValue(session.i, reachable), { ...repliedCookie.options, expires: new Date(session.exp) });
         // The thank-you repeats how many are coming, the need and the note, as a household's does. A cookie
         // holds about 4 KB, so very long words are only said to be saved.
@@ -272,7 +289,11 @@ const errorFor = (field: string) => {
   if (field.startsWith('a:') || field.startsWith('bring:') || field === 'attending') return 'Choose yes or no.';
   if (field === 'name') return 'Enter your name.';
   if (field === 'email' && missing.includes('a full email address')) return 'Enter a full email address, like name@example.com.';
-  if (field === 'phone' && missing.includes('a full phone number')) return 'Enter the whole phone number, or leave it blank.';
+  // Leaving the phone blank only works when an email is given or the guest isn't coming, so it is offered only then.
+  if (field === 'phone' && missing.includes('a full phone number')) {
+    const form = checkedForm ?? posted;
+    return clean(form?.get('email') ?? null) || form?.get('attending') === 'no' ? 'Enter the whole phone number, or leave it blank.' : 'Enter the whole phone number, or an email instead.';
+  }
   const top = /^a (?:whole number from 0 to|number from 0 to|number up to) (\d+)/.exec(what)?.[1];
   const group = /:(adults|children)$/.exec(field)?.[1];
   if (field.startsWith('n:') && top) return `Choose a ${what.startsWith('a whole') ? 'whole ' : ''}number from 0 to ${top}.`;
@@ -283,7 +304,10 @@ const errorFor = (field: string) => {
 };
 const reachMissing = missing.includes('an email or phone number');
 // The thank-you repeats the need and the note, so a family can see they reached us. The demo saves nothing,
-// so it repeats what was just sent.
+// so it repeats what was just sent. A personal link opens only its own household, whose people see and change
+// each other's answers, so a relative's need is never dropped by someone who couldn't see it. So a household's
+// pages show its need and note, each beside a reminder to sign out on a shared device. The shared password is
+// different: the next person on that browser is likely another guest, so that form never shows them again.
 const savedAccess = preview ? (posted ? accessNote(posted) : null) : household?.access_note ?? null;
 const savedNote = preview ? (posted ? clean(posted.get('note'), MAX.text) || null : null) : household?.note ?? null;
 // Named nameOf, since the template's `who` is the list of people invited to an event.
@@ -303,9 +327,9 @@ const unsentLines = ((form: FormData | null): string[] => {
         const n = clean(form.get(g.field));
         return n ? `${n} ${n === '1' ? g.one : g.many}` : '';
       })
-      : who.map((p) => (said(form.get(`a:${p.id}:${e.slug}`)) ? `${solo ? e.title : `${nameOf(p)}, ${e.title}`}: ${said(form.get(`a:${p.id}:${e.slug}`))}` : ''))));
+      : who.map((p) => (said(form.get(`a:${p.id}:${e.slug}`)) ? `${solo ? e.title : `${ownDirection(nameOf(p))}, ${ownDirection(e.title)}`}: ${said(form.get(`a:${p.id}:${e.slug}`))}` : ''))));
     const guests = listed.flatMap((p) => Array.from({ length: p.plus_ones }, (_, i) => (form.get(`bring:${p.id}:${i + 1}`) === 'yes'
-      ? `${solo ? 'Your' : `${nameOf(p)}’s`} ${guestOwn(i + 1)}: ${clean(form.get(`plus:${p.id}:${i + 1}`), MAX.guestName) || 'name not given yet'}` : '')));
+      ? `${solo ? 'Your' : `${ownDirection(nameOf(p))}’s`} ${guestOwn(i + 1)}: ${clean(form.get(`plus:${p.id}:${i + 1}`), MAX.guestName) || 'name not given yet'}` : '')));
     return [...answers, ...guests, need, note].filter(Boolean);
   }
   if (!openRsvpEvent) return [];
@@ -415,7 +439,7 @@ const sentCount = !sent ? ''
 const noteLabel = site.rsvp.noteLabel;
 // The shared-password form names its one event in a sentence, unless the config words it.
 const openIntro = site.rsvp.openIntro ?? (openRsvpEvent
-  ? `${theEvent(openRsvpEvent.title, true)} is ${longDate(openRsvpEvent.date)}, at ${clock(openRsvpEvent.time)}${openRsvpEvent.place ? ` at ${openRsvpEvent.place}` : ''}. Letting us know helps us plan.`
+  ? `${theEvent(openRsvpEvent.title, true)} is ${longDate(openRsvpEvent.date)}, at ${startClock(openRsvpEvent.date, openRsvpEvent.time)}${openRsvpEvent.place ? ` at ${openRsvpEvent.place}` : ''}. Letting us know helps us plan.`
   : '');
 const openTitle = openRsvpEvent ? `Coming to ${theEvent(openRsvpEvent.title)}?` : 'Will you join us?';
 // A shared-password guest when no event takes replies that way has no form here, only where to reply.
@@ -426,14 +450,15 @@ const reach = await readContact();
 // "Change this reply" fills the form with it. The form starts blank otherwise, because a guest replying
 // for someone else with the earlier email or phone left in would replace the earlier reply.
 // The sign-in lasts until after the events, and a family or office computer may pass to someone else in
-// that time, so the need and the note, which can be about someone's health, are never shown again here.
-// They are only said to be saved, and "Keep" carries them into a changed reply (withKept).
+// that time, so the email and phone are shown only in part, and the need and the note, which can be about
+// someone's health, are never shown again here. None of them is filled back into the form. A changed reply
+// keeps the email and phone when their boxes are left empty, and "Keep" carries the need and the note (withKept).
 const lastSent = replied && openRsvpEvent && !posted && !saved && !isDemo() && session.i ? await lastOpenReplyFrom(session.i) : null;
 const changing = open && !!lastSent && Astro.url.searchParams.has('change');
 const fromSent = (name: string): string | number | null | undefined => {
   if (!changing || !lastSent) return undefined;
   if (name === 'attending') return lastSent.attending ? 'yes' : 'no';
-  return ({ name: lastSent.name, email: lastSent.email, phone: lastSent.phone, adults: lastSent.attending ? lastSent.adults : undefined, children: lastSent.attending ? lastSent.children : undefined } as Record<string, string | number | null | undefined>)[name];
+  return ({ name: lastSent.name, adults: lastSent.attending ? lastSent.adults : undefined, children: lastSent.attending ? lastSent.children : undefined } as Record<string, string | number | null | undefined>)[name];
 };
 const openField = (name: string, fallback?: string | number) => field(name, fromSent(name) ?? fallback);
 const sentLines = lastSent && openRsvpEvent ? [
@@ -447,14 +472,16 @@ const sentLines = lastSent && openRsvpEvent ? [
   lastSent.note && 'Your note: saved',
 ].filter((l): l is string => !!l) : [];
 const sentPrivate = !!(lastSent?.access_note || lastSent?.note);
-// What the summary leaves out, in case someone else uses this device. "Change this reply" fills the form with
-// the whole email and phone, because a changed reply needs them to replace this one, so the page says so
-// instead of promising they're hidden.
+// What the summary leaves out, in case someone else uses this device.
 const sentContact = !lastSent ? '' : lastSent.email && lastSent.phone ? 'your email and phone' : lastSent.email ? 'your email' : lastSent.phone ? 'your phone' : '';
 const sentLeftOut = [sentContact && `show only part of ${sentContact}`, sentPrivate && 'don’t show the need or the note again'].filter(Boolean);
 const sentHidden = sentLeftOut.length ? `In case someone else uses this device, we ${sentLeftOut.join(', and we ')} here.` : '';
 // What "Keep" on a changed reply carries forward: from the reply shown, or from the one a form sent back with a question still open used.
 const keepable = changing ? lastSent : keptFrom;
+// The earlier reply whose email and phone a form from "Change this reply" keeps when their boxes are left empty,
+// also when the form comes back with a question still open.
+const contactKept = changing ? lastSent : changeFrom;
+const keptContact = !contactKept ? '' : contactKept.email && contactKept.phone ? 'email and phone' : contactKept.email ? 'email' : contactKept.phone ? 'phone' : '';
 // Without JavaScript nothing moves focus to the message above the form, so the tab's title is what a
 // screen reader reads first when the page comes back with something to fix.
 const pageTitle = missing.length || changed || limited || keptOther || unsaved ? 'Error: RSVP' : 'RSVP';
@@ -474,7 +501,9 @@ const keepWhat = keepable ? joinNames([keepable.access_note ? 'dietary or access
     {!open && session.r !== 'admin' && (
       <div class="thanks center" id={unsaved ? 'closed-error' : undefined} tabindex={unsaved ? '-1' : undefined}>
         {unsaved && <p class="form-error" role="alert">Replies closed before you sent this, so {hasReply ? 'your change wasn’t saved' : 'your reply wasn’t saved'}.</p>}
-        <p>Replies are closed now. If something has changed, please get in touch with <HostContact reach={reach} />.</p>
+        {over
+          ? <p>Replies are closed now that {household ? (eventsWithPeople.filter((x) => x.who.length).length === 1 ? 'the event is' : 'the events are') : 'the event is'} over. To reach us, please get in touch with <HostContact reach={reach} />.</p>
+          : <p>Replies are closed now. If something has changed, please get in touch with <HostContact reach={reach} />.</p>}
         {household && hasReply && (
           <div class="saved-reply">
             <h2 class="heading">Your reply</h2>
@@ -592,7 +621,7 @@ const keepWhat = keepable ? joinNames([keepable.access_note ? 'dietary or access
         {eventsWithPeople.map(({ e, who }) => (
           <fieldset class="event-block">
             <legend><h2 class="heading">{e.title}</h2></legend>
-            <p class="note">{weekday(e.date)} at {clock(e.time)} · {e.place}</p>
+            <p class="note">{weekday(e.date)} at {startClock(e.date, e.time)} · {e.place}</p>
             {counted ? (
               <>
                 {countGroups(e.slug, e.title, who).length > 1 && <p class="counter__intro">How many of you are coming?</p>}
@@ -693,17 +722,20 @@ const keepWhat = keepable ? joinNames([keepable.access_note ? 'dietary or access
             <ul class="summary typed">{sentLines.map((l) => <li>{l}</li>)}</ul>
             {sentHidden && <p class="note">{sentHidden}</p>}
             {changing
-              ? <p>Change anything below and send it again.{sentContact && ` We filled in ${sentContact} in full, so your change replaces this reply.`} To reply for someone else instead, <a href="/rsvp/">start with a blank form</a>.</p>
-              : <p><a href="/rsvp/?change=1">Change this reply</a> to fill in the form below with it{sentContact && `, including ${sentContact.replace('your ', 'your whole ')}`}.</p>}
+              ? <p>Change anything below and send it again. To reply for someone else instead, <a href="/rsvp/">start with a blank form</a>.</p>
+              : <p><a href="/rsvp/?change=1">Change this reply</a> to fill in the form below with it.</p>}
           </div>
         )}
         {openIntro && <p class="center">{openIntro}</p>}
         <p class="note center">Got a personal link from us? Reply there instead, so your household’s whole reply is in one place.</p>
         <Field label="Are you coming?" name="attending" choices={[{ value: 'yes', label: 'Yes' }, { value: 'no', label: 'No' }]} value={openField('attending')} required error={errorFor('attending')} />
         <Field label="Your name" name="name" autocomplete="name" maxlength={MAX.name} value={openField('name')} required error={errorFor('name')} />
+        {contactKept && <input type="hidden" name="change" value="1" />}
         <fieldset class="reach" aria-describedby="reach-hint">
           <legend class="reach__legend">How can we reach you?</legend>
-          <p class="note" id="reach-hint">An email or a phone number is enough, in case plans change. If you can’t come, you can leave these blank.</p>
+          <p class="note" id="reach-hint">{keptContact
+            ? `Leave ${keptContact === 'email and phone' ? 'these' : 'this'} blank to keep the ${keptContact} from your earlier reply, which we don’t show here in case someone else uses this device. Type a new one to change it.`
+            : 'An email or a phone number is enough, in case plans change. If you can’t come, you can leave these blank.'}</p>
           <Field label="Email" name="email" type="email" autocomplete="email" maxlength={MAX.email} value={openField('email')} error={errorFor('email') ?? (reachMissing ? 'Add an email or a phone number.' : undefined)} />
           <Field label="Phone" name="phone" type="tel" autocomplete="tel" maxlength={MAX.phone} value={openField('phone')} invalid={bad('phone')} describedBy={reachMissing ? 'f-email-error' : undefined} error={errorFor('phone')} />
         </fieldset>

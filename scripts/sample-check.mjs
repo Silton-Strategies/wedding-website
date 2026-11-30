@@ -183,29 +183,51 @@ export function configText(config) {
 
 /**
  * Each kit's untouched sample as its event.config.ts has it: the name at the top of the home page, the town
- * line, and each event's slug, title, date and place. A real event differs in at least one of these.
+ * line, the site's name, the hosts and the contact, and each event's slug, title, date, times, place, address
+ * and note. A real event differs in at least one of these, even one that kept the sample's events.
  */
 export const SAMPLE_EVENTS = [
   // Bar or bat mitzvah sample
-  { hero: 'Avery Rose Goldman', placeLine: 'Quillmere', events: [['shabbat', 'Shabbat Dinner', '2027-05-14', 'At our home'], ['service', 'Shabbat Morning Service', '2027-05-15', 'Quillmere Hebrew Congregation'], ['party', 'Evening Celebration', '2027-05-16', 'The Quillmere Boathouse']] },
+  {
+    hero: 'Avery Rose Goldman', placeLine: 'Quillmere', siteName: 'Avery’s Bat Mitzvah', siteNameLines: ['Avery’s', 'Bat Mitzvah'], hosts: 'Dana and Chris', contact: 'Dana or Chris',
+    events: [
+      { slug: 'shabbat', title: 'Shabbat Dinner', date: '2027-05-14', time: '18:30', endTime: '21:00', place: 'At our home', note: 'A relaxed dinner with family and close friends to welcome Shabbat, the Jewish day of rest.' },
+      { slug: 'service', title: 'Shabbat Morning Service', date: '2027-05-15', time: '10:00', endTime: '12:30', place: 'Quillmere Hebrew Congregation', address: ['100 Quillmere Avenue', 'Quillmere'], note: 'A kiddush lunch follows in the social hall.' },
+      { slug: 'party', title: 'Evening Celebration', date: '2027-05-16', time: '17:00', endTime: '21:00', place: 'The Quillmere Boathouse', address: ['250 Quillmere Wharf', 'Quillmere'], note: 'Dinner, dancing and dessert. Cocktail attire.' },
+    ],
+  },
   // Wedding sample
-  { hero: 'Jamie Park & Morgan Ellis', placeLine: 'Quillmere', events: [['rehearsal-dinner', 'Rehearsal Dinner', '2027-09-17', 'Quillmere Orchard Hall'], ['ceremony', 'Ceremony', '2027-09-18', 'Quillmere Mill'], ['reception', 'Reception', '2027-09-18', 'Quillmere Mill'], ['farewell-brunch', 'Farewell Brunch', '2027-09-19', 'At the Ellis home']] },
+  {
+    hero: 'Jamie Park & Morgan Ellis', placeLine: 'Quillmere', siteName: 'Jamie & Morgan', siteNameLines: ['Jamie', '& Morgan'], hosts: 'Jamie and Morgan', contact: 'Jamie or Morgan',
+    events: [
+      { slug: 'rehearsal-dinner', title: 'Rehearsal Dinner', date: '2027-09-17', time: '18:30', endTime: '21:30', place: 'Quillmere Orchard Hall', address: ['48 Quillmere Orchard Road', 'Quillmere'], note: 'A dinner the night before the wedding, after a run-through of the ceremony, for family and the wedding party. Casual dress.' },
+      { slug: 'ceremony', title: 'Ceremony', date: '2027-09-18', time: '16:00', endTime: '16:45', place: 'Quillmere Mill', address: ['1 Quillmere Mill Road', 'Quillmere'], note: 'Outdoors in the garden, with chairs for everyone. Please arrive 15 minutes early to find a seat.' },
+      { slug: 'reception', title: 'Reception', date: '2027-09-18', time: '17:00', endTime: '23:00', place: 'Quillmere Mill', address: ['1 Quillmere Mill Road', 'Quillmere'], note: 'Drinks on the lawn, then dinner and dancing in the mill barn.' },
+      { slug: 'farewell-brunch', title: 'Farewell Brunch', date: '2027-09-19', time: '10:00', endTime: '12:00', place: 'At the Ellis home', note: 'Bagels, coffee and one last goodbye before everyone heads home.' },
+    ],
+  },
 ];
 
-const eventKeys = (events) => events.map((e) => JSON.stringify(e)).sort().join('\n');
+/** What of each event SAMPLE_EVENTS holds, so an address added to the sample's home event counts as a change. */
+const EVENT_FIELDS = ['slug', 'title', 'date', 'time', 'endTime', 'place', 'address', 'note'];
+/** What of the whole site SAMPLE_EVENTS holds, compared as they are, with the home page's name read from hero. */
+const SITE_FIELDS = ['placeLine', 'siteName', 'siteNameLines', 'hosts', 'contact'];
+const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+const eventKeys = (events) => events.map((e) => JSON.stringify(EVENT_FIELDS.map((k) => e?.[k] ?? null))).sort().join('\n');
 
 /**
  * Whether event.config.ts is still the kit's own sample: the line "sample: true", one of the sample's made-up
- * places, and the sample's own names, events, dates and places exactly as SAMPLE_EVENTS has them. Demo mode
- * prints its passwords on the door for anyone, so the site (src/demo/seed.ts) and the build's checks
- * (scripts/check-config.mjs) both run a demo only where this holds. A copy that kept the sample's line and a
- * sample word but holds a real event's names or dates would otherwise show them next to those passwords.
+ * places, and the sample's own names, hosts, contact, events, dates, times, places, addresses and notes exactly
+ * as SAMPLE_EVENTS has them. Demo mode prints its passwords on the door for anyone, so the site
+ * (src/demo/seed.ts) and the build's checks (scripts/check-config.mjs) both run a demo only where this holds. A
+ * copy that kept the sample's line and a sample word but holds a real event's names, venue or dates would
+ * otherwise show them next to those passwords.
  */
 export function holdsSample(config) {
   const text = configText(config).toLowerCase();
   if (config?.sample !== true || !SAMPLE_WORDS.some((w) => text.includes(w.toLowerCase()))) return false;
-  const own = eventKeys((Array.isArray(config.events) ? config.events : []).map((e) => [e?.slug, e?.title, e?.date, e?.place]));
-  return SAMPLE_EVENTS.some((s) => s.hero === config.hero?.name && s.placeLine === config.placeLine && eventKeys(s.events) === own);
+  const own = eventKeys(Array.isArray(config.events) ? config.events : []);
+  return SAMPLE_EVENTS.some((s) => s.hero === config.hero?.name && SITE_FIELDS.every((k) => same(s[k], config[k])) && eventKeys(s.events) === own);
 }
 
 /** The photo both samples show, the only one in the kit's content/photos. */

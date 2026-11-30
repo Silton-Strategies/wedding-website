@@ -3,10 +3,16 @@
 // only after a real save, the demo's thank-you matches what was sent, a host opening a guest's link is
 // warned first, and greetings and labels read naturally. Each one fails if the problem comes back.
 import './support/astro-hooks.mjs';
+import { noonOn } from './support/clock.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeD1 } from './support/d1.mjs';
 import config from '../event.config.ts';
+// The reply form is gone once the events are over, and a host's own tests run on any day, so these run the
+// day before the reply-by date, while it is open.
+const beforeReplyBy = noonOn(config.rsvpBy, -1) + 3 * 60_000;
+Date.now = () => beforeReplyBy;
+globalThis[Symbol.for('test.clock')] = () => Date.now();
 import { DEMO_SKIP } from './support/sample-shape.mjs';
 import { asHtml } from './support/event-words.mjs';
 import { ADMIN, GUEST } from './support/passwords.mjs';

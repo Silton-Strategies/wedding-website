@@ -35,6 +35,22 @@ export const demoFits = (() => {
  */
 export const sampleConfig = holdsSample(config);
 
+/**
+ * One kit's sample from SAMPLE_EVENTS in scripts/sample-check.mjs as an event.config.ts, built on `base` for the
+ * settings the comparison doesn't read, so a test can run each kit's sample in a host's copy too.
+ */
+export const asSampleConfig = (s, base = config) => ({
+  ...base,
+  sample: true,
+  hero: { ...base.hero, name: s.hero },
+  placeLine: s.placeLine,
+  siteName: s.siteName,
+  siteNameLines: s.siteNameLines,
+  hosts: s.hosts,
+  contact: s.contact,
+  events: s.events.map((e) => structuredClone(e)),
+});
+
 /** The reason a test of demo mode itself skips in a host's copy, for node:test's skip option. */
 export const SAMPLE_SKIP = !sampleConfig && 'demo mode runs only on the kit\'s own sample, and this copy holds its own event';
 

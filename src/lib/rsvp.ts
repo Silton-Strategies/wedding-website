@@ -7,9 +7,24 @@ import { randomToken, sha256 } from './auth';
 import { isDemo } from './env';
 import { fullEmail, isUnnamedHousehold, markLatest, phoneDigits } from './sheet';
 
+/**
+ * The first `max` characters of a text, cut between whole characters. Cutting an emoji or another letter
+ * written with two code units in half would save a broken character the database keeps differently, so a
+ * reply sent twice by a double tap would no longer read as the same reply.
+ */
+const firstChars = (text: string, max: number) => {
+  if (text.length <= max) return text;
+  let out = '';
+  let n = 0;
+  for (const ch of text) {
+    if (n++ === max) break;
+    out += ch;
+  }
+  return out;
+};
 // A browser sends each line break in a text box as two characters, where the box counted one, so they
 // are made one again before the text is cut to its limit.
-export const clean = (v: FormDataEntryValue | null, max = 500) => String(v ?? '').replace(/\r\n?/g, '\n').trim().slice(0, max);
+export const clean = (v: FormDataEntryValue | null, max = 500) => firstChars(String(v ?? '').replace(/\r\n?/g, '\n').trim(), max);
 /** The most each field keeps. The form's boxes take no more, so nothing typed is cut off without a word. */
 export const MAX = { name: 120, guestName: 80, email: 200, phone: 40, text: 1000 } as const;
 const count = (v: FormDataEntryValue | null) => Math.max(0, Math.floor(Number(v) || 0));
@@ -57,8 +72,21 @@ export function accessNote(form: FormData): string | null {
   return form.get('access') ? ACCESS_FLAG : null;
 }
 
-/** "Pat", "Pat and Sam", "Pat, Sam and Lee". */
-export const joinNames = (names: string[]) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
+// Letters of scripts written right to left: Hebrew, Arabic, Syriac, Thaana, N'Ko, Samaritan and their kin.
+const RIGHT_TO_LEFT = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFC\u{10800}-\u{10FFF}\u{1E800}-\u{1EFFF}]/u;
+/**
+ * A name in a script written right to left, set apart so it keeps its own direction inside an English
+ * sentence. Without this, the comma between two Hebrew or Arabic names takes their direction and the
+ * browser shows the two names swapped. A name in a left-to-right script comes back as it is.
+ */
+export const ownDirection = (name: string) => (RIGHT_TO_LEFT.test(name) ? `\u2068${name}\u2069` : name);
+/** A list joined by the site, like "Dana, Avi and Noa", with each name set apart as ownDirection does. */
+export const ownDirections = (text: string) => text.split(/(, | and | & )/).map((part, i) => (i % 2 ? part : ownDirection(part))).join('');
+/** "Pat", "Pat and Sam", "Pat, Sam and Lee". Each name keeps its own direction (ownDirection). */
+export const joinNames = (list: string[]) => {
+  const names = list.map(ownDirection);
+  return names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+};
 
 /**
  * How a person is named to their own household: by first name, or by full name when someone else listed
@@ -152,6 +180,24 @@ export async function rsvpOpen(): Promise<boolean> {
 export function replyByPassed(now = Date.now()): boolean {
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: site.timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
   return today > site.rsvpBy;
+}
+
+const dayWhereEventIs = (now: number) => new Intl.DateTimeFormat('en-CA', { timeZone: site.timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
+/** Whether the last of all the events is over, from the day after it where the event is. */
+export const everyEventOver = (now = Date.now()) => site.events.length > 0 && site.events.every((e) => e.date < dayWhereEventIs(now));
+
+/**
+ * Whether every event a visitor can reply for is over: a household's own invited events, or the one event
+ * the shared password takes replies for. From the day after the last of them, where the event is, the reply
+ * form is gone even while the hosts leave replies open, so nobody is asked about a day that has passed.
+ */
+export function eventsOver(view: { household: Household | null; people: Person[]; invitations: Invitation[]; events: { slug: string; date: string }[] }, now = Date.now()): boolean {
+  const today = dayWhereEventIs(now);
+  const listed = view.people.filter((p) => !p.plus_one_of);
+  const asked = view.household
+    ? view.events.filter((e) => listed.some((p) => invitedTo(view.invitations, p, e.slug)))
+    : openRsvpEvent ? [openRsvpEvent] : [];
+  return asked.length > 0 && asked.every((e) => e.date < today);
 }
 
 /**
@@ -363,7 +409,8 @@ export async function saveHouseholdReply(
   const after = randomToken(9);
   const mine = 'EXISTS (SELECT 1 FROM households WHERE id = ? AND rev = ?)';
   const answering = "SELECT id FROM people WHERE household_id = ? AND status = 'invited' AND plus_one_of IS NULL";
-  const keepGuests = declining.length ? ` AND plus_one_of NOT IN (${declining.map(() => '?').join(',')})` : '';
+  // D1 takes at most 100 values in one statement, so the people declining go in as one list of values.
+  const keepGuests = declining.length ? ' AND plus_one_of NOT IN (SELECT value FROM json_each(?))' : '';
   // A form opened before an import lowered how many guests someone may bring would lose a guest it names
   // without a word, so the whole save is refused instead and the page shows the reply as it is now.
   const mostGuests = JSON.stringify([...new Map(guests.map((g) => [g.host, g.n])).entries()]);
@@ -380,7 +427,7 @@ export async function saveHouseholdReply(
       `DELETE FROM replies WHERE person_id IN (SELECT id FROM people WHERE household_id = ? AND (plus_one_of IS NULL AND status = 'invited' OR plus_one_of IN (${answering})))
        AND ${mine}`,
     ).bind(household.id, household.id, household.id, after),
-    d.prepare(`DELETE FROM people WHERE plus_one_of IN (${answering})${keepGuests} AND ${mine}`).bind(household.id, ...declining, household.id, after),
+    d.prepare(`DELETE FROM people WHERE plus_one_of IN (${answering})${keepGuests} AND ${mine}`).bind(household.id, ...(declining.length ? [JSON.stringify(declining)] : []), household.id, after),
   ];
   for (const g of guests) {
     stmts.push(d.prepare(

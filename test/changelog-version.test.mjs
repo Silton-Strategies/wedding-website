@@ -105,14 +105,14 @@ const earlyVersions = () => {
   });
 };
 
-test('the table of early versions lists, for both kits, the main commits behind each version up to 1.0.5', { skip: KIT_ONLY }, () => {
+test('the table of early versions lists, for both kits, the main commits behind each version up to 1.0.6', { skip: KIT_ONLY }, () => {
   const text = read('CHANGELOG.md');
   const header = /\n\| Version \| ([^|]+) \| ([^|]+) \|\n/.exec(text.slice(text.indexOf('## Early versions and their commits')));
   assert.ok(header, 'the table has a header row');
   assert.match(header[1], /`brit-mitzvah-website`/);
   assert.match(header[2], /`wedding-website`/);
   const rows = earlyVersions();
-  assert.deepEqual(rows.map((r) => r.version), ['1.0.0', '1.0.1', '1.0.2', '1.0.3', '1.0.4', '1.0.5'], 'every early version has a row');
+  assert.deepEqual(rows.map((r) => r.version), ['1.0.0', '1.0.1', '1.0.2', '1.0.3', '1.0.4', '1.0.5', '1.0.6'], 'every early version has a row');
   const versions = [...text.matchAll(/^## (\S+)\s*$/gm)].map((m) => m[1]);
   const seen = new Set();
   for (const { version, kits } of rows) {
@@ -130,6 +130,22 @@ test('the table of early versions lists, for both kits, the main commits behind 
   for (const version of ['1.0.3', JSON.parse(read('package.json')).version]) {
     assert.ok(entry(version).includes('(#early-versions-and-their-commits)'), `${version} links to the table`);
   }
+});
+
+test('a copy made from a 1.0.6 commit whose tests fail is told to update, though its version is the newest', { skip: KIT_ONLY }, () => {
+  // Each kit's first 1.0.6 commit fails npm test on Node 23 and newer, so it never publishes on Cloudflare or
+  // deploys with Node 24, and an update that went by the version alone would call that copy up to date.
+  const row = earlyVersions().find((r) => r.version === '1.0.6');
+  assert.deepEqual(row?.kits, [['ecfb96a', '01aacfe'], ['b5788d3', '5296c00']]);
+  const text = read('CHANGELOG.md');
+  const line = text.split('\n').find((l) => l.startsWith('| 1.0.6 |'));
+  for (const sha of ['ecfb96a', 'b5788d3']) assert.match(line, new RegExp(`\`${sha}\` \\(broken: `), sha);
+  for (const sha of ['01aacfe', '5296c00']) assert.doesNotMatch(line, new RegExp(`\`${sha}\` \\(broken`), sha);
+  assert.match(flat(text.slice(text.indexOf('## Early versions and their commits'))), /A copy that started from one isn't up to date, even when its version is the same as the newest release's/);
+  const todo = entry('1.0.7').split('### What you need to do')[1] ?? '';
+  assert.match(todo, /If your copy says 1\.0\.6 and started from `ecfb96a` in the bar or bat mitzvah kit or `b5788d3` in the wedding kit, update it to 1\.0\.7\./);
+  assert.match(updatePrompt(), /The one exception is a copy that started from a kit commit that the table at the end of the kit's CHANGELOG\.md marks as broken \(find that commit as below\)\. That copy isn't up to date even when its version equals the release's, so go on with the update\./);
+  assert.match(updateSection(), /The one exception is a copy that started from a kit commit that the table under "Early versions and their commits" in that release's `CHANGELOG\.md` marks as broken/);
 });
 
 test('the CHANGELOG never says when the kit started having GitHub Releases', { skip: KIT_ONLY }, () => {

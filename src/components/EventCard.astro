@@ -3,7 +3,7 @@
 import Frame from './Frame.astro';
 import Rule from './Rule.astro';
 import { mapLinks, type ShownEvent } from '../lib/events';
-import { clock, longDate } from '../lib/config';
+import { clock, longDate, startClock } from '../lib/config';
 import { livestreamLink, env } from '../lib/env';
 interface Props { event: ShownEvent }
 const { event: e } = Astro.props;
@@ -22,7 +22,7 @@ const waiting = e.privateAddress && !e.address.length
       {(!e.public || e.label) && <p class="label">{e.label ?? 'By invitation'}</p>}
       <h3 class="heading">{e.title}</h3>
       <Rule />
-      <p class="date">{longDate(e.date)}<br />{e.endTime ? <>{clock(e.time)} to {clock(e.endTime)}</> : <>at {clock(e.time)}</>}</p>
+      <p class="date">{longDate(e.date)}<br />{e.endTime ? <>{startClock(e.date, e.time)} to {clock(e.endTime)}</> : <>at {startClock(e.date, e.time)}</>}</p>
       <p>{e.place}{e.address.map((l) => (<><br />{l}</>))}</p>
       {waiting && <p class="note">{waiting}</p>}
       {e.note && <p class="note">{e.note}</p>}

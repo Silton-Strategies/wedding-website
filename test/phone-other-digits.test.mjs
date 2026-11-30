@@ -4,6 +4,7 @@
 // message that fits countries without area codes too. Runs on this site's own config with one public event
 // open to replies (support/config-shapes.mjs).
 import { useConfigShape } from './support/config-fixture.mjs';
+import { noonOn } from './support/clock.mjs';
 import './support/astro-hooks.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -11,6 +12,12 @@ import { fakeD1 } from './support/d1.mjs';
 import { GUEST } from './support/passwords.mjs';
 
 useConfigShape('open-rsvp');
+const { default: config } = await import('../event.config.ts');
+// The reply form is gone once the events are over, and a host's own tests run on any day, so these run the
+// day before the reply-by date, while it is open.
+const beforeReplyBy = noonOn(config.rsvpBy, -1) + 3 * 60_000;
+Date.now = () => beforeReplyBy;
+globalThis[Symbol.for('test.clock')] = () => Date.now();
 const { experimental_AstroContainer } = await import('astro/container');
 const { ensureSchema } = await import('../src/lib/db.ts');
 const { saveOpenReply } = await import('../src/lib/rsvp.ts');
@@ -46,6 +53,6 @@ test('the shared-password form takes a phone typed in Arabic digits, and a short
   });
   assert.equal(res.status, 400);
   const html = (await res.text()).replace(/<script[\s\S]*?<\/script>/g, ' ').replace(/<[^>]+>/g, ' ').replace(/&#39;|&rsquo;/g, '’').replace(/\s+/g, ' ');
-  assert.match(html, /Enter the whole phone number, or leave it blank\./);
+  assert.match(html, /Enter the whole phone number, or an email instead\./);
   assert.doesNotMatch(html, /area code/);
 });

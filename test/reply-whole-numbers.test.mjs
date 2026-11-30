@@ -2,10 +2,16 @@
 // than a smaller one, the shared-password form asks too instead of saving 1 without a word, and the page's
 // own plus and minus buttons never make a fraction. Each fails if 1.5 is read one way here and another there.
 import './support/astro-hooks.mjs';
+import { noonOn } from './support/clock.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeD1 } from './support/d1.mjs';
 import config from '../event.config.ts';
+// The reply form is gone once the events are over, and a host's own tests run on any day, so these run the
+// day before the reply-by date, while it is open.
+const beforeReplyBy = noonOn(config.rsvpBy, -1) + 3 * 60_000;
+Date.now = () => beforeReplyBy;
+globalThis[Symbol.for('test.clock')] = () => Date.now();
 
 const { experimental_AstroContainer } = await import('astro/container');
 const { ensureSchema, db, loadHousehold } = await import('../src/lib/db.ts');

@@ -50,6 +50,8 @@ Accessibility means a site works for people with different abilities and devices
 
    For a name under the big name on the home page, `event.config.ts` does the same with `hero.hebrewName` for Hebrew, or `hero.otherName` for any other script, which takes the name, its language code and, for a right-to-left language, its direction, like `otherName: { text: 'سارة', lang: 'ar', dir: 'rtl' }`. The language code is a short tag like `ko`, `zh-Hant`, `ar` or `hi`, not a word like `korean`, and the build stops on one it can't read.
 
+   Give your assistant that name exactly as your family writes it, and check it with someone who reads that script before it goes live. A Hebrew name is often not the English name in Hebrew letters but the name the child is called to the Torah by, so take its spelling from your rabbi or tutor. A name in Chinese or Korean characters is one your family chose, and the same English spelling fits many. The build only checks that a Hebrew name is in Hebrew letters, never that it's the right name. The same goes for Hebrew words on your pages, a Torah portion and candle-lighting or Havdalah times: an assistant should never make them up or translate them, only copy what you give it.
+
    **Paste this to your AI assistant:**
 
    ```

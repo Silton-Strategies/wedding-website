@@ -11,7 +11,7 @@ import { KIT_ONLY } from './support/sample-shape.mjs';
 test('the check runs on pull requests and on pushes to main, but not again for a family\'s merged pull request or for live', { skip: KIT_ONLY }, () => {
   const yml = parse(readFileSync(new URL('../.github/workflows/check.yml', import.meta.url), 'utf8'));
   assert.ok('pull_request' in yml.on);
-  assert.deepEqual(yml.on.push.branches, ['main']);
+  assert.deepEqual(yml.on.push.branches, ['main', 'release-check']);
   // Read as YAML, so a "#" in the condition can't quietly cut it short as a comment.
-  assert.equal(yml.jobs.check.if, "${{ github.repository == 'Silton-Strategies/brit-mitzvah-website' || github.repository == 'Silton-Strategies/wedding-website' || github.event_name == 'pull_request' || (github.event_name == 'push' && !startsWith(github.event.head_commit.message, 'Merge pull request #')) }}");
+  assert.equal(yml.jobs.check.if, "${{ github.repository == 'Silton-Strategies/brit-mitzvah-website' || github.repository == 'Silton-Strategies/wedding-website' || github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main' && !startsWith(github.event.head_commit.message, 'Merge pull request #')) }}");
 });

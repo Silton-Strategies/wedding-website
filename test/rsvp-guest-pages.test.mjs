@@ -4,7 +4,7 @@
 // link with a full stop after it. Each one fails if the problem comes back.
 import './support/astro-hooks.mjs';
 import { test } from 'node:test';
-import { holdClock } from './support/clock.mjs';
+import { holdClock, noonOn } from './support/clock.mjs';
 import assert from 'node:assert/strict';
 import { fakeD1 } from './support/d1.mjs';
 import { GUEST } from './support/passwords.mjs';
@@ -19,6 +19,11 @@ const { onRequest } = await import('../src/middleware.ts');
 
 // The caps count by ten-minute block and by day, so the clock holds still through every test here (support/clock.mjs).
 holdClock();
+// The reply form is gone once the events are over, and a host's own tests run on any day, so these run the
+// day before the reply-by date, while it is open.
+const beforeReplyBy = noonOn(config.rsvpBy, -1) + 3 * 60_000;
+Date.now = () => beforeReplyBy;
+globalThis[Symbol.for('test.clock')] = () => Date.now();
 const container = await experimental_AstroContainer.create();
 
 const slugs = config.events.map((e) => e.slug);

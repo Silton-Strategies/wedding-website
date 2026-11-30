@@ -10,11 +10,12 @@ import { join } from 'node:path';
 import config from '../event.config.ts';
 import { ownContent, SAMPLE_EVENTS, SAMPLE_PHOTO } from '../scripts/sample-check.mjs';
 import { copySite, cleanEnv } from './support/site-copy.mjs';
+import { asSampleConfig } from './support/sample-shape.mjs';
 
 // Each kit's sample, as its event.config.ts has it, so this runs in a host's copy too.
 // The check reads only a photo's name, so the start of a PNG file stands in for one.
 const png = Buffer.from('89504e470d0a1a0a', 'hex');
-const samples = SAMPLE_EVENTS.map((s) => ({ ...config, sample: true, hero: { ...config.hero, name: s.hero }, placeLine: s.placeLine, events: s.events.map(([slug, title, date, place]) => ({ slug, title, date, place })) }));
+const samples = SAMPLE_EVENTS.map((s) => asSampleConfig(s, config));
 
 test('the demo refuses a copy whose pages or photos are the hosts\' own, though event.config.ts is the sample', async () => {
   const { demoRefusal } = await import('../src/demo/seed.ts');

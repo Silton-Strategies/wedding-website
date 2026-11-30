@@ -46,8 +46,8 @@ export default {
       // so a family that keeps them would check a panchang (Hindu calendar). It falls in Vassa too, the
       // rains retreat, when many Theravada Buddhist families don't hold weddings. It is also a Saturday, so
       // a Jewish ceremony would start after nightfall (guide 6). Check your dates against other
-      // faiths' days, like weeks when some families don't hold weddings, with the interfaith calendar
-      // guide 6 points to ("Your events").
+      // faiths' days, like weeks when some families don't hold weddings, on an interfaith calendar
+      // (guide 6, "Your events").
       date: '2027-09-18',
       time: '16:00',
       endTime: '16:45',

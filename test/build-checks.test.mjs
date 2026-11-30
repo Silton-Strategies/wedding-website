@@ -35,8 +35,9 @@ test('an unknown page setting stops the build, with the setting it was probably 
   assert.deepEqual(validateConfig({ ...config, guide: undefined }, themes, [fine]).filter((p) => /isn't a page setting/.test(p)), []);
 });
 
-// A family may delete .dev.vars.example or write their own passwords into it, so the file is read only in
-// the kit, and only whether it holds each sample is printed, never what it holds.
+// A family may delete .dev.vars.example, so the file is read only in the kit, and only whether it holds each
+// sample is printed, never what it holds. A copy whose example holds its own values is stopped by the build
+// (test/dev-vars-example.test.mjs).
 test('.dev.vars.example shows the sample passwords the site treats as not set', { skip: KIT_ONLY }, () => {
   const example = readFileSync(new URL('../.dev.vars.example', import.meta.url), 'utf8');
   assert.ok(example.includes(`GUEST_PASSWORD="${EXAMPLE_PASSWORDS.guest}"`), '.dev.vars.example shows EXAMPLE_PASSWORDS.guest as its GUEST_PASSWORD');
