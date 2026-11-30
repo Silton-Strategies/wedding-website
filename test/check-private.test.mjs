@@ -4,9 +4,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync, execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const script = fileURLToPath(new URL('../scripts/check-private.mjs', import.meta.url));
@@ -149,4 +149,63 @@ test('a spreadsheet already committed is named with the history it leaves behind
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// A save-the-date exported from a design app often keeps its title, the app's notes on the file and the photo
+// it was made from, GPS and all. Strangers can open anything in public/ without signing in.
+test('a drawing in public/ with a title, notes from its app or a photo inside stops the check, and the kit\'s own drawings pass', () => {
+  const svg = (inside, attrs = '') => `<svg xmlns="http://www.w3.org/2000/svg"${attrs}><path d="M0 0h9v9z"/>${inside}</svg>\n`;
+  const cases = {
+    'has words written in it as text': [svg('<title>Avery and Sam, May 15</title>'), svg('<desc>Our save the date</desc>'), svg('<foreignObject width="9" height="9"><p>Avery and Sam</p></foreignObject>')],
+    'has a picture or a file saved inside it': [svg('<image href="data:image/jpeg;base64,/9j/4AAQ" width="9" height="9"/>'), svg('<image href="photo.jpg" width="9" height="9"/>'), svg('', ' style="background:url(data:image/png;base64,iVBOR)"'), svg('<filter id="f"><feImage href="photo.jpg"/></filter>')],
+    'holds notes that your drawing app saved in it': [svg('<metadata><rdf:RDF><dc:creator>Sam</dc:creator></rdf:RDF></metadata>'), svg('<sodipodi:namedview id="v"/>', ' xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd" sodipodi:docname="avery-and-sam.svg"'), svg('<!-- Made for Avery and Sam -->')],
+  };
+  for (const [why, drawings] of Object.entries(cases)) {
+    for (const drawing of drawings) {
+      const r = run({ ...site, 'public/save-the-date.svg': drawing });
+      assert.equal(r.code, 1, drawing);
+      assert.ok(r.out.includes(`public/save-the-date.svg ${why}`), `${drawing}\n${r.out}`);
+      // The drawing's words are never printed into a build log.
+      assert.doesNotMatch(r.out, /Avery and Sam|avery-and-sam|creator>Sam/);
+    }
+  }
+  // The same in a drawing the build added from elsewhere.
+  const built = run({ ...site, 'dist/client/_astro/crest.svg': cases['has words written in it as text'][0], '.gitignore': 'dist/\n' });
+  assert.match(built.out, /dist\/client\/_astro\/crest\.svg has words written in it/);
+  // Links inside a drawing to its own parts, and SVG's own named settings, draw no words.
+  assert.equal(run({ ...site, 'public/ornament.svg': svg('<defs><path id="p" d="M0 0h1"/></defs><use xlink:href="#p" href="#p" xml:space="preserve"/>', ' xmlns:xlink="http://www.w3.org/1999/xlink"') }).code, 0);
+  const own = {};
+  for (const dir of ['public', 'src']) walkSvgs(join(root, dir), (f, text) => (own[f] = text));
+  assert.ok(Object.keys(own).length > 0);
+  const r = run({ ...site, ...own });
+  assert.equal(r.code, 0, r.out);
+});
+
+const root = fileURLToPath(new URL('..', import.meta.url));
+function walkSvgs(dir, fn) {
+  if (!existsSync(dir)) return;
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    const p = join(dir, e.name);
+    if (e.isDirectory()) walkSvgs(p, fn);
+    else if (/\.svg$/i.test(e.name)) fn(`public/${relative(root, p).split(sep).join('/')}`, readFileSync(p, 'utf8'));
+  }
+}
+
+test('"confirmation" alone before a phone number doesn\'t let it through, and with its noun it does', () => {
+  // Put together here, so this file itself holds no number for the check to find.
+  const number = `404 ${'872'} 3311`;
+  for (const line of [`Call Dana for confirmation: ${number}`, `Text us for confirmation ${number.replaceAll(' ', '-')}`]) assert.equal(run({ ...site, 'content/pages/faq.md': `${line}\n` }).code, 1, line);
+  for (const line of [`Confirmation number: ${number}`, `Confirmation no. ${number}`, `Confirmation code ${number}`, `Confirmation #${number}`, `Confirmation ${number.replaceAll(' ', '')}`]) assert.equal(run({ ...site, 'content/pages/faq.md': `${line}\n` }).code, 0, line);
+});
+
+test('a copy of the site\'s database in the repository stops the check, whatever it is named', () => {
+  const dump = 'PRAGMA defer_foreign_keys=TRUE;\nCREATE TABLE households (id TEXT PRIMARY KEY, name TEXT);\nINSERT INTO "households" VALUES(\'H1\',\'The Lakeside family\');\n';
+  for (const f of ['backup.sql', 'export/guests.sqlite', 'site.sqlite3', 'd1.db', 'notes/backup.txt']) {
+    const r = run({ ...site, [f]: dump });
+    assert.equal(r.code, 1, f);
+    assert.ok(r.out.includes(`${f} is a copy of a database, like one made with wrangler d1 export`), `${f}\n${r.out}`);
+    assert.doesNotMatch(r.out, /Lakeside family/);
+  }
+  // The site's own code names tables and adds rows, indented inside its queries, and passes.
+  assert.equal(run({ ...site, 'src/lib/db.ts': 'const schema = `\n  CREATE TABLE households (id TEXT);\n  INSERT INTO households VALUES (?);\n`;\n' }).code, 0);
 });

@@ -494,7 +494,7 @@ test('a demo build or deploy stops once event.config.ts holds an event of its ow
     for (const args of [[], ['--deploy']]) {
       const r = await check(demo, { args, using, env: ACCOUNT });
       assert.equal(r.code, 1, r.out);
-      assert.match(r.out, /DEMO_MODE is "true", but event\.config\.ts holds your own event: the line "sample: true" or the sample's made-up places are gone\..*Set DEMO_MODE to "false"/);
+      assert.match(r.out, /DEMO_MODE is "true", but event\.config\.ts holds your own event: the line "sample: true" is gone, or the names, events, dates or places differ from the kit's sample\..*Set DEMO_MODE to "false"/);
     }
     // The same event as a real site, with DEMO_MODE "false", isn't stopped for it.
     assert.doesNotMatch((await check(site(), { using })).out, /holds your own event/);

@@ -74,8 +74,9 @@ if (Astro.request.method === 'POST') {
     </>
   )}
   <script is:inline>
-    // Takes the code out of the address bar and this tab's history, so the next person on a shared
-    // device can't go back to it. The button's form still has it.
+    // Takes the code out of the address bar and this tab's back button, so it isn't left on screen for the
+    // next person on a shared device. The browser's history and address-bar suggestions still keep the link,
+    // which is why the page suggests a private window. The button's form still has it.
     if (/^\/invitation\/[^/]+/.test(location.pathname)) history.replaceState(null, '', '/invitation/');
   </script>
 </Door>

@@ -42,6 +42,12 @@ export const SHAPES = {
  */
 export const TIDIED_FILES = ['AGENTS.md', 'CLAUDE.md', 'SECURITY.md', 'CODE_OF_CONDUCT.md', 'CHANGELOG.md', 'CONTRIBUTING.md', 'guides', '.github', '.dev.vars.example', 'scripts/build-preview.mjs', 'scripts/publish-preview.mjs'];
 
+/**
+ * Folders the site never shows a guest but that a host must keep. Every publish runs the tests, and the site's
+ * code reads the demo's files when it is built, so a copy without either stops (test/kit-tests-kept.test.mjs).
+ */
+export const KEPT_FOLDERS = ['test', 'src/demo'];
+
 /** The docs a host rewrites as notes of their own, with nothing left of the kit's words. */
 export const REWRITTEN_FILES = ['START-HERE.md', 'README.md'];
 

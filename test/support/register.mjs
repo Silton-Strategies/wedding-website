@@ -4,8 +4,9 @@ import { fileURLToPath } from 'node:url';
 // Cloudflare's build sets these, and hosts may set the deploy checks' own variables there too, so a build
 // command like `npm run build && npm test` hands them to every test. A check or build a test starts would
 // then run Cloudflare's deploy checks in a throwaway folder and stop. Tests that need one set it themselves.
+// Cloudflare's own variables go too, an account token among them, so no test can reach a real account.
 for (const k of Object.keys(process.env)) {
-  if (/^(WORKERS_CI|WRANGLER_|REPO_PRIVATE_CONFIRMED$|DEPLOY_OUTSIDE_MAIN$|KEEP_SAMPLE_WORDS$|ALLOW_UNKNOWN_BRANCH$|ALLOW_LIVE_NOT_ON_MAIN$|CLOUDFLARE_ACCOUNT_ID$)/.test(k)) delete process.env[k];
+  if (/^(WORKERS_CI|WRANGLER_|REPO_PRIVATE_CONFIRMED$|DEPLOY_OUTSIDE_MAIN$|KEEP_SAMPLE_WORDS$|ALLOW_UNKNOWN_BRANCH$|ALLOW_LIVE_NOT_ON_MAIN$|CLOUDFLARE_)/.test(k)) delete process.env[k];
 }
 // Git Bash on Windows sets MSYSTEM, and the deploy check then words its ways past for Git Bash. The tests
 // read the Command Prompt wording unless they set MSYSTEM themselves, whichever terminal runs them.

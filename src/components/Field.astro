@@ -35,7 +35,7 @@ const v = value === null || value === undefined ? undefined : String(value);
 {choices ? (
   <fieldset class:list={['field', cls, error && 'field--missing']} id={id} role="radiogroup" aria-required={required ? 'true' : undefined} aria-invalid={invalid ? 'true' : undefined} tabindex={error ? '-1' : undefined} aria-describedby={[errorId, hintId].filter(Boolean).join(' ') || undefined} data-ask={ask}>
     {/* The page's script shows the flag when the question is left open, so a screen reader hears it with the question. */}
-    <legend class:list={['field__label', legendClass]}>{labelExtra ? <><span aria-hidden="true">{label}</span><span class="visually-hidden">{label}{labelExtra}</span></> : label}<span class="visually-hidden" data-flag hidden={!error}> (needs an answer)</span></legend>
+    <legend class:list={['field__label', legendClass]}>{labelExtra ? <><span aria-hidden="true"><bdi>{label}</bdi></span><span class="visually-hidden"><bdi>{label}</bdi>{labelExtra}</span></> : <bdi>{label}</bdi>}<span class="visually-hidden" data-flag hidden={!error}> (needs an answer)</span></legend>
     {error && <p class="field__error" id={errorId} data-error>{error}</p>}
     {hint && <p class="note field__hint" id={hintId}>{hint}</p>}
     <div class="choices">
@@ -46,7 +46,7 @@ const v = value === null || value === undefined ? undefined : String(value);
   </fieldset>
 ) : (
   <div class:list={['field', cls]} data-ask={ask}>
-    <label class="field__label" for={id}>{labelExtra ? <><span aria-hidden="true">{label}</span><span class="visually-hidden">{label}{labelExtra}</span></> : label}</label>
+    <label class="field__label" for={id}>{labelExtra ? <><span aria-hidden="true"><bdi>{label}</bdi></span><span class="visually-hidden"><bdi>{label}</bdi>{labelExtra}</span></> : <bdi>{label}</bdi>}</label>
     {error && <p class="field__error" id={errorId} data-error>{error}</p>}
     {hint && <p class="note field__hint" id={hintId}>{hint}</p>}
     {type === 'textarea'

@@ -57,9 +57,12 @@ Accessibility means a site works for people with different abilities and devices
    one in a span with the right lang code. Add dir="rtl" only to words
    written in the letters of a right-to-left language, like Hebrew or
    Arabic letters, and give words in Hebrew letters the class hebrew
-   too, so they use the Hebrew font. Leave words spelled in English
-   letters, like mazel tov or Shabbat, unmarked, and keep any bold label
-   or punctuation outside the span. Tell me which languages you found.
+   too, so they use the Hebrew font. Leave Hebrew or Yiddish words
+   spelled in English letters inside an English sentence, like mazel
+   tov, Shabbat or challah, unmarked. Do mark a whole phrase in Spanish,
+   Tagalog or any other language, even when it's written in English
+   letters. Keep any bold label or punctuation outside the span. Tell me
+   which languages you found.
    ```
 
 7. **Test on a phone.** Most guests will open your link on a phone. Open your own test invitation on a phone, reply, change your reply and read every page.

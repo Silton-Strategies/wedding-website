@@ -72,3 +72,21 @@ test('both kits\' untouched samples are caught', { skip: !kitWorkspace && 'only 
   }
   assert.ok(SAMPLE_WORDS.length + SAMPLE_NAMES.length > 10);
 });
+
+// Copies made from version 1.0.0 hold an older sample, set in Riverbend, with promises of rooms, a ramp and a
+// shuttle that no real event made. These fail if such a copy could deploy with them still on its pages.
+test('the older Riverbend sample\'s venues, hotels and promises stop a deploy too', () => {
+  const pages = {
+    'content/pages/travel.md': 'We\'ve held a small block of rooms. Mention "Goldman bat mitzvah" when you book.\n\n- **The Riverbend Inn:** quiet, with a free breakfast. Book by April 15 for our rate.',
+    'content/pages/what-to-expect.md': 'Congregation Beit Lev has a parking lot behind the building, with more parking on Willow Lane. The main entrance has a ramp.',
+    'content/pages/gifts.md': 'A gift to the Riverbend Community Garden helps grow food for the pantry.',
+    'content/pages/wedding-travel.md': 'Mention the "Park and Ellis wedding" when you book.\n\n- **The Riverbend Inn:** ten minutes from the Old Mill, with a free shuttle to and from the wedding.',
+    'event.config.ts': configText({ placeLine: 'Riverbend', events: [{ place: 'The Old Mill at Riverbend', address: ['1 Mill Race Way', 'Riverbend'] }, { place: 'The Lantern Room', address: ['250 Harbor Street', 'Riverbend'] }] }),
+  };
+  const found = words(findSampleLeftovers(pages));
+  for (const w of ['Riverbend Inn', 'Congregation Beit Lev', 'Riverbend Community Garden', 'The Old Mill at Riverbend', '1 Mill Race Way', '250 Harbor Street', 'Goldman bat mitzvah', 'Park and Ellis wedding', 'The Lantern Room', 'Riverbend']) assert.ok(found.includes(w), `${w}: ${found.join(', ')}`);
+  // Each page is named on its own, so the hosts know which ones to read again.
+  for (const f of ['content/pages/travel.md', 'content/pages/what-to-expect.md', 'content/pages/gifts.md', 'content/pages/wedding-travel.md']) assert.ok(describeLeftovers(findSampleLeftovers({ [f]: pages[f] })).includes(f), f);
+  // A real event in a town called Riverbend, at a venue called The Lantern Room, isn't stopped by those alone.
+  assert.deepEqual(findSampleLeftovers({ 'event.config.ts': configText({ placeLine: 'Riverbend', events: [{ place: 'The Lantern Room' }] }) }), []);
+});

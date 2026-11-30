@@ -71,12 +71,21 @@ const args = process.argv.slice(2);
 const fromWrangler = args.includes('--from-wrangler');
 if (fromWrangler) {
   if (['dev', 'types'].includes(process.env.WRANGLER_COMMAND ?? '')) process.exit(0);
+  // A web address given to Wrangler on its own command line, like `npm run deploy -- --domain ...`, never
+  // reaches wrangler.jsonc, where the custom-domain stop below reads it. Run with no one to answer, Wrangler
+  // then moves the address from any other Worker and replaces a DNS record there without asking.
+  const flags = wranglerAddressFlags();
+  if (flags.length) {
+    console.error(`Nothing was published, because Wrangler was started with ${flags.join(' and ')}. That would move a web address to this Worker from any other Worker that has it, and replace a DNS record already there, without asking. Deploy again without ${flags.length === 1 ? 'it' : 'them'}. A web address that already reaches your site keeps working, and a new one is added in the Cloudflare dashboard, which asks before it changes anything (guides/01-setup.md, "Optional: your own web address").`);
+    endBuild();
+  }
   // Only `npm test` leaves the note that the tests passed on this build (scripts/record-tests.mjs).
   // Cloudflare's usual build command for Astro is `npm run build` alone, and an assistant on a computer
   // often runs `npm run build && npx wrangler deploy`, so either would otherwise publish untested code.
   const { TESTS_PASSED, BUILD_PASSED } = await import('./record-tests.mjs');
   const note = join(root, 'dist', TESTS_PASSED);
-  const built = args.includes('--built-from') ? (args[args.indexOf('--built-from') + 1] ?? '').split('-')[0] : '';
+  const builtFromArg = args.includes('--built-from') ? (args[args.indexOf('--built-from') + 1] ?? '') : '';
+  const built = builtFromArg.split('-')[0];
   const ran = existsSync(note) ? readFileSync(note, 'utf8').trim().split('-')[0] : undefined;
   const ci = process.env.WORKERS_CI === '1';
   if (ran === undefined || (built && ran !== built)) {
@@ -103,6 +112,13 @@ if (fromWrangler) {
       endBuild();
     }
     if (moved?.unread) console.warn(loudly(`GitHub's ${moved.branch} branch couldn't be read from Cloudflare's copy of the repository, so nothing checked that this build is of its newest commit. The build goes on. If two merges into ${moved.branch} landed minutes apart, check under your Worker's Deployments that the newest one is the one live. If this shows on every build, Cloudflare's copy can't reach GitHub by itself, so this check can't run for your site, and that look at Deployments stands in for it.`));
+  }
+  // `npm run deploy` checked that every change was committed before it built, but a file can still change
+  // while the build runs, as when an assistant goes on editing while a long deploy runs in the background.
+  // The build marks itself -dirty then (scripts/site-name.mjs), and that build may hold what main doesn't.
+  if (!ci && process.env.npm_lifecycle_event === 'deploy' && builtFromArg.endsWith('-dirty') && process.env.DEPLOY_OUTSIDE_MAIN !== '1') {
+    console.error('Nothing was published, because a file changed while the site was being built, so the build may hold something that isn\'t committed on main. Commit the change to main, or undo it, then run npm run deploy again, and leave the files alone until it finishes.');
+    endBuild();
   }
   // Cloudflare's GitHub deploys and `npm run deploy` ran every other check before the build.
   if (ci || process.env.npm_lifecycle_event === 'deploy') process.exit(0);
@@ -156,6 +172,10 @@ for (const f of existsSync(pagesDir) ? readdirSync(pagesDir) : []) {
 const problems = validateConfig(config, themes, pages);
 for (const [f, text] of Object.entries(pageText)) problems.push(...pageSettingProblems(basename(f, '.md'), pageSettings(text) ?? ''));
 problems.push(...await settingsMistakes());
+// The site's code loads the demo's files even on a real site, so without them the build stops with a
+// bundler error that names no folder a host would recognize.
+const demoFiles = ['src/demo/seed.ts', 'src/demo/guests.csv'].filter((f) => !existsSync(join(root, f)));
+if (demoFiles.length) problems.push(`${demoFiles.join(' and ')} ${demoFiles.length === 1 ? 'is' : 'are'} missing. The site's code needs the src/demo folder to build, even though a real site never shows the demo. Put the folder back as the kit has it, at the same version as the rest of your copy (README.md, "What's in the folders").`);
 const warnings = [...configWarnings(config, pages), ...notPages];
 /** Warnings that a safety check couldn't run on a Cloudflare build, printed last, in a box (loudly). */
 const loud = [];
@@ -319,7 +339,7 @@ if (deploying && !demo && Array.isArray(config?.events)) {
 // The demo prints its passwords on the door, so a demo built from a copy that holds the hosts' own event would
 // show that event to anyone who found its address. The site refuses at run time too (src/demo/seed.ts), and
 // this stops the build before anything is published. The kit's own previews build the untouched sample.
-if (demo && config && !holdsSample(config)) problems.push(`${file}: DEMO_MODE is "true", but event.config.ts holds your own event: the line "sample: true" or the sample's made-up places are gone. Demo mode prints its passwords on the door for anyone, so it runs only on the kit's untouched sample. Set DEMO_MODE to "false" in ${file} for your own site.`);
+if (demo && config && !holdsSample(config)) problems.push(`${file}: DEMO_MODE is "true", but event.config.ts holds your own event: the line "sample: true" is gone, or the names, events, dates or places differ from the kit's sample. Demo mode prints its passwords on the door for anyone, so it runs only on the kit's untouched sample. Set DEMO_MODE to "false" in ${file} for your own site.`);
 
 // The demo shows the sample and lives in the kit's own public repository on purpose.
 const notReady = [];
@@ -880,6 +900,43 @@ function endBuild() {
     }
   }
   process.exit(1);
+}
+
+/**
+ * The options that give Wrangler a web address of its own, as they appear on the command line of the Wrangler
+ * that started this check, like --domain or --routes=... Linux lists each process's command line in /proc, and
+ * macOS answers ps. Where neither can be read, as on Windows, none are found.
+ */
+function wranglerAddressFlags() {
+  const read = (pid) => {
+    try {
+      const argv = readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0').filter(Boolean);
+      const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+      return { argv, ppid: Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[1]) };
+    } catch {
+      if (process.platform === 'win32') return undefined;
+      const ps = spawnSync('ps', ['-o', 'ppid=', '-o', 'args=', '-p', String(pid)], { encoding: 'utf8', timeout: 5000 });
+      const m = /^\s*(\d+)\s+(.*)$/s.exec(ps.status === 0 ? ps.stdout.trim() : '');
+      return m ? { argv: m[2].split(/\s+/), ppid: Number(m[1]) } : undefined;
+    }
+  };
+  // Wrangler starts this through a shell, and npx and Wrangler's own launcher may sit between, so the
+  // nearest few processes that run Wrangler are read.
+  const found = new Set();
+  let pid = process.ppid;
+  for (let depth = 0; depth < 8 && pid > 1; depth++) {
+    const p = read(pid);
+    if (!p) break;
+    if (p.argv.some((a) => /(?:^|[\\/])wrangler(?:\.cmd|\.js|\.mjs)?$|wrangler-dist[\\/]cli\.js$/i.test(a))) {
+      for (const a of p.argv) {
+        const m = /^--(domains?|routes?)(?:=|$)/.exec(a);
+        if (m) found.add(`--${m[1]}`);
+      }
+    }
+    if (!(p.ppid > 0) || p.ppid === pid) break;
+    pid = p.ppid;
+  }
+  return [...found];
 }
 
 /** How many commits this folder's main is behind and ahead of GitHub's, or undefined when GitHub can't be asked. */

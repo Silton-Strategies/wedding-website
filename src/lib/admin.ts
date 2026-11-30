@@ -373,6 +373,14 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
   const plan = planImport(rows, existingPeople, SLUGS.map(key));
   problems.push(...plan.problems);
   blockers.push(...plan.blockers);
+  // An invited household with N for every event still gets a personal link, and a mail merge of the links
+  // would send it one that opens the site, though it is invited to nothing there.
+  const toNothing = SLUGS.length ? plan.households.filter((h) => h.status === 'invited' && !h.people.some((m) => m.status === 'invited' && eventsOf(m).length)) : [];
+  if (toNothing.length) {
+    const one = toNothing.length === 1;
+    const names = toNothing.length > 8 ? `${toNothing.slice(0, 6).map((h) => `${h.name} (${h.id})`).join(', ')} and ${toNothing.length - 6} more` : toNothing.map((h) => `${h.name} (${h.id})`).join(', ');
+    problems.push(`${one ? 'This household is' : `${toNothing.length} households are`} invited to no event, with no Y in any event column, but ${one ? 'it still gets a personal link' : 'each still gets a personal link'} that signs in to the site: ${names}. If ${one ? 'it isn’t' : 'they aren’t'} invited yet, put uninvited in the status column, so ${one ? 'it gets' : 'they get'} no link until you invite ${one ? 'it' : 'them'}.`);
+  }
   // Grouped once, because a long guest list would otherwise be searched again for every household and person.
   const listedIn = new Map<string, ExistingPerson[]>();
   const guestsOf = new Map<string, ExistingPerson[]>();
@@ -1367,8 +1375,8 @@ export async function deleteHousehold(id: string, openReplies: string[] = []) {
 /**
  * Erases one person for good, for a guest who asks to have their details deleted while the rest of their
  * household stays invited: their answers, the guests they named and those guests' answers. A guest someone
- * named can be erased on their own the same way. A note or accommodations they wrote for the household go too,
- * and the household is asked to finish its reply again. A household name the site made from its people stops
+ * named can be erased on their own the same way. When they sent the household's last reply, the note and dietary
+ * or access needs it carried go too, whoever wrote them first, and the household is asked to finish its reply again. A household name the site made from its people stops
  * naming them. A place in a family listed by size holds no name, and the last person named in a household goes
  * with Erase for the whole household, so neither is erased here.
  */
@@ -1536,13 +1544,25 @@ export interface OpenReply {
   /** The event the reply was sent for. Empty for a reply saved before that was kept. */
   event?: string | null;
   /** The newer reply with the same email or phone that counts instead of this one. */
-  replacedBy: Omit<OpenReply, 'latest' | 'replacedBy' | 'onList'> | null;
+  replacedBy: OpenReplyRow | null;
+  /**
+   * A newer reply with the same email, phone or browser that counts on its own because it gives another
+   * name, or another email, such as a parent replying for a grown child. The host checks it isn't one guest twice.
+   */
+  sharesWith: { reply: OpenReplyRow; by: 'email' | 'phone' | 'browser' } | null;
   /**
    * The invited household with the same email or phone, when there is one. Someone who forgot their personal
    * link may reply with the shared password too, and would then be counted twice.
    */
   onList: string | null;
+  /**
+   * A household the host removed or marked uninvited with the same email or phone, when none on the guest
+   * list has it. The shared password still lets them reply, so the host decides whether this one counts.
+   */
+  offList: string | null;
 }
+/** A shared-password reply as it is saved, before the Replies page works out which ones count. */
+type OpenReplyRow = Omit<OpenReply, 'latest' | 'replacedBy' | 'sharesWith' | 'onList' | 'offList'>;
 /**
  * `yesPlaces` counts the yes answers from families listed by size that give one number for the whole family,
  * so the site can't say which of them are adults or children. A family whose places include both adults and
@@ -1553,29 +1573,39 @@ export interface EventCount { slug: string; invited: number; yesAdults: number; 
 /**
  * Who in the household last answered, for the admin pages: the first name, or the full name when someone else
  * in the household has the same first name. A reply saved without the answerer's id shows the first name it kept.
+ * Children invited without a parent are answered for by a parent who isn't on the list, so a child is never
+ * named as the one who replied, as the guest page promises, and the name is left blank.
  */
 export function answererName(h: Pick<Household, 'changed_by' | 'changed_by_id'>, people: Person[]): string {
   const p = h.changed_by_id ? people.find((x) => x.id === h.changed_by_id) : undefined;
-  if (!p) return h.changed_by ?? '';
+  if (p?.is_child) return '';
+  if (!p) {
+    const named = people.filter((x) => !x.plus_one_of && h.changed_by && normName(x.first) === normName(h.changed_by));
+    return named.length && named.every((x) => x.is_child) ? '' : h.changed_by ?? '';
+  }
   const twin = people.some((x) => x.id !== p.id && !x.plus_one_of && x.household_id === p.household_id && normName(x.first) === normName(p.first));
   return twin ? fullName(p) : p.first;
 }
 
 export async function summary() {
   const d = db();
-  const [p, i, r, h, o] = await d.batch([
+  const [p, i, r, h, o, x] = await d.batch([
     d.prepare("SELECT p.* FROM people p JOIN households h ON h.id = p.household_id WHERE p.status = 'invited' AND h.status = 'invited'"),
     d.prepare('SELECT person_id, event FROM invitations'),
     d.prepare('SELECT person_id, event, attending FROM replies'),
     d.prepare("SELECT * FROM households WHERE status = 'invited' ORDER BY name"),
     // Every reply is kept. Which one counts is worked out below, so the rule can match names as well as contacts.
     d.prepare('SELECT * FROM open_replies ORDER BY created_at DESC, rowid DESC'),
+    d.prepare("SELECT name, email, phone FROM households WHERE status != 'invited' ORDER BY name"),
   ]);
   const people = p.results as Person[];
   const households = h.results as Household[];
   const onList = contactMatcher(households);
-  const listedAs = (x: Contact) => onList(x)?.name ?? null;
-  const open: OpenReply[] = markLatest(o.results as Omit<OpenReply, 'latest' | 'replacedBy' | 'onList'>[]).map((x) => ({ ...x, onList: listedAs(x) }));
+  const offList = contactMatcher(x.results as Contact[]);
+  const open: OpenReply[] = markLatest(o.results as OpenReplyRow[]).map((r) => {
+    const listed = onList(r)?.name ?? null;
+    return { ...r, onList: listed, offList: listed ? null : offList(r)?.name ?? null };
+  });
 
   const invited = new Set((i.results as { person_id: string; event: string }[]).map((x) => `${x.person_id}:${x.event}`));
   const reply = new Map((r.results as { person_id: string; event: string; attending: number }[]).map((x) => [`${x.person_id}:${x.event}`, x.attending]));

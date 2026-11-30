@@ -73,6 +73,18 @@ jobs:
       - run: npm run build
       - run: npm run check
       - run: npm run check:dev
+      # npm run check passes while the sample's name or text is still there, since a site is built long
+      # before it's ready, and Cloudflare then refuses to publish it. A pull request into live is where a
+      # host decides to publish, so it gets a warning on the pull request itself, before the merge. It
+      # stays a warning, because a real place that shares a sample word is kept with KEEP_SAMPLE_WORDS in
+      # Cloudflare's Build variables, which this check can't see, and a red X there would block a good publish.
+      - if: ${{ github.event_name == 'pull_request' && github.base_ref == 'live' }}
+        shell: bash
+        run: |
+          node scripts/check-config.mjs --summary 2>&1 | tee "$RUNNER_TEMP/ready.txt"
+          if grep -q 'Not ready to publish yet' "$RUNNER_TEMP/ready.txt"; then
+            echo "::warning::Not ready to publish yet. Cloudflare won't publish this merge until the sample's leftovers that this check's log names are fixed on main, unless each one is a word you kept with KEEP_SAMPLE_WORDS (START-HERE.md, step 8A-3)."
+          fi
       # The kit's read-only preview (CONTRIBUTING.md) is built and thrown away, so a change that breaks it
       # shows here, not when a release publishes it. A family's copy skips this.
       - if: >-
@@ -96,13 +108,26 @@ jobs:
 
   # Hosts on Windows build and deploy from their own computer (START-HERE.md, step 8B), where paths start
   # with a drive letter and use backslashes, and `npm run deploy` runs the tests too. This runs the kit's own
-  # two repositories on Windows before each release, on the newest LTS Node, which is what nodejs.org offers a
-  # host first. The check job above runs .node-version, the other version START-HERE names. A family's private
-  # copy skips it, because GitHub counts Windows minutes double against a private repository's free allowance.
+  # two repositories on Windows before each release, on each Node a host there may have: the newest LTS,
+  # which is what nodejs.org offers a host first, the version in .node-version, the other one START-HERE
+  # names, and the oldest Node 22 that package.json allows. A family's private copy skips it, because GitHub
+  # counts Windows minutes double against a private repository's free allowance.
   windows:
     if: >-
       ${{ github.repository == 'Silton-Strategies/brit-mitzvah-website' ||
       github.repository == 'Silton-Strategies/wedding-website' }}
+    # Each run keeps its own name, so the ruleset on main can require each one (CONTRIBUTING.md).
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows
+            node-version: lts/*
+          - name: windows-node-version
+            node-version-file: .node-version
+          - name: windows-node-22
+            node-version: '22.23.4'
     runs-on: windows-latest
     # On Windows, npm test builds 2 of the 9 made-up host copies the Linux job builds (test/support/host-shapes.mjs),
     # because each one takes far longer there. 75 minutes leaves room for a slower Windows runner.
@@ -113,7 +138,8 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: lts/*
+          node-version: ${{ matrix.node-version }}
+          node-version-file: ${{ matrix.node-version-file }}
           cache: npm
       - run: npm ci
       - run: npm run build
@@ -123,12 +149,22 @@ jobs:
 
   # Hosts on a Mac build and deploy from their own computer too (START-HERE.md, step 8B), where temporary
   # folders sit under /private/var and Git may be Apple's own. This runs the kit's own two repositories on macOS
-  # before each release, on the newest LTS Node, as the Windows job does. A family's private copy skips it,
-  # because GitHub counts macOS minutes ten times against a private repository's free allowance.
+  # before each release, on the newest LTS Node and on the version in .node-version, the two START-HERE names.
+  # A family's private copy skips it, because GitHub counts macOS minutes ten times against a private
+  # repository's free allowance.
   macos:
     if: >-
       ${{ github.repository == 'Silton-Strategies/brit-mitzvah-website' ||
       github.repository == 'Silton-Strategies/wedding-website' }}
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macos
+            node-version: lts/*
+          - name: macos-node-version
+            node-version-file: .node-version
     runs-on: macos-latest
     # npm test builds all 9 made-up host copies here, as on Linux, on a runner with fewer cores, so this has
     # the Windows job's room.
@@ -139,7 +175,8 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: lts/*
+          node-version: ${{ matrix.node-version }}
+          node-version-file: ${{ matrix.node-version-file }}
           cache: npm
       - run: npm ci
       - run: npm run build

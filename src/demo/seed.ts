@@ -14,12 +14,12 @@ import { CONTACT_KEY } from '../lib/contact';
 /**
  * Demo mode prints its passwords on the door for anyone, so it runs only on the kit's own sample. On a copy
  * that holds the hosts' own event, anyone who found the demo's address could read the real names, dates,
- * places, pages and photos. The same signs of the sample as scripts/build-preview.mjs looks for: the line
- * "sample: true" and the sample's made-up places.
+ * places, pages and photos. It runs only where event.config.ts is still the sample exactly, with the line
+ * "sample: true" and the sample's own names, events, dates and places (holdsSample).
  */
 export function demoRefusal(c: { sample?: boolean } = config): SiteSetupError | null {
   if (holdsSample(c)) return null;
-  return new SiteSetupError('DEMO_MODE is "true", but event.config.ts holds your own event: the line "sample: true" or the sample\'s made-up places are gone. Demo mode prints its passwords on the door for anyone, so it runs only on the kit\'s untouched sample. Set DEMO_MODE to "false" to try your own site.',
+  return new SiteSetupError('DEMO_MODE is "true", but event.config.ts holds your own event: the line "sample: true" is gone, or the names, events, dates or places differ from the kit\'s sample. Demo mode prints its passwords on the door for anyone, so it runs only on the kit\'s untouched sample. Set DEMO_MODE to "false" to try your own site.',
     'This demo holds a real event, so it stopped before showing anything.');
 }
 

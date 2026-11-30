@@ -44,3 +44,28 @@ test('an event at a home with its address typed here is pointed out, and a venue
     assert.ok(!configWarnings({ events: [e] }).some((w) => /looks like it's at a home/.test(w)), e.place);
   }
 });
+
+// An end time typed as 09:00 for 21:00 reads as the next morning, and guests' calendars hold the evening overnight.
+test('an event that runs longer than about half a day is pointed out, and an ordinary evening or a late party is not', () => {
+  const [typo] = configWarnings({ events: [event({ time: '18:30', endTime: '09:00' })] });
+  assert.equal(typo, 'event.config.ts: the event "dinner" starts at 18:30 and ends at 09:00 the next day, so guests\' calendars show it lasting 14 hours 30 minutes. If that\'s a mistake, check the endTime, which uses a 24-hour clock, like 21:00 for 9 PM. If the event really runs that long, you can leave it.');
+  assert.match(configWarnings({ events: [event({ time: '8:00', endTime: '22:00' })] }).join('\n'), /starts at 8:00 and ends at 22:00, so guests' calendars show it lasting 14 hours\./);
+  for (const [time, endTime] of [['18:30', '21:00'], ['20:00', '01:00'], ['9:00', '21:00'], ['18:30', undefined]]) {
+    assert.deepEqual(configWarnings({ events: [event({ time, endTime })] }), [], `${time} to ${endTime}`);
+  }
+});
+
+test('a home address typed into a home event\'s note is pointed out, and an ordinary note is not', () => {
+  const note = 'Come by 14 Laurel Lane any time after six. Park on the street.';
+  for (const e of [event({ place: 'At our home', privateAddress: true, note }), event({ place: 'Our apartment', note: 'We\'re at 220B Baker Street, the blue door.' })]) {
+    const said = configWarnings({ events: [e] }).join('\n');
+    assert.match(said, /the note for the event "dinner" looks like it holds a street address\. The note is in your code on GitHub, and every household that can see the event reads it/, e.note);
+    assert.doesNotMatch(said, /Laurel Lane|Baker Street/);
+  }
+  assert.match(configWarnings({ events: [event({ place: 'At our home', note })] }).join('\n'), /Take the address out of the note, add privateAddress: true to the event and type/);
+  assert.doesNotMatch(configWarnings({ events: [event({ place: 'At our home', privateAddress: true, note })] }).join('\n'), /add privateAddress: true/);
+  const ordinary = ['Please arrive 15 minutes early to find a seat.', 'A relaxed dinner for 12 Friends and family.', 'Dinner at 7, dancing until late. Cocktail attire.', 'Parking is on 5th Street behind the house.', 'Bring 2 chairs if you can.'];
+  for (const n of ordinary) assert.deepEqual(configWarnings({ events: [event({ place: 'At our home', privateAddress: true, note: n })] }), [], n);
+  // A venue's address in its note is its own business, and guests need it.
+  assert.deepEqual(configWarnings({ events: [event({ place: 'The Quillmere Boathouse', note })] }), []);
+});

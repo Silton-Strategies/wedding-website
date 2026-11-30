@@ -134,6 +134,9 @@ test('the lost-link page tells a shared-password guest they’re already signed 
   else assert.doesNotMatch(out, /guest password/);
 });
 
+// A label may sit in a <bdi>, which keeps a name in another script from pulling the punctuation after it.
+const bdi = (words) => `(?:<bdi[^>]*>)?${words}(?:</bdi>)?`;
+
 test('a question with hidden words after its label is read out as one phrase, without a space before its comma or question mark', async () => {
   await site();
   const [e] = siteConfig.events;
@@ -143,9 +146,9 @@ test('a question with hidden words after its label is read out as one phrase, wi
     row('H2', 'H2-1', '', '', '', '', 0, 3, '', ...all),
   ].join('\n'), 'https://x.test');
   const named = (await render('rsvp', { path: '/rsvp/', session: household('H1') })).html;
-  assert.match(named, new RegExp(`<span aria-hidden="true"[^>]*>Pat Tester</span><span class="visually-hidden[^"]*"[^>]*>Pat Tester, ${literal(asHtml(e.title))}</span>`));
+  assert.match(named, new RegExp(`<span aria-hidden="true"[^>]*>${bdi('Pat Tester')}</span><span class="visually-hidden[^"]*"[^>]*>${bdi('Pat Tester')}, ${literal(asHtml(e.title))}</span>`));
   const counted = (await render('rsvp', { path: '/rsvp/', session: household('H2') })).html;
-  assert.match(counted, new RegExp(`<span aria-hidden="true"[^>]*>How many of you are coming\\?</span><span class="visually-hidden[^"]*"[^>]*>How many of you are coming to ${literal(asHtml(theEvent(e.title)))}\\?</span>`));
+  assert.match(counted, new RegExp(`<span aria-hidden="true"[^>]*>${bdi('How many of you are coming\\?')}</span><span class="visually-hidden[^"]*"[^>]*>(?:<bdi[^>]*>)?How many of you are coming(?:</bdi>)? to ${literal(asHtml(theEvent(e.title)))}\\?</span>`));
 });
 
 test('the reminder above Send counts the questions still open, and calls a number over its limit what it is', async () => {

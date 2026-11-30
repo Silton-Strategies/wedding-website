@@ -64,7 +64,7 @@ const changed = household?.changed_at ? new Date(`${household.changed_at}Z`).toL
     <div class="container">
       <Frame variant="border" size="lg" class="hero-frame">
         <div class="center hero">
-          {household && <p class="label">{greeting ? `Welcome, ${greeting}` : 'Welcome'}</p>}
+          {household && <p class="label">{greeting ? <>Welcome, <bdi>{greeting}</bdi></> : 'Welcome'}</p>}
           {site.hero.before && <p class="intro">{site.hero.before}</p>}
           <h1 class="name">{site.hero.name}</h1>
           {site.hero.hebrewName && <p class="intro"><span class="hebrew" lang="he" dir="rtl">{site.hero.hebrewName}</span></p>}

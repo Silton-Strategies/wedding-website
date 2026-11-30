@@ -1,5 +1,5 @@
 // Guards for Erase and a guest who replied with the shared password more than once. A newer reply from the
-// same sign-in under a similar name, with only a short phone number, is the one the Replies page counts, so
+// same sign-in under the same name shortened, with only a short phone number, is the one the Replies page counts, so
 // Erase offers it with the older one that has the household's email. Fails if Erase leaves the counted one.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -23,7 +23,7 @@ test('Erase offers a newer reply that counts in place of one with the householdâ
     assert.equal((await saveOpenReply(f, true, 'one-sign-in')).created, true);
   };
   await send({ name: 'Zebulon Example', email: 'zeb@example.com' });
-  await send({ name: 'Zebulon X', phone: '555-0142' });
+  await send({ name: 'Zeb Example', phone: '555-0142' });
   await send({ name: 'Someone Else', email: 'else@example.com' });
-  assert.deepEqual((await openRepliesOf('H1')).map((o) => o.name), ['Zebulon Example', 'Zebulon X']);
+  assert.deepEqual((await openRepliesOf('H1')).map((o) => o.name), ['Zebulon Example', 'Zeb Example']);
 });

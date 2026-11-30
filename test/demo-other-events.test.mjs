@@ -5,8 +5,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fakeD1 } from './support/d1.mjs';
-import { sampleConfig } from './support/sample-shape.mjs';
-import { SAMPLE_WORDS } from '../scripts/sample-check.mjs';
+import { pathToFileURL } from 'node:url';
+import { kitVariants, kitWorkspace, sampleConfig, variantsDir } from './support/sample-shape.mjs';
+import { holdsSample, SAMPLE_EVENTS, SAMPLE_WORDS } from '../scripts/sample-check.mjs';
 
 const { ensureSchema, getSetting, db } = await import('../src/lib/db.ts');
 const { seedDemo } = await import('../src/demo/seed.ts');
@@ -38,16 +39,40 @@ test('a demo whose made-up guests can’t be added says so and isn’t marked as
 test('demo mode runs only on the kit’s own sample, never on a copy that holds a real event', async () => {
   const { demoRefusal } = await import('../src/demo/seed.ts');
   const { default: config } = await import('../event.config.ts');
-  // A host's own copy holds no sample to run, so the sample's two signs are added to its own event.
-  const sample = { ...config, sample: true, placeLine: `${config.placeLine ?? ''} ${SAMPLE_WORDS[0]}` };
-  assert.equal(demoRefusal(sample), null, 'the sample itself runs as a demo');
   assert.equal(demoRefusal() === null, sampleConfig, 'the site asks about its own event.config.ts');
-  const own = JSON.parse(JSON.stringify(sample).replace(new RegExp(SAMPLE_WORDS.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'gi'), 'Elm Town'));
-  for (const c of [{ ...sample, sample: undefined }, own]) {
-    const no = demoRefusal(c);
-    assert.equal(no?.name, 'SiteSetupError');
-    assert.match(no.shown, /This demo holds a real event, so it stopped before showing anything\./);
+  // Each kit's sample, as its event.config.ts has it, so this runs in a host's copy too.
+  for (const s of SAMPLE_EVENTS) {
+    const sample = { ...config, sample: true, hero: { ...config.hero, name: s.hero }, placeLine: s.placeLine, events: s.events.map(([slug, title, date, place]) => ({ slug, title, date, place })) };
+    assert.equal(demoRefusal(sample), null, `the ${s.hero} sample itself runs as a demo`);
+    const own = (change) => {
+      const c = structuredClone(sample);
+      change(c);
+      return c;
+    };
+    // A host who kept the sample's line and its town but put in some of their own event.
+    const real = [
+      own((c) => delete c.sample),
+      own((c) => (c.hero.name = 'Riley Lakeside')),
+      own((c) => (c.events[0].title = 'Welcome Supper')),
+      own((c) => (c.events[0].date = '2027-06-12')),
+      own((c) => (c.events.at(-1).place = 'Lakeside Park')),
+      own((c) => c.events.push({ slug: 'lakeside-coffee', title: 'Lakeside Coffee', date: '2027-06-13', place: 'Lakeside Cafe' })),
+      own((c) => c.events.pop()),
+      JSON.parse(JSON.stringify(sample).replace(new RegExp(SAMPLE_WORDS.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'gi'), 'Elm Town')),
+    ];
+    for (const c of real) {
+      const no = demoRefusal(c);
+      assert.equal(no?.name, 'SiteSetupError', JSON.stringify(c.events));
+      assert.match(no.shown, /This demo holds a real event, so it stopped before showing anything\./);
+    }
   }
   // The site asks before it touches the database.
   assert.match(readFileSync(new URL('../src/lib/db.ts', import.meta.url), 'utf8'), /m\.demoRefusal\(\); if \(no\) throw no; \}\) : Promise\.resolve\(\);\n    p = demo\.then\(alreadySetUp\)/);
+});
+
+test('every kit\'s own sample counts as the untouched sample, so its demo and previews still run', { skip: !kitWorkspace && 'only the kit\'s own workspace holds both samples' }, async () => {
+  for (const kit of kitVariants) {
+    const { default: c } = await import(pathToFileURL(`${variantsDir}${kit}/event.config.ts`).href);
+    assert.equal(holdsSample(c), true, `${kit}: update SAMPLE_EVENTS in scripts/sample-check.mjs to match its event.config.ts`);
+  }
 });

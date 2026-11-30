@@ -16,6 +16,31 @@ export const TESTS_PASSED = '.tests-passed';
 export const BUILD_PASSED = '.build-passed';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+
+/**
+ * The tests behind the docs' promise that a change that breaks the site stops before it goes live: guests can
+ * sign in, the built site works, nothing private is published and the deploy checks hold. `npm test` runs
+ * whatever is in test/, so with the folder gone or emptied it passes with nothing checked, and every way of
+ * publishing would then go live untested.
+ */
+export const KIT_TESTS = ['integrity.test.mjs', 'auth.test.mjs', 'sign-in.test.mjs', 'built-worker.test.mjs', 'check-private.test.mjs', 'check-config.test.mjs', 'deploy-gate.test.mjs', 'build-tests-gate.test.mjs'];
+
+/** Why the kit's tests can't have run in the site folder at `dir`, or undefined when they're all there. */
+export function missingTests(dir) {
+  const folder = join(dir, 'test');
+  // A file emptied by hand still runs as a test file, with no test in it.
+  const holdsTests = (f) => {
+    try {
+      return /\btest\(/.test(readFileSync(join(folder, f), 'utf8'));
+    } catch {
+      return false;
+    }
+  };
+  const gone = existsSync(folder) ? KIT_TESTS.filter((f) => !holdsTests(f)) : KIT_TESTS;
+  if (!gone.length) return undefined;
+  const what = existsSync(folder) ? `these files in the test folder are missing or empty: ${gone.map((f) => `test/${f}`).join(', ')}` : 'the test folder is missing';
+  return `The kit's tests didn't run, because ${what}. They check that guests can sign in and that nothing private goes live, and every publish runs them, so nothing was marked as tested and nothing can be published. Put the test folder back as the kit has it, at the same version as the rest of your copy, then run npm test again. The site itself never reads that folder, but every publish needs it, so keep it whenever you tidy up your copy.`;
+}
 // Node runs a script from its real place on disk, so in a folder reached through a link (like macOS's /var,
 // which is /private/var) this file's own address differs from the path it was started with. Both are
 // compared as real paths, or the script would quietly do nothing when run from such a folder.
@@ -31,6 +56,13 @@ const startedHere = () => {
 if (startedHere() && process.env.npm_lifecycle_event !== 'test') {
   console.error('scripts/record-tests.mjs only runs as the last step of npm test, after every test has passed. Run npm test instead.');
   process.exit(1);
+}
+if (startedHere()) {
+  const missing = missingTests(root);
+  if (missing) {
+    console.error(missing);
+    process.exit(1);
+  }
 }
 if (startedHere() && existsSync(join(root, 'dist'))) {
   writeFileSync(join(root, 'dist', TESTS_PASSED), `${buildSource(root) ?? 'no-git'}\n`);

@@ -213,7 +213,7 @@ test('a guest someone brings counts only where that person said yes, and a house
   assert.equal(second.no, 2);
   const firstCsv = await (await exportCsv({ params: { kind: slugs[0] } })).text();
   assert.equal(firstCsv.match(/one nut allergy/g).length, 1);
-  assert.match(firstCsv.split('\r\n')[0], /household_accommodations \(once per household\)/);
+  assert.match(firstCsv.split('\r\n')[0], /household_dietary_or_access_needs \(once per household\)/);
   const secondCsv = await (await exportCsv({ params: { kind: slugs[1] } })).text();
   assert.doesNotMatch(secondCsv, /Jo/);
 });

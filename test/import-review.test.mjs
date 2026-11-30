@@ -75,7 +75,7 @@ test('a household whose note writer left is asked again, and the preview shows t
   assert.deepEqual(await one("SELECT note, access_note, changed_by_id, needs_reconfirm FROM households WHERE id = 'H1'"),
     { note: null, access_note: null, changed_by_id: null, needs_reconfirm: 1 });
   const replies = text((await render('admin/index')).html);
-  assert.match(replies, /asked again for its note and accommodations/);
+  assert.match(replies, /asked again for its note and dietary or access needs/);
 });
 
 test('a household with nothing written is not asked again when its answerer leaves', async () => {

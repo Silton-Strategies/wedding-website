@@ -26,9 +26,24 @@ const walk = (dir, fn) => {
 // 1. Only fonts, styles, scripts and drawn ornaments may be plain files. A photo, PDF or page
 // dropped into public/ belongs in content/ instead, where it sits behind the sign-in.
 // A drawing with words in it, like a monogram or a drawn invitation, can show names, a date or a place to
-// strangers, so its words must be drawn as shapes or the drawing kept behind the sign-in.
-const svgWords = /<(?:[\w-]+:)?(?:text|tspan|textPath)[\s>/]/i;
-const wordsInDrawing = (p) => `${p} has words written in it as text, and anyone can open the files in public/ without signing in, so strangers could read them. If it's a picture for guests, move it to content/photos/. If it's an ornament whose words aren't private, turn the words into shapes in your drawing app (often called Convert to outlines or Object to path).`;
+// strangers, so its words must be drawn as shapes or the drawing kept behind the sign-in. Words hide in more
+// than the drawn text: a title or description, HTML inside the drawing, a note between <!-- and -->, and what
+// a drawing app saves about the file, like its name and who made it. A drawing exported from an app like
+// Canva or Illustrator can also carry the photo it was made from, with that photo's location and date, which
+// the photo check in step 4 never sees.
+const svgWords = /<(?:[\w-]+:)?(?:text|tspan|textPath|title|desc|foreignObject)[\s>/]/i;
+const svgPicture = /<(?:[\w-]+:)?(?:image|feImage)[\s>/]|(?<![\w-])data:/i;
+// An element or a setting named with a prefix, like inkscape:label or sodipodi:docname, belongs to a drawing
+// app. SVG's own prefixes for links, language and the names themselves draw nothing that holds words.
+const svgAppNotes = /<(?:[\w-]+:)?metadata[\s>/]|<!--|<(?!svg:)[\w-]+:[\w-]+[\s>/]|\s(?!(?:xmlns|xlink|xml):)[\w-]+:[\w-]+\s*=/i;
+const openToAll = 'anyone can open the files in public/ without signing in';
+const forGuests = 'If it\'s a picture for guests, move it to content/photos/.';
+/** What a drawing in public/ holds that strangers could read, one message each, or none. */
+const drawingProblems = (p, text) => [
+  svgWords.test(text) && `${p} has words written in it as text, and ${openToAll}, so strangers could read them. ${forGuests} If it's an ornament whose words aren't private, turn the words into shapes in your drawing app (often called Convert to outlines or Object to path), and leave out any title or description.`,
+  svgPicture.test(text) && `${p} has a picture or a file saved inside it, and ${openToAll}. A photo carries hidden details, like where and when it was taken. ${forGuests} If it's an ornament, export it again from your drawing app as shapes alone, with no photo or picture in it.`,
+  svgAppNotes.test(text) && `${p} holds notes that your drawing app saved in it, like the file's name, who made it or comments, and ${openToAll}, so strangers could read them. ${forGuests} If it's an ornament, save it again as a plain SVG (in Inkscape, Save As and pick Plain SVG or Optimized SVG, or in Illustrator, Export As and pick SVG with Minify on), or run it through an SVG optimizer like SVGOMG.`,
+].filter(Boolean);
 walk('dist/client', (found, name) => {
   // Every message names the file the same way on Windows, macOS and Linux.
   const p = found.split(sep).join('/');
@@ -39,7 +54,7 @@ walk('dist/client', (found, name) => {
   // A drawing can carry a script, which would run on the site.
   if (/<script|on\w+\s*=|javascript:/i.test(drawing)) problems.push(`${p} has a script inside. Remove it.`);
   // A drawing copied from public/ is named once, by its own file there (step 3).
-  if (svgWords.test(drawing) && !existsSync(join('public', ...p.split('/').slice(2)))) problems.push(wordsInDrawing(p));
+  if (!existsSync(join('public', ...p.split('/').slice(2)))) problems.push(...drawingProblems(p, drawing));
 });
 
 // The files in the repository. GitHub's Upload files button ignores .gitignore, so a guest list
@@ -74,6 +89,10 @@ const takeOut = (f) => (inGit.has(f) ? 'Delete it from the repository.' : `Move 
 const SPREADSHEET = /\.(csv|tsv|xls|xlsx|xlsm|xlsb|xlt|xltx|xltm|numbers|ods|ots|fods)$/i;
 const DOCUMENT = /\.(pdf|doc|docx|docm|dot|dotx|dotm|pages|odt|ott|fodt|rtf|ppt|pptx|pptm|pps|ppsx|pot|potx|key|odp|fodp|zip|7z|rar|gz|tgz|tar|bz2|xz)$/i;
 const MAIL = /\.(msg|eml|mbox|vcf)$/i;
+// A copy of the site's database, like one made with wrangler d1 export, holds every guest's name and reply and
+// the key that signs their personal links.
+const DATABASE = /\.(sql|sqlite3?|db|db3|db-journal|db-wal|db-shm|sqlite-journal|sqlite-wal|sqlite-shm)$/i;
+const databaseCopy = (f) => `is a copy of a database, like one made with wrangler d1 export, which holds your guests' names, their replies and the key that signs their personal links. ${takeOut(f)} Keep a copy like this as safe as the site's passwords, outside the repository (guides/09-privacy-and-after.md).${history(f)}`;
 // Files stopped here aren't read again below, so each gets one message.
 const stopped = new Set();
 const stop = (f, why) => {
@@ -96,7 +115,11 @@ for (const f of files) {
   if (SPREADSHEET.test(f) && f !== 'src/demo/guests.csv') stop(f, `looks like a spreadsheet, and the repository should never hold one. ${takeOut(f).replace(/\.$/, '')}, then import your guest list on the site's admin page instead (guides/02-guest-list.md).${history(f)}`);
   else if (DOCUMENT.test(f) && !f.startsWith('public/')) stop(f, `is a document or a zip file, which the privacy check can't read inside and the site never shows to guests. ${takeOut(f)} If it holds your guest list, import the list on the site's admin page instead (guides/02-guest-list.md). If guests should read it, put its words on a page in content/pages (guides/07-pages.md).${history(f)}`);
   else if (MAIL.test(f) && !f.startsWith('public/')) stop(f, `is a saved email or contact card, which holds people's addresses and phone numbers and which the site never shows to guests. ${takeOut(f)}${history(f)}`);
+  else if (DATABASE.test(f) && !f.startsWith('public/')) stop(f, databaseCopy(f));
 }
+// A database copied out as text, saved under another name like backup.txt, starts its lines the way a
+// database writes them, with no indent, which the site's own code never does.
+const sqlDump = (text) => /^CREATE TABLE\b/im.test(text) && /^INSERT INTO\b/im.test(text);
 
 // 3. Plain files and the code should never hold a guest's email or phone number. The made-up demo guests
 // and the docs use example.com addresses and phone numbers set aside for examples: 555-0100 to 555-0199,
@@ -155,12 +178,12 @@ const example = (m) => {
 };
 // A meeting ID, a booking's confirmation number or a door code can have as many digits as a phone number.
 // Written just after what it is, like "Zoom meeting ID: 912 345 6789" or "Booking code: 912 345 6789", it is
-// one of those and no guest's number. A word like code or ID alone says less, as in "Gate code: 212-xxx-xxxx
+// one of those and no guest's number. A word like code, ID or confirmation alone says less, as in "Gate code: 212-xxx-xxxx
 // (Dana's cell)", so a number after it passes only when its digits are written together, the way a code is
 // typed and a phone number rarely is. An area code is part of a phone number, so it doesn't count.
 const LABEL_END = String.raw`\s*(?:#|no\.?|number)?\s*(?:is\s+)?[:#]?\s*$`;
-const namedLabel = new RegExp(String.raw`(?:\bmeeting\s+(?:id|number)|\bpasscode|\bconfirmation(?:\s+(?:number|no\.?|code))?|\b(?:booking|reservation)\s+(?:code|id|number|no\.?|reference))${LABEL_END}`, 'i');
-const bareLabel = new RegExp(String.raw`(?:(?<!\barea\s)\bcode|\bid)${LABEL_END}`, 'i');
+const namedLabel = new RegExp(String.raw`(?:\bmeeting\s+(?:id|number)|\bpasscode|\bconfirmation\s*(?:#|number\b|no\b\.?|code\b)|\b(?:booking|reservation)\s+(?:code|id|number|no\.?|reference))${LABEL_END}`, 'i');
+const bareLabel = new RegExp(String.raw`(?:(?<!\barea\s)\bcode|\bid|\bconfirmation)${LABEL_END}`, 'i');
 const labeled = (before, m) => namedLabel.test(before) || (bareLabel.test(before) && /^\d+$/.test(m));
 /**
  * A line as the check reads it. Wide letters and digits, like ０３０ or ＠, and the wide marks typed with
@@ -223,7 +246,11 @@ for (const f of files) {
     if (!f.startsWith('public/')) problems.push(`${f} isn't plain text, a picture or a font, so the privacy check can't read it to see whether a guest's details are inside. ${takeOut(f)} If it holds your guest list, import the list on the site's admin page instead (guides/02-guest-list.md). If it's a picture, save it as a PNG, JPEG, WebP, AVIF or GIF file.`);
     continue;
   }
-  if (f.startsWith('public/') && /\.svg$/i.test(f) && svgWords.test(text)) problems.push(wordsInDrawing(f));
+  if (sqlDump(text)) {
+    problems.push(`${f} ${databaseCopy(f)}`);
+    continue;
+  }
+  if (f.startsWith('public/') && /\.svg$/i.test(f)) problems.push(...drawingProblems(f, text));
   text.split(/\r?\n/).map(plainLine).forEach((line, i) => {
     if ((line.match(email) ?? []).some((m) => !noReply.test(m))) problems.push(`${f}, line ${i + 1}, has an email address. Remove it, or use one at example.com.`);
     if (phoneMatches(line).some((m) => !example(m[0]) && /[1-9]/.test(m[0]) && !labeled(line.slice(0, m.index), m[0]))) problems.push(`${f}, line ${i + 1}, has what looks like a phone number. If it's a guest's, remove it. If it's a place guests may call, like a hotel, link to the place's own website instead, where guests find its number. If it's another kind of number, like a meeting ID or a confirmation number, write what it is just before it, like Meeting ID: or Confirmation number, and the check lets it pass. After a word like code or ID alone, write the digits together with no spaces or marks between them.`);

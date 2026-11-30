@@ -65,6 +65,7 @@ const TERMS = {
   wedding: [
     { word: /\bwedding party\b/i, means: /wedding party(?:, the|\n\nThese are the) friends and family/i },
     { word: /\bgarden formal\b/i, means: /garden formal, which means/i },
+    { word: /\brehearsal dinner\b/i, means: /rehearsal dinner\b[\s\S]*\bdinner the night before\b/i },
   ],
 };
 

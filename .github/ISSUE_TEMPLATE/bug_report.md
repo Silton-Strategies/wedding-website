@@ -9,6 +9,10 @@ Before you write: if this repository is public, anyone on the internet can
 read this page. The kit's own repositories are public. In a family's private
 copy, only the people with access can read it.
 
+In your own copy, an issue reaches only the people with access to it,
+never the kit's maintainers. For a problem with the kit itself, open an
+issue on the kit's own GitHub page instead.
+
 Never paste real guest names, emails, phone numbers, home addresses,
 personal links or passwords here. Not in the text, a screenshot or a log.
 Use made-up examples, like Sam Rivera, sam@example.com and 555-0123.

@@ -28,13 +28,41 @@ const port = Number(process.env.PORT) || await new Promise((done, fail) => {
 const base = `http://localhost:${port}`;
 const root = fileURLToPath(new URL('..', import.meta.url));
 
-// Everything but what the hosts made by running the site here: installed packages, builds, the local
-// database and the passwords file.
-const skip = /^(node_modules|dist|\.astro|\.wrangler|\.git|\.dev\.vars.*|\.env.*)$/;
+// Only what the local test server reads. A host may keep files of their own in this folder that the
+// repository leaves out, like a guest spreadsheet or a saved list of personal links, and those stay out of the
+// system's temporary folder, where a run stopped partway could leave them.
+const SITE_FILES = ['astro.config.mjs', 'event.config.ts', 'package.json', 'wrangler.jsonc', 'tsconfig.json', 'content', 'src', 'public', 'scripts'];
+// The same kinds of files inside the site's own folders, which the site never shows to guests.
+const personal = /\.(csv|tsv|xlsx?|xls[mbt]|xlt[xm]?|numbers|ods|ots|fods|pdf|docx?|pages|rtf|sql|sqlite3?|db|vcf|eml|msg|mbox|zip)$/i;
+const keep = (src) => {
+  const path = relative(root, src).split(sep).join('/');
+  return path === '' || path === 'src/demo/guests.csv' || !personal.test(path);
+};
 // By its real path, since on Windows the system's temporary folder is often given in its short form, like
 // C:\Users\RUNNER~1, which the test server refuses to serve files from.
 const copy = tempFolder('check-dev-');
-cpSync(root, copy, { recursive: true, filter: (src) => !skip.test(relative(root, src).split(sep)[0]) });
+let cleaned = false;
+let child;
+/** Stops the test server and deletes the copy, once, however the run ends. */
+const cleanUp = () => {
+  if (cleaned) return;
+  cleaned = true;
+  if (child?.exitCode === null) child.kill();
+  try {
+    rmSync(copy, { recursive: true, force: true });
+  } catch {
+    // A temporary folder, which the system clears in time.
+  }
+};
+process.once('exit', cleanUp);
+// Ctrl+C, a closed terminal or a stopped job ends the run before its own cleanup below.
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+  process.once(signal, () => {
+    cleanUp();
+    process.exit(signal === 'SIGINT' ? 130 : 143);
+  });
+}
+for (const f of SITE_FILES) if (existsSync(join(root, f))) cpSync(join(root, f), join(copy, f), { recursive: true, filter: keep });
 // A junction, which Windows lets anyone make. Other systems ignore the type.
 symlinkSync(join(root, 'node_modules'), join(copy, 'node_modules'), 'junction');
 // Made up for this run and never printed. The admin password needs 16 characters or more.
@@ -45,7 +73,7 @@ writeFileSync(join(copy, '.dev.vars'), `GUEST_PASSWORD="${guestPassword}"\nADMIN
 // without a shell. --ignore-lock keeps it in the foreground and apart from any local test server the hosts
 // already have running in this folder, so stopping this one leaves theirs alone.
 const astro = [join(root, 'node_modules/astro/bin/astro.mjs'), 'dev', '--port', String(port), '--ignore-lock'];
-const child = spawn(process.execPath, astro, { cwd: copy, stdio: ['ignore', 'pipe', 'pipe'] });
+child = spawn(process.execPath, astro, { cwd: copy, stdio: ['ignore', 'pipe', 'pipe'] });
 let log = '';
 child.stdout.on('data', (d) => (log += d));
 child.stderr.on('data', (d) => (log += d));
@@ -101,11 +129,7 @@ try {
     child.kill();
     await new Promise((r) => { child.once('exit', r); setTimeout(r, 5000).unref(); });
   }
-  try {
-    rmSync(copy, { recursive: true, force: true });
-  } catch {
-    // A temporary folder, which the system clears in time.
-  }
+  cleanUp();
 }
 
 if (failed) {

@@ -87,7 +87,7 @@ if (form && isDemo() && action !== 'preview') {
       if (result.refused === 'applied') {
         message = unshownCheck.length
           ? 'This import was already applied, so nothing changed this time. It stopped before its page showed the personal links it saved. Use New links for the import that didn’t finish, below.'
-          : 'This import was already applied, so nothing changed this time. A refresh or a second press of Apply sends it again. The personal links it made showed once, on the page that came after the first Apply. If you didn’t save them, use New link beside each of those households below.';
+          : 'This import was already applied, so nothing changed this time. A refresh or a second press of Apply sends it again. The personal links it made showed once, on the page that came after the first Apply. If you didn’t save them, use New links for households that haven’t opened theirs, under Lost the links file? below, to make new ones for all of those households at once. It also replaces any earlier link that hasn’t been opened yet, and shows you which households first.';
         result = null;
       } else if (result.refused === 'changed') {
         message = 'The guest list changed since your preview. Check again.';
@@ -143,7 +143,7 @@ if (form && isDemo() && action !== 'preview') {
           : 'That’s the last person named in the household, so erase the whole household instead, with Erase beside it.';
       } else {
         const e = r.erased;
-        message = `Erased ${e.name} for good${e.guest ? '' : `, with ${e.guests ? `${e.guests === 1 ? 'the guest' : `the ${e.guests} guests`} they named and ` : ''}every answer they gave`}.${e.noteCleared ? ` They wrote ${e.household}’s note and accommodations, so those were erased too, and the household is asked to finish its reply again.` : ''} ${e.guest ? 'They no longer count.' : `${e.household} stays on the guest list. Its email and phone stay too, so if they were this person’s, change them in your sheet and import it again.`} If they’re still in your sheet, take them out, or the next import adds them again.`;
+        message = `Erased ${e.name} for good${e.guest ? '' : `, with ${e.guests ? `${e.guests === 1 ? 'the guest' : `the ${e.guests} guests`} they named and ` : ''}every answer they gave`}.${e.noteCleared ? ` They sent the household’s last reply, so the note and dietary or access needs it carried were erased too, even if someone else in the household wrote them first. ${e.household} is asked to finish its reply again.` : ''} ${e.guest ? 'They no longer count.' : `${e.household} stays on the guest list. Its email and phone stay too, so if they were this person’s, change them in your sheet and import it again.`} If they’re still in your sheet, take them out, or the next import adds them again.`;
       }
     }
   } else if (action === 'erase-check' || action === 'erase') {
@@ -259,7 +259,7 @@ const ageLines = (['child', 'adult'] as const).map((to) => {
           {result.restarted.filter((h) => !otherFamily.has(h.id)).map((h) => <li>Household {h.id} ({h.name}) has none of the people it had before, so it starts over as a new household. Its earlier reply, note and personal link are cleared, and it gets a new personal link.</li>)}
           {result.newFamily.map((f) => <li>{f.kept
             ? `Household ${f.id} was ${f.was} and is now ${f.name}. You said it’s the same family, so it keeps its personal link, reply and note.`
-            : `Household ${f.id} was ${f.was} and is now ${f.name}, with none of the same names, so it’s treated as another family. It starts over with a new personal link, and the earlier reply, note and accommodations are cleared, so the new family never sees them. If it’s the same family and you only fixed their names, check the box below and select Check again.`}</li>)}
+            : `Household ${f.id} was ${f.was} and is now ${f.name}, with none of the same names, so it’s treated as another family. It starts over with a new personal link, and the earlier reply, note and dietary or access needs are cleared, so the new family never sees them. If it’s the same family and you only fixed their names, check the box below and select Check again.`}</li>)}
           {result.emptied.map((h) => <li>Household {h.id} ({h.name}) has nobody left on the guest list, so it’s marked uninvited and its personal link stops working.</li>)}
           {result.guestsRemoved.map((g) => <li>{g.name ? `${g.name}, the guest ${g.of} named,` : `The guest ${g.of} said they’re bringing`} is taken off, because {g.of} may now bring {n(g.allowed, 'guest')}.</li>)}
           {result.shrunk.map((h) => <li>Household {h.id} ({h.name}) now has {n(h.to, 'place')}, down from {h.from}.</li>)}
@@ -273,10 +273,10 @@ const ageLines = (['child', 'adult'] as const).map((to) => {
           )}
           {result.lostPeople.map((h) => <li>Household {h.id} ({h.name}) no longer includes {h.who.join(' and ')}. Everyone who had its personal link still has it, so {h.who.length === 1 ? 'they' : 'each of them'} can still open it and change its reply. To stop that, check “New link for {h.name}” below before you apply, and send the new link to the people still in it.</li>)}
           {result.clearedNotes.map((c) => (
-            <li>Household {c.id} ({c.name}): {c.by || 'the person who last answered'} wrote its note and accommodations and is no longer in it, so they’re cleared, and the household is asked to finish its reply again. Copy them now if you still need them.
+            <li>Household {c.id} ({c.name}): {c.by || 'the person who last answered'} sent its last reply and is no longer in it, so the note and dietary or access needs that reply carried are cleared, and the household is asked to finish its reply again. Copy them now if you still need them.
               <dl class="cleared">
                 {c.note && <><dt>Note</dt><dd>{c.note}</dd></>}
-                {c.access && <><dt>Accommodations</dt><dd>{c.access}</dd></>}
+                {c.access && <><dt>Dietary or access needs</dt><dd>{c.access}</dd></>}
               </dl>
             </li>
           ))}
@@ -319,7 +319,7 @@ const ageLines = (['child', 'adult'] as const).map((to) => {
           {result.grown.map((h) => <p class="note">Household {h.id} ({h.name}) now has {n(h.to, 'place')}, up from {h.from}.</p>)}
           {result.recounted.map((r) => <p class="note">{recountLine(r, true)}</p>)}
           {result.lostPeople.map((h) => <p class="note">Household {h.id} ({h.name}) no longer includes {h.who.join(' and ')}. {result!.links.some((l) => l.id === h.id) ? 'It has a new personal link, below.' : 'It kept its personal link, so anyone who had it still does.'}</p>)}
-          {result.clearedNotes.map((c) => <p class="note">Household {c.id} ({c.name}): the note and accommodations {c.by || 'the person who last answered'} wrote were cleared. The household is asked to finish its reply again.</p>)}
+          {result.clearedNotes.map((c) => <p class="note">Household {c.id} ({c.name}): {c.by || 'the person who last answered'} sent its last reply and left, so its note and dietary or access needs were cleared. The household is asked to finish its reply again.</p>)}
           {result.emptied.map((h) => <p class="note">Household {h.id} ({h.name}) had nobody left on the guest list, so it was marked uninvited and its personal link no longer works.</p>)}
           {result.guestsRemoved.map((g) => <p class="note">{g.name ? `${g.name}, the guest ${g.of} named,` : `The guest ${g.of} said they’re bringing`} was taken off.</p>)}
           </>
@@ -330,7 +330,7 @@ const ageLines = (['child', 'adult'] as const).map((to) => {
             <p><b>Save these personal links now.</b> They show only once. Send each household its own personal link from your email or phone.</p>
             <a class="note" download="personal-links.csv" href={csvHref(linksCsv)}>Download the personal links as a CSV</a>
             {linksInline ? (
-              <div class="table-wrap"><table role="table"><thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Household</th><th role="columnheader" scope="col">Email</th><th role="columnheader" scope="col">Phone</th><th role="columnheader" scope="col">Personal link</th></tr></thead>
+              <div class="table-wrap"><table role="table" aria-label="New personal links"><thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Household</th><th role="columnheader" scope="col">Email</th><th role="columnheader" scope="col">Phone</th><th role="columnheader" scope="col">Personal link</th></tr></thead>
                 <tbody role="rowgroup">{madeLinks.map((l) => <tr role="row"><th role="rowheader" scope="row">{l.name}</th><td role="cell" data-label="Email">{l.email}</td><td role="cell" data-label="Phone">{l.phone}</td><td role="cell" data-label="Personal link" class="link-cell">{l.url}</td></tr>)}</tbody></table></div>
             ) : (
               <>
@@ -356,7 +356,7 @@ const ageLines = (['child', 'adult'] as const).map((to) => {
     )}
     {unopened && (
       <div class="panel" id="unopened-result" tabindex="-1">
-        <h2 class="heading">{n(unopened.links.length, 'new personal link')}</h2>
+        <h2 class="heading" id="unopened-title">{n(unopened.links.length, 'new personal link')}</h2>
         {unopened.stopped && <p class="note">Making links stopped partway.{unopened.links.length > 0 && ' The personal links below were saved and work now, so keep them.'} Others may have been saved without showing here, so nobody has them yet. Use New links for the import that didn’t finish, below, so those households get links you can see.</p>}
         {unopened.skipped > 0 && <p class="note">{n(unopened.skipped, 'household')} opened {unopened.skipped === 1 ? 'its link' : 'their links'} or got a new one meanwhile, so {unopened.skipped === 1 ? 'it keeps it' : 'they keep theirs'}.</p>}
         {unopened.links.length > 0 && (
@@ -364,7 +364,7 @@ const ageLines = (['child', 'adult'] as const).map((to) => {
             <p><b>Save these personal links now.</b> They show only once. The old links for these households no longer work.</p>
             <a class="note" download="personal-links.csv" href={csvHref(linksCsv)}>Download the personal links as a CSV</a>
             {linksInline ? (
-              <div class="table-wrap"><table role="table"><thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Household</th><th role="columnheader" scope="col">Email</th><th role="columnheader" scope="col">Phone</th><th role="columnheader" scope="col">Personal link</th></tr></thead>
+              <div class="table-wrap"><table role="table" aria-labelledby="unopened-title"><thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Household</th><th role="columnheader" scope="col">Email</th><th role="columnheader" scope="col">Phone</th><th role="columnheader" scope="col">Personal link</th></tr></thead>
                 <tbody role="rowgroup">{madeLinks.map((l) => <tr role="row"><th role="rowheader" scope="row">{l.name}</th><td role="cell" data-label="Email">{l.email}</td><td role="cell" data-label="Phone">{l.phone}</td><td role="cell" data-label="Personal link" class="link-cell">{l.url}</td></tr>)}</tbody></table></div>
             ) : (
               <>
@@ -399,13 +399,13 @@ const ageLines = (['child', 'adult'] as const).map((to) => {
     {eraseCheck && (
       <div class="panel" id="erase-check" tabindex="-1">
         <h2 class="heading">Erase {eraseCheck.name} for good?</h2>
-        <p>This deletes the household, its people, the guests they named, their answers, its note, accommodations and contact details. It can’t be undone from the site. Use it when a guest asks you to erase their details. Remove is enough when they’re simply not coming.</p>
+        <p>This deletes the household, its people, the guests they named, their answers, its note, dietary or access needs and contact details. It can’t be undone from the site. Use it when a guest asks you to erase their details. Remove is enough when they’re simply not coming.</p>
         <p class="note">Two copies stay after Erase. Cloudflare keeps a history of the database, called Time Travel, for 7 days on the Free plan and 30 days on paid plans. And any list you downloaded still holds the household, so delete or edit those files too.</p>
         <form method="post">
           <input type="hidden" name="action" value="erase" /><input type="hidden" name="id" value={eraseCheck.id} />
           {eraseReplies.length > 0 && (
             <>
-            <label class="check"><input type="checkbox" name="open_replies" value={eraseReplies.map((o) => o.id).join(',')} checked aria-describedby={eraseReplies.length > 1 ? 'erase-reply-names' : undefined} /> Also delete {eraseReplies.length === 1 ? 'the shared-password reply' : `the ${eraseReplies.length} shared-password replies`} with the same email or phone as this household, from {eraseReplies.length === 1 ? eraseReplies[0].name : 'the guests listed below'}. {eraseReplies.length === 1 ? 'It holds' : 'They hold'} a name, contact details and any accommodations given.</label>
+            <label class="check"><input type="checkbox" name="open_replies" value={eraseReplies.map((o) => o.id).join(',')} checked aria-describedby={eraseReplies.length > 1 ? 'erase-reply-names' : undefined} /> Also delete {eraseReplies.length === 1 ? 'the shared-password reply' : `the ${eraseReplies.length} shared-password replies`} with the same email or phone as this household, from {eraseReplies.length === 1 ? eraseReplies[0].name : 'the guests listed below'}. {eraseReplies.length === 1 ? 'It holds' : 'They hold'} a name, contact details and any dietary or access needs given.</label>
             {eraseReplies.length > 1 && <NameList id="erase-reply-names" names={eraseReplies.map((o) => o.name)} />}
             </>
           )}
@@ -428,7 +428,8 @@ const ageLines = (['child', 'adult'] as const).map((to) => {
         <h2 class="heading">Erase {personCheck.name} for good?</h2>
         <p>{personCheck.guest
           ? `This deletes ${personCheck.name}, a guest named in ${personCheck.household}’s reply, and their answers. They no longer count. The rest of the household stays as it is.`
-          : `This deletes ${personCheck.name} and every answer they gave${personCheck.guests.length ? `, with the ${personCheck.guests.length === 1 ? 'guest' : 'guests'} they named (${personCheck.guests.join(', ')})` : ''}. A note or accommodations they wrote for ${personCheck.household} go too. ${personCheck.household} stays on the guest list with everyone else in it, and keeps its personal link, email and phone.`} It can’t be undone from the site. Use it when a guest asks you to erase their details.</p>
+          : `This deletes ${personCheck.name} and every answer they gave${personCheck.guests.length ? `, with the ${personCheck.guests.length === 1 ? 'guest' : 'guests'} they named (${personCheck.guests.join(', ')})` : ''}. If they sent ${personCheck.household}’s last reply, the note and dietary or access needs it carried go too, even if someone else in the household wrote them first, and the household is asked to finish its reply again. ${personCheck.household} stays on the guest list with everyone else in it, and keeps its personal link, email and phone.`} It can’t be undone from the site. Use it when a guest asks you to erase their details.</p>
+        <p class="note">A reply they sent with the shared password isn’t part of the household, so Erase leaves it. Look for their name on the <a href="/admin/">Replies</a> page and select Remove next to it.</p>
         <p class="note">Two copies stay after Erase. Cloudflare keeps a history of the database, called Time Travel, for 7 days on the Free plan and 30 days on paid plans. And any list you downloaded still holds them, so delete or edit those files too. If they’re in your sheet, take them out, or the next import adds them again.</p>
         <form method="post">
           <input type="hidden" name="action" value="erase-person" /><input type="hidden" name="person" value={personCheck.id} />
@@ -480,9 +481,9 @@ const ageLines = (['child', 'adult'] as const).map((to) => {
     </form>
 
     {!showList && <p><a href="/admin/guest-list/">Back to the guest list</a></p>}
-    {showList && <h2 class="heading">Households ({households.length})</h2>}
+    {showList && <h2 class="heading" id="households-title">Households ({households.length})</h2>}
     {showList && <div class="table-wrap">
-      <table role="table">
+      <table role="table" aria-labelledby="households-title">
         <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Household</th><th role="columnheader" scope="col"><span class="visually-hidden">Actions</span></th></tr></thead>
         <tbody role="rowgroup">
           {households.length === 0 && <tr role="row"><td role="cell" colspan="2">Your guest list is empty. Import your sheet above.</td></tr>}

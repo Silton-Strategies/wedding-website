@@ -422,7 +422,8 @@ export function validateConfig(c: any, themes: string[], pages?: { slug: string;
     if (!list.length) { out.push(`content/pages/${p.slug}.md: for: needs at least one event slug, like for: [${slugs[0] ?? 'party'}]. To show the page to everyone, delete the for: line.`); continue; }
     for (const s of list) if (!slugs.includes(s)) out.push(`content/pages/${p.slug}.md: for: names "${s}", which isn't an event slug. The events are: ${slugs.join(', ')}.`);
   }
-  return out;
+  // Two events with one slug are named the same way in every message about them, so each is said once.
+  return [...new Set(out)];
 }
 
 /** The settings event.config.ts may have, at the top and inside each block (src/lib/config.ts explains each). */
@@ -437,6 +438,17 @@ const CONFIG_KEYS: Record<string, string[]> = {
 
 /** A place named as someone's home, like "At our home", "Grandma's house" or "The Lees' apartment". */
 const atHome = /\b(?:home|residence|apartment)\b|(?:\b(?:our|my|their|your)|['’]s?)\s+(?:house|place|flat)\b/i;
+/**
+ * A street address as hosts type one into a sentence, like "Come by 14 Laurel Lane": a house number, one to
+ * three capitalized words and a street word. Lowercase words after a number, like "15 minutes early", aren't one.
+ */
+const streetAddress = /(?<![\p{L}\p{N}])\d{1,6}[A-Za-z]?\s+(?:\p{Lu}[\p{L}'’.-]*\s+){1,3}(?:Street|St|Avenue|Ave|Road|Rd|Lane|Ln|Drive|Dr|Court|Ct|Boulevard|Blvd|Way|Place|Pl|Terrace|Ter|Circle|Cir|Parkway|Pkwy|Highway|Hwy|Trail|Trl|Row|Square|Sq|Close|Crescent|Cres|Grove|Mews)(?![\p{L}\p{N}])/u;
+/** Minutes from the start to the end, with an end at or before the start read as the next day's, as src/lib/calendar.ts reads it. */
+const minutesLong = (time: string, end: string) => {
+  const at = (t: string) => Number(t.split(':')[0]) * 60 + Number(t.split(':')[1]);
+  const m = at(end) - at(time);
+  return m > 0 ? m : m + 24 * 60;
+};
 
 /**
  * Mistakes that don't stop the build but leave a setting doing nothing, or a page open to more guests than
@@ -476,9 +488,23 @@ export function configWarnings(c: any, pages: { slug: string; for?: unknown }[] 
       out.push(`content/pages/${p.slug}.md: for: names ${names}, which ${shown.length === 1 ? 'is' : 'are'} public, so everyone with the shared guest password can read this page, not only the households invited to the other events listed. To keep it to invited households, take ${names} out of the list (guides/07-pages.md).`);
     }
   }
+  // A typo in a 24-hour end time, like 09:00 for 21:00, reads as the next morning, and every guest's calendar
+  // then holds the event overnight.
+  for (const e of events) {
+    if (!realTime(e?.time) || !realTime(e?.endTime)) continue;
+    const long = minutesLong(e.time, e.endTime);
+    if (long <= 12 * 60) continue;
+    const length = `${Math.floor(long / 60)} hours${long % 60 ? ` ${long % 60} minutes` : ''}`;
+    const overnight = e.endTime.padStart(5, '0') < e.time.padStart(5, '0');
+    out.push(`event.config.ts: the event "${e?.slug ?? e?.title ?? '?'}" starts at ${e.time} and ends at ${e.endTime}${overnight ? ' the next day' : ''}, so guests' calendars show it lasting ${length}. If that's a mistake, check the endTime, which uses a 24-hour clock, like 21:00 for 9 PM. If the event really runs that long, you can leave it.`);
+  }
   // A private address is typed on the admin Settings page and kept in the database. One also left here is
   // never shown, but it sits in the repository, where anyone who can read the code sees it.
   for (const e of events) {
+    // The same goes for a home's address typed into the event's note, which every invited household reads.
+    if ((e?.privateAddress === true || atHome.test(String(e?.place ?? ''))) && typeof e?.note === 'string' && streetAddress.test(e.note)) {
+      out.push(`event.config.ts: the note for the event "${e?.slug ?? e?.title ?? '?'}" looks like it holds a street address. The note is in your code on GitHub, and every household that can see the event reads it, so a home's address there isn't private. Take the address out of the note${e?.privateAddress === true ? '' : ', add privateAddress: true to the event'} and type the address in admin Settings, where only invited households see it (guides/06-rsvp-and-events.md). If it isn't anyone's home address, you can leave it.`);
+    }
     const lines = Array.isArray(e?.address) ? e.address : typeof e?.address === 'string' ? [e.address] : [];
     if (e?.privateAddress === true && lines.some((l: unknown) => String(l ?? '').trim())) {
       out.push(`event.config.ts: the event "${e?.slug ?? e?.title ?? '?'}" has privateAddress: true and also an address. The site never shows that address, since a private one is typed on the admin Settings page, but it is still in your code on GitHub. Delete the address lines from that event and type the address in admin Settings instead (guides/06-rsvp-and-events.md).`);

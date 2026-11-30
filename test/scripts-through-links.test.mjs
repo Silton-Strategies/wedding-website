@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { cleanEnv, siteRoot } from './support/site-copy.mjs';
 import { withoutScript } from './support/sample-shape.mjs';
+import { KIT_TESTS } from '../scripts/record-tests.mjs';
 
 const PREVIEW_SCRIPTS = ['build-preview.mjs', 'publish-preview.mjs'];
 
@@ -24,6 +25,8 @@ before(() => {
   for (const f of ['scripts/record-tests.mjs', 'scripts/site-name.mjs', ...previews, 'scripts/sample-check.mjs', 'src/lib/validate.ts']) {
     cpSync(join(siteRoot, f), join(real, f));
   }
+  // npm test leaves its note only beside the kit's own tests.
+  for (const f of KIT_TESTS) cpSync(join(siteRoot, 'test', f), join(real, 'test', f));
   mkdirSync(join(real, 'dist'));
   linked = join(home, 'linked');
   // A junction, which Windows lets anyone make. Other systems ignore the type.

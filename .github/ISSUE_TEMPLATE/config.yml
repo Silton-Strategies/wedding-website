@@ -1,5 +1,11 @@
 blank_issues_enabled: false
 contact_links:
+  - name: A problem with the kit itself (mitzvah kit)
+    url: https://github.com/Silton-Strategies/brit-mitzvah-website/issues
+    about: In your own copy, an issue reaches only the people with access to it. To reach the kit's maintainers, open it on the kit's own page.
+  - name: A problem with the kit itself (wedding kit)
+    url: https://github.com/Silton-Strategies/wedding-website/issues
+    about: In your own copy, an issue reaches only the people with access to it. To reach the kit's maintainers, open it on the kit's own page.
   - name: Report a security problem privately (mitzvah kit)
     url: https://github.com/Silton-Strategies/brit-mitzvah-website/security/policy
     about: Please don't open a public issue for a security problem. Follow the security policy instead.

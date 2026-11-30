@@ -138,8 +138,8 @@ const sinceBrings = sinceCheck ? comesBack(sinceCheck.replies.map((o) => o.id)) 
     <p class="note">Times are {site.timeZone} time. <a href="/admin/export/households.csv">Download all households</a> · <a href="/admin/guest-list/">Import or update the guest list</a></p>
     {/* The phone layout turns these tables into cards with display: block, which drops table meaning in some browsers. The roles keep it. */}
     <div class="table-wrap">
-      <table role="table">
-        <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Household</th><th role="columnheader" scope="col">Personal link opened</th><th role="columnheader" scope="col">Reply</th><th role="columnheader" scope="col">Last change</th><th role="columnheader" scope="col">Accommodations</th><th role="columnheader" scope="col">Note</th><th role="columnheader" scope="col">Email</th><th role="columnheader" scope="col">Phone</th></tr></thead>
+      <table role="table" aria-labelledby="households">
+        <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Household</th><th role="columnheader" scope="col">Personal link opened</th><th role="columnheader" scope="col">Reply</th><th role="columnheader" scope="col">Last change</th><th role="columnheader" scope="col">Dietary or access needs</th><th role="columnheader" scope="col">Note</th><th role="columnheader" scope="col">Email</th><th role="columnheader" scope="col">Phone</th></tr></thead>
         <tbody role="rowgroup">
           {s.households.length === 0 && <tr role="row"><td role="cell" colspan="8">Your guest list is empty. <a href="/admin/guest-list/">Import your sheet on the Guest list page.</a></td></tr>}
           {s.households.length > 0 && rows.length === 0 && <tr role="row"><td role="cell" colspan="8">{filter.show === 'no-reply' ? 'Every household has replied.' : 'No household needs to finish its reply.'} <a href="/admin/#households">Show all households</a></td></tr>}
@@ -151,7 +151,7 @@ const sinceBrings = sinceCheck ? comesBack(sinceCheck.replies.map((o) => o.id)) 
               <td role="cell" data-label="Personal link opened">{h.opened_at ? fmt(h.opened_at) : 'Not yet'}</td>
               {/* One wrapper, so on a phone the answers stay in the value column of the card's grid. */}
               <td role="cell" data-label="Reply"><div>
-                {status}{h.needs_reconfirm ? ', asked again for its note and accommodations' : ''}
+                {status}{h.needs_reconfirm ? ', asked again for its note and dietary or access needs' : ''}
                 {status !== 'No reply' && answers.length > 0 && (
                   <details class="answers">
                     <summary>Who’s coming<span class="visually-hidden"> from {h.name}</span></summary>
@@ -160,7 +160,7 @@ const sinceBrings = sinceCheck ? comesBack(sinceCheck.replies.map((o) => o.id)) 
                 )}
               </div></td>
               <td role="cell" data-label="Last change">{h.changed_at ? `${answererName(h, peopleOf.get(h.id) ?? [])} ${fmt(h.changed_at)}`.trim() : ''}</td>
-              <td role="cell" data-label="Accommodations">{h.access_note}</td>
+              <td role="cell" data-label="Dietary or access needs">{h.access_note}</td>
               <td role="cell" data-label="Note" class="pre">{h.note}</td>
               <td role="cell" data-label="Email">{h.email}</td><td role="cell" data-label="Phone">{h.phone}</td>
             </tr>
@@ -170,17 +170,17 @@ const sinceBrings = sinceCheck ? comesBack(sinceCheck.replies.map((o) => o.id)) 
       </table>
     </div>
 
-    {showOpen && <h2 class="heading">Replies from the shared password</h2>}
+    {showOpen && <h2 class="heading" id="open-replies">Replies from the shared password</h2>}
     {showOpen && <p class="note">{openRsvpEvent ? `For ${theEvent(openRsvpEvent.title)}, from` : 'From'} people who signed in with the shared password. Anyone with the password can reply here, so check names you don’t recognize. If someone replies again with the same email or phone, only the newer reply counts, even when it gives another name. The older one stays here, marked with the name on the reply that replaced it, so you can spot a mix-up or a prank. Times are {site.timeZone} time. <a href="/admin/export/open.csv">Download the shared-password replies</a></p>}
     {s.openElsewhere.map((x) => <p class="note">{n(x.replies, 'reply', 'replies')} here {x.replies === 1 ? 'was' : 'were'} sent for {theEvent(x.title)}, which doesn’t take shared-password replies now, so {x.replies === 1 ? 'it isn’t' : 'they aren’t'} counted{openRsvpEvent ? ` for ${theEvent(openRsvpEvent.title)}` : ''}. The shared-password download says which. If openRsvp moved in event.config.ts by mistake, move it back and {x.replies === 1 ? 'it counts' : 'they count'} again.</p>)}
     {showOpen && <div class="table-wrap">
-      <table role="table">
-        <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Name</th><th role="columnheader" scope="col">Reply</th><th role="columnheader" scope="col">Adults</th><th role="columnheader" scope="col">Children</th><th role="columnheader" scope="col">Accommodations</th><th role="columnheader" scope="col">Contact</th><th role="columnheader" scope="col">Note</th><th role="columnheader" scope="col" class="remove-col"><span class="visually-hidden">Actions</span></th></tr></thead>
+      <table role="table" aria-labelledby="open-replies">
+        <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Name</th><th role="columnheader" scope="col">Reply</th><th role="columnheader" scope="col">Adults</th><th role="columnheader" scope="col">Children</th><th role="columnheader" scope="col">Dietary or access needs</th><th role="columnheader" scope="col">Contact</th><th role="columnheader" scope="col">Note</th><th role="columnheader" scope="col" class="remove-col"><span class="visually-hidden">Actions</span></th></tr></thead>
         <tbody role="rowgroup">
           {s.open.length === 0 && <tr role="row"><td role="cell" colspan="8">No replies yet. They’ll show here as they come in.</td></tr>}
           {s.open.map((o, i) => (
             <tr role="row">
-              <th role="rowheader" scope="row">{o.name}{o.replacedBy && <span class="note"> (replaced by the newer reply from {o.replacedBy.name}, {fmt(o.replacedBy.created_at)})</span>}{o.onList && <span class="note on-list">Same email or phone as {o.onList} on the guest list, so check it isn’t counted twice.</span>}</th><td role="cell" data-label="Reply">{o.attending ? 'Coming' : 'Not coming'}</td><td role="cell" data-label="Adults">{o.adults}</td><td role="cell" data-label="Children">{o.children}</td><td role="cell" data-label="Accommodations">{o.access_note}</td>
+              <th role="rowheader" scope="row">{o.name}{o.replacedBy && <span class="note"> (replaced by the newer reply from {o.replacedBy.name}, {fmt(o.replacedBy.created_at)})</span>}{o.onList && <span class="note on-list">Same email or phone as {o.onList} on the guest list, so check it isn’t counted twice.</span>}{!o.onList && o.offList && <span class="note on-list">Same email or phone as {o.offList}, whom you removed or marked uninvited, so check whether this reply should count.</span>}{o.sharesWith && <span class="note">{o.sharesWith.by === 'browser' ? 'Sent from the same browser as' : `Same ${o.sharesWith.by} as`} the newer reply from {o.sharesWith.reply.name}, {fmt(o.sharesWith.reply.created_at)}, but with another name or email, so both count. If they’re one guest, remove this one.</span>}</th><td role="cell" data-label="Reply">{o.attending ? 'Coming' : 'Not coming'}</td><td role="cell" data-label="Adults">{o.adults}</td><td role="cell" data-label="Children">{o.children}</td><td role="cell" data-label="Dietary or access needs">{o.access_note}</td>
               <td role="cell" data-label="Contact">{o.email}{o.email && o.phone ? ', ' : ''}{o.phone && <span class="phone">{o.phone}</span>}</td><td role="cell" data-label="Note">{o.note}</td>
               <td role="cell" class="remove-col"><form method="post"><input type="hidden" name="action" value="open-remove-check" /><input type="hidden" name="open_id" value={o.id} /><button class="mini" type="submit">Remove<span class="visually-hidden"> {removeLabels[i]}</span></button></form></td>
             </tr>
@@ -242,7 +242,7 @@ const sinceBrings = sinceCheck ? comesBack(sinceCheck.replies.map((o) => o.id)) 
     .table-wrap thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
     .table-wrap table, .table-wrap tbody, .table-wrap tr, .table-wrap td, .table-wrap tbody th { display: block; width: 100%; }
     .table-wrap tr { border: 1px solid color-mix(in srgb, var(--ornament) 60%, transparent); padding: var(--space-2) var(--space-3); margin-bottom: var(--space-3); }
-    /* The name column is wide enough for "Accommodations" and never more than about half the card, so the value still has room and wraps. */
+    /* The name column is wide enough for the longest word in a column name, like "Personal", and never more than about half the card, so the value still has room and wraps. */
     .table-wrap td { border: 0; padding: .25rem 0; display: grid; grid-template-columns: minmax(0, min(8.5rem, 45%)) minmax(0, 1fr); gap: var(--space-2); overflow-wrap: anywhere; }
     /* An email or phone may break anywhere, but a column name breaks only between words. */
     .table-wrap td::before { overflow-wrap: break-word; }
@@ -253,8 +253,8 @@ const sinceBrings = sinceCheck ? comesBack(sinceCheck.replies.map((o) => o.id)) 
     .table-wrap tbody th { border: 0; padding: .25rem 0; overflow-wrap: anywhere; }
     .table-wrap td:first-child, .table-wrap tbody th { font-weight: var(--text-strong); font-size: 1.05rem; }
   }
-  /* On a very narrow screen, or with large text, each column name sits above its value, so a name like
-     "Accommodations" stays whole. */
+  /* On a very narrow screen, or with large text, each column name sits above its value, so no word in a
+     column name is broken. */
   @media (max-width: 24rem) {
     .table-wrap td { grid-template-columns: minmax(0, 1fr); gap: 0; }
   }

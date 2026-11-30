@@ -171,8 +171,8 @@ test('the home page greets a big household by its name, without a capital “The
   const rows = ['A', 'B', 'C'].map((f, i) => ['H1', `H1-${i + 1}`, 'The Lee family', f, 'Lee', 'adult', 0, ...slugs.map(() => 'Y')].join(','));
   await importGuests([header, ...rows].join('\n'), 'https://x.test');
   const { html } = await render('index', { session: household('H1') });
-  assert.match(html, /Welcome, Lee family/);
-  assert.doesNotMatch(html, /Welcome, the /i);
+  assert.match(html, /Welcome, (?:<bdi[^>]*>)?Lee family/);
+  assert.doesNotMatch(html, /Welcome, (?:<bdi[^>]*>)?the /i);
 });
 
 test('once the reply-by date has passed, guests are still welcome to reply', () => {

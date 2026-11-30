@@ -9,6 +9,7 @@ import Field from '../components/Field.astro';
 import Button from '../components/Button.astro';
 import { IN_PLACE, endSession, guestSignedIn, guestTry, isAdminPath, normalizePassword, passwordMatches, safeReturnPath, sentToDoor, signedOutNote, signInsUsedUp, startSession, tooManyTries } from '../lib/auth';
 import { guestPassword, isDemo } from '../lib/env';
+import { clean, MAX } from '../lib/rsvp';
 
 // The setup guide asks for at least 8 characters, two or three words. A shorter one is too easy to guess.
 const GUEST_MIN_LENGTH = 8;
@@ -80,6 +81,28 @@ if (posted?.has('password') && (inPlace || !sentToDoor(Astro.request, '/sign-in/
     }
   }
 }
+/**
+ * What a guest typed into the form they sent after being signed out, as plain text, so they can copy it
+ * before signing in again instead of typing it all over. Nothing was saved, and the sign-in that sent it has
+ * ended, so only the words the visitor typed come back: never a name or an event read from the guest list.
+ */
+const typedLines = ((): string[] => {
+  if (!signedOutPost || !posted) return [];
+  const said = (v: FormDataEntryValue | null) => (v === 'yes' ? 'Yes' : v === 'no' ? 'No' : '');
+  const guests = [...posted.keys()].filter((k) => /^plus:/.test(k)).map((k) => clean(posted.get(k), MAX.guestName)).filter(Boolean);
+  const need = clean(posted.get('access_detail'), MAX.text) || (posted.get('access') ? 'yes, with no details' : '');
+  return [
+    said(posted.get('attending')) && `Coming: ${said(posted.get('attending'))}`,
+    clean(posted.get('adults'), 3) && `Adults: ${clean(posted.get('adults'), 3)}`,
+    clean(posted.get('children'), 3) && `Children: ${clean(posted.get('children'), 3)}`,
+    clean(posted.get('name'), MAX.name) && `Name: ${clean(posted.get('name'), MAX.name)}`,
+    clean(posted.get('email'), MAX.email) && `Email: ${clean(posted.get('email'), MAX.email)}`,
+    clean(posted.get('phone'), MAX.phone) && `Phone: ${clean(posted.get('phone'), MAX.phone)}`,
+    ...guests.map((g) => `A guest’s name: ${g}`),
+    need && `Dietary or accessibility need: ${need}`,
+    clean(posted.get('note'), MAX.text) && `Your note: ${clean(posted.get('note'), MAX.text)}`,
+  ].filter((l): l is string => !!l);
+})();
 const note = signedOutNote(Astro.url);
 const justSignedOut = lateSignOut || (!posted && !!Astro.cookies.get(note.name)?.value);
 if (justSignedOut) Astro.cookies.delete(note.name, note.options);
@@ -89,6 +112,12 @@ if (justSignedOut) Astro.cookies.delete(note.name, note.options);
   {signedOutPost && (posted!.has('rev')
     ? <p class="message note" role="alert">You were signed out, so your reply wasn’t saved. Open your personal link again to reply. If it doesn’t work, we may have sent you a new one.</p>
     : <p class="message note" role="alert">You were signed out, so what you sent wasn’t saved. Please sign in again and send it once more.</p>)}
+  {typedLines.length > 0 && (
+    <div class="message note door-typed">
+      <p>Here is what you typed, to copy before you go on:</p>
+      <ul>{typedLines.map((l) => <li>{l}</li>)}</ul>
+    </div>
+  )}
   {reloadedLink && <p class="message note" role="status">To open your invitation, open your personal link again from the message or card it came in.</p>}
   <form method="post" action="/sign-in/">
     <input type="hidden" name="to" value={returnTo} />
@@ -100,3 +129,8 @@ if (justSignedOut) Astro.cookies.delete(note.name, note.options);
   <p class="note">Have a personal link from us? Open it to see your own invitation and reply.</p>
   <p class="note"><a href="/lost-link/">Lost your personal link, or need help?</a></p>
 </Door>
+<style is:global>
+  /* As the guest typed it, with its line breaks, and a long email or link breaks rather than widening the door. */
+  .door-typed p { margin: 0 0 var(--space-1); }
+  .door-typed ul { list-style: none; padding: 0; margin: 0; display: grid; gap: var(--space-1); white-space: pre-line; overflow-wrap: anywhere; }
+</style>

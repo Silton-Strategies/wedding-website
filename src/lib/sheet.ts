@@ -241,33 +241,60 @@ export const phoneMatchesAlone = (v: string | null | undefined) => phoneDigits(v
 /** Numbers that might be one number share their last 7 digits, so only those few are compared. */
 const phoneBucket = (v: string | null | undefined) => phoneDigits(v).slice(-7);
 
+/** The words of a name as a guest might shorten them, keeping initials, so "J. Lee" and "K. Lee" stay two names. */
+const guestWords = (v: string | null | undefined) => normName(v).split(/[^\p{L}\p{N}]+/u).filter((w) => w && !['and', 'the', 'family', 'household'].includes(w));
+/**
+ * Whether two names on shared-password replies can be one guest's. Each word of the name with fewer words
+ * must match a word of the other, or be the start of it, so "Pat Lee" fits "Pat and Sam Lee" and "Patricia
+ * Lee", and "J Lee" fits "Jo Lee". "Pat Lee" and "Sam Lee" share a surname but are two people, often a
+ * family replying from one phone or one browser, and the page tells them both replies count.
+ */
+export function oneGuestsName(a: string | null | undefined, b: string | null | undefined): boolean {
+  const [short, long] = [guestWords(a), guestWords(b)].sort((x, y) => x.length - y.length);
+  if (!short.length) return normName(a) === normName(b);
+  return short.every((w) => long.some((l) => l.startsWith(w) || w.startsWith(l)));
+}
+
 /**
  * Marks which shared-password replies count, given the rows newest first. Guests are told to send the
- * form again to change their reply, so a newer reply counts in place of an older one when it has the same
- * email, the same phone (samePhone), or came from the same sign-in under a name that shares a word with the
- * older one's. A sign-in is one browser, so that catches a guest who replies again with a number too short
- * to match, while someone else replying from the same phone under their own name is counted on their own.
- * A name often changes between visits ("Pat Lee", then "Pat and Sam Lee"), so names alone never match.
- * Anyone with the password could type someone else's email, so the older reply is kept and `replacedBy`
- * names the newer one, which lets the host spot a reply that replaced someone else's.
+ * form again to change their reply, so a newer reply counts in place of an older one when it is the same
+ * guest's: the same email, the same phone (samePhone), or the same sign-in, under a name that fits the
+ * older one's (oneGuestsName). A sign-in is one browser, so that catches a guest who replies again with a
+ * number too short to match. Two different emails are two people, except from one sign-in under exactly the
+ * same name, which is a guest changing their email with "Change this reply". Anyone else replying from the
+ * same phone or browser under their own name, as the page invites them to, is counted on their own, and
+ * `sharesWith` names the newer reply they share a contact with, so the host can check it isn't one guest
+ * counted twice. Anyone with the password could type someone else's email, so the older reply is kept and
+ * `replacedBy` names the newer one, which lets the host spot a reply that replaced someone else's.
  */
-export function markLatest<T extends { name: string; email: string | null; phone: string | null; sign_in?: string | null }>(newestFirst: T[]): (T & { latest: number; replacedBy: T | null })[] {
+export function markLatest<T extends { name: string; email: string | null; phone: string | null; sign_in?: string | null }>(newestFirst: T[]): (T & { latest: number; replacedBy: T | null; sharesWith: { reply: T; by: 'email' | 'phone' | 'browser' } | null })[] {
+  type Seen = { row: T; head: T };
   // Each reply seen so far, by email, sign-in and phone, with the newest reply its chain counts as.
-  const byEmail = new Map<string, T>();
-  const bySignIn = new Map<string, { row: T; head: T }[]>();
-  const byPhone = new Map<string, { row: T; head: T }[]>();
+  const byEmail = new Map<string, Seen[]>();
+  const bySignIn = new Map<string, Seen[]>();
+  const byPhone = new Map<string, Seen[]>();
+  const add = (map: Map<string, Seen[]>, k: string, x: Seen) => map.set(k, [...(map.get(k) ?? []), x]);
   return newestFirst.map((o) => {
     const email = normEmail(o.email);
     const bucket = phoneBucket(o.phone);
-    const newer = (email ? byEmail.get(email) : undefined)
-      ?? (bucket ? byPhone.get(bucket)?.find((x) => samePhone(x.row, o))?.head : undefined)
-      ?? (o.sign_in ? bySignIn.get(o.sign_in)?.find((x) => shareAName(x.row.name, o.name))?.head : undefined)
+    const otherEmail = (x: T) => !!email && !!normEmail(x.email) && normEmail(x.email) !== email;
+    const sameEmail = email ? byEmail.get(email) ?? [] : [];
+    const samePhones = bucket ? (byPhone.get(bucket) ?? []).filter((x) => samePhone(x.row, o)) : [];
+    const sameSignIn = o.sign_in ? bySignIn.get(o.sign_in) ?? [] : [];
+    const newer = sameEmail.find((x) => oneGuestsName(x.row.name, o.name))?.head
+      ?? samePhones.find((x) => !otherEmail(x.row) && oneGuestsName(x.row.name, o.name))?.head
+      ?? sameSignIn.find((x) => (otherEmail(x.row) ? normName(x.row.name) === normName(o.name) : oneGuestsName(x.row.name, o.name)))?.head
       ?? null;
     const head = newer ?? o;
-    if (email && !byEmail.has(email)) byEmail.set(email, head);
-    if (bucket) byPhone.set(bucket, [...(byPhone.get(bucket) ?? []), { row: o, head }]);
-    if (o.sign_in) bySignIn.set(o.sign_in, [...(bySignIn.get(o.sign_in) ?? []), { row: o, head }]);
-    return { ...o, latest: newer ? 0 : 1, replacedBy: newer };
+    const shared: { reply: T; by: 'email' | 'phone' | 'browser' } | undefined = newer ? undefined
+      : sameEmail[0] ? { reply: sameEmail[0].row, by: 'email' }
+        : samePhones[0] ? { reply: samePhones[0].row, by: 'phone' }
+          : sameSignIn[0] ? { reply: sameSignIn[0].row, by: 'browser' } : undefined;
+    const seen = { row: o, head };
+    if (email) add(byEmail, email, seen);
+    if (bucket) add(byPhone, bucket, seen);
+    if (o.sign_in) add(bySignIn, o.sign_in, seen);
+    return { ...o, latest: newer ? 0 : 1, replacedBy: newer, sharesWith: shared ?? null };
   });
 }
 
@@ -433,6 +460,17 @@ export function planImport(rows: SheetRow[], existing: ExistingPerson[], eventKe
     if (list) list.push(p);
     else listedIn.set(p.household_id, [p]);
   }
+  // Two exports joined into one sheet repeat the header row partway down, and a spreadsheet's total row sits
+  // under the guests. Either would become a household with its own link and count toward every event's total.
+  const repeatsHeader = (r: SheetRow) => Object.entries(r.cells).filter(([k, v]) => v && columnKey(v) === k).length >= 2;
+  const totalRow = (r: SheetRow) => (/^(grand )?(sub)?totals?:?$|^(sum|count):?$/i.test((r.cells.household_id ?? '').trim()) && !r.cells.email && !r.cells.phone)
+    || ['household_id', 'household_name', 'first', 'last'].some((k) => /:$/.test((r.cells[k] ?? '').trim()));
+  const junk = new Set<number>();
+  const headerAgain = rows.filter(repeatsHeader).map((r) => r.row);
+  const totals = rows.filter((r) => !headerAgain.includes(r.row) && totalRow(r)).map((r) => r.row);
+  for (const n of [...headerAgain, ...totals]) junk.add(n);
+  if (headerAgain.length) blockers.push(`${rowList(headerAgain)} ${headerAgain.length === 1 ? 'repeats' : 'repeat'} the header row, as happens when two sheets are joined, so ${headerAgain.length === 1 ? 'it would become a household' : 'each would become a household'} named after the columns. Delete ${headerAgain.length === 1 ? 'that row' : 'those rows'}, check that the rows under ${headerAgain.length === 1 ? 'it' : 'them'} have their columns in the same order as the top, then import again.`);
+  if (totals.length) blockers.push(`${rowList(totals)} ${totals.length === 1 ? 'looks' : 'look'} like a total or a label, not a guest, so ${totals.length === 1 ? 'it would become a household' : 'each would become a household'} with its own link, counted at every event it has a Y or a 1 for. Delete ${totals.length === 1 ? 'that row' : 'those rows'} from the sheet, then import again.`);
   const blankNames = new Map<string, number[]>();
   type Draft = Omit<PlannedPerson, 'id'> & { id: string | null };
   const drafts = new Map<string, { rows: SheetRow[]; people: Draft[]; family: number | null }>();
@@ -443,7 +481,7 @@ export function planImport(rows: SheetRow[], existing: ExistingPerson[], eventKe
   const familyAt = new Map<string, number>();
   for (const r of rows) {
     const hid = r.cells.household_id ?? '';
-    if (!hid || (!r.cells.first && !familyRow(r))) continue;
+    if (junk.has(r.row) || !hid || (!r.cells.first && !familyRow(r))) continue;
     listedRows.set(hid, [...(listedRows.get(hid) ?? []), r.row]);
     if (familyRow(r) && !familyAt.has(hid)) familyAt.set(hid, r.row);
   }
@@ -454,6 +492,7 @@ export function planImport(rows: SheetRow[], existing: ExistingPerson[], eventKe
   }
 
   for (const r of rows) {
+    if (junk.has(r.row)) continue;
     const c = r.cells;
     const hid = c.household_id ?? '';
     const size = Math.floor(Number(c.family_size) || 0);

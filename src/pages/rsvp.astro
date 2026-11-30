@@ -319,11 +319,12 @@ const openTitle = openRsvpEvent ? `Coming to ${theEvent(openRsvpEvent.title)}?` 
 // A shared-password guest when no event takes replies that way has no form here, only where to reply.
 const noForm = open && !household && session.r !== 'admin' && !saved && !openRsvpEvent;
 const reach = await readContact();
-// What this browser sent with the shared password last time, shown above the form so the guest can see it.
+// What this browser sent with the shared password last time, shown above the form so the guest can see it,
+// and on its own once replies close, so they can still check what they told the hosts.
 // "Change this reply" fills the form with it. The form starts blank otherwise, because a guest replying
 // for someone else with the earlier email or phone left in would replace the earlier reply.
-const lastSent = replied && open && openRsvpEvent && !posted && !saved && !isDemo() && session.i ? await lastOpenReplyFrom(session.i) : null;
-const changing = !!lastSent && Astro.url.searchParams.has('change');
+const lastSent = replied && openRsvpEvent && !posted && !saved && !isDemo() && session.i ? await lastOpenReplyFrom(session.i) : null;
+const changing = open && !!lastSent && Astro.url.searchParams.has('change');
 const fromSent = (name: string): string | number | null | undefined => {
   if (!changing || !lastSent) return undefined;
   if (name === 'attending') return lastSent.attending ? 'yes' : 'no';
@@ -367,6 +368,12 @@ const sentLines = lastSent && openRsvpEvent ? [
           </div>
         )}
         {household && !hasReply && listed.length > 0 && <p>We don’t have a reply from {solo ? 'you' : 'your household'}.</p>}
+        {!household && lastSent && sentLines.length > 0 && (
+          <div class="saved-reply">
+            <h2 class="heading">Your reply</h2>
+            <ul class="summary typed">{sentLines.map((l) => <li>{l}</li>)}</ul>
+          </div>
+        )}
         {unsentLines.length > 0 && (
           <div class="saved-reply">
             <h2 class="heading">What you sent</h2>
@@ -536,7 +543,7 @@ const sentLines = lastSent && openRsvpEvent ? [
             <p hidden data-js>The questions still open are marked below.</p>
           </div>
         )}
-        {replied && !missing.length && !limited && <p class="message">You replied on {mediumDate(replied.day)}. {replied.reachable ? 'To change it, send the form again with the same email or phone, or here with the same name.' : 'To change it, send the form again here with the same name.'} Your newer reply counts in place of the earlier one. Replying for someone else? Use their own name, and both replies count.</p>}
+        {replied && !missing.length && !limited && <p class="message">You replied on {mediumDate(replied.day)}. {replied.reachable ? 'To change it, send the form again with the same email or phone, or here with the same name.' : 'To change it, send the form again here with the same name.'} Your newer reply counts in place of the earlier one. Replying for someone else? Use their own name and email, or leave the email blank, and both replies count.</p>}
         {lastSent && !missing.length && !limited && (
           <div class="saved-reply">
             <h2 class="heading">{changing ? 'Your reply, ready to change' : 'What you sent'}</h2>
@@ -848,9 +855,12 @@ const sentLines = lastSent && openRsvpEvent ? [
     .all-yes { width: 100%; }
     .form :global(.btn[type=submit]), .thanks :global(.btn) { width: 100%; }
   }
-  .thanks { display: grid; gap: var(--space-3); padding: var(--space-4) 0; justify-items: center; }
+  /* A long email or a pasted link breaks onto the next line rather than pushing a phone's page sideways, and
+     "safe" keeps a line too wide to center from being cut off at the left, where scrolling can't reach it. */
+  .thanks { display: grid; gap: var(--space-3); padding: var(--space-4) 0; justify-items: safe center; }
   .summary { list-style: none; padding: 0; margin: 0; display: grid; gap: var(--space-1); }
-  .saved-reply { display: grid; gap: var(--space-2); justify-items: center; }
+  .saved-reply { display: grid; gap: var(--space-2); justify-items: safe center; }
+  .thanks, .saved-reply, .summary, .typed, .error-list, .form-error, .message { overflow-wrap: anywhere; min-width: 0; }
   .thanks__buttons { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-3); }
   .access, .guest { display: grid; gap: var(--space-3); }
   /* Grid layouts would otherwise override the hidden attribute on the follow-ups. */

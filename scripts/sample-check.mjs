@@ -26,6 +26,11 @@ export const SAMPLE_WORDS = [
   '100 Quillmere Avenue', '250 Quillmere Wharf', 'Quillmere Wharf Hotel',
   // Wedding sample
   '48 Quillmere Orchard Road', '1 Quillmere Mill Road', 'Quillmere Creek Cottages',
+  // Copies made from version 1.0.0 hold an older sample set in Riverbend, with its own venues, hotels and
+  // promises, like a room block and a shuttle. Riverbend is a real place name too, so by itself it counts
+  // only alongside another leftover (SAMPLE_PHRASES).
+  'Congregation Beit Lev', '100 Willow Lane', '250 Harbor Street', 'Harbor Street Hotel', 'Riverbend Inn', 'Riverbend Community Garden', 'Riverbend Middle School',
+  'The Old Mill at Riverbend', '1 Mill Race Way', '48 Orchard Road', 'Mill Creek Cottages', 'Riverbend Public Library',
   // Both samples show this photo
   'placeholder.png',
 ];
@@ -39,6 +44,8 @@ export const SAMPLE_NAMES = [
   'Avery Rose Goldman', 'Avery’s Bat Mitzvah', 'A note for Avery', 'Dana and Chris', 'Dana or Chris',
   // Wedding sample
   'Jamie Park', 'Morgan Ellis', 'Jamie and Morgan', 'Jamie or Morgan', 'Jamie & Morgan', 'Alex Rivers', 'Chris Ellis', 'the Ellis home',
+  // Version 1.0.0's samples asked guests to give these when they book a room
+  'Goldman bat mitzvah', 'Park and Ellis wedding',
 ];
 
 /**
@@ -52,7 +59,7 @@ export const SAMPLE_FULL_NAMES = ['Avery Rose Goldman', 'Jamie Park', 'Morgan El
  * Sample wording a real event may well use too, like its own dress code. Each one is reported only
  * alongside another leftover, so a site with none of the sample's made-up places is never stopped by it.
  */
-export const SAMPLE_PHRASES = ['Biscuit', 'mill barn', 'Orchard Hall', 'borrowed umbrella', 'Garden formal'];
+export const SAMPLE_PHRASES = ['Biscuit', 'mill barn', 'Orchard Hall', 'borrowed umbrella', 'Garden formal', 'Riverbend', 'The Lantern Room', 'Orchard House', 'Willow Lane'];
 
 /**
  * Page files only the sample has. They are named after the sample's child, whom a real family may share a
@@ -98,13 +105,30 @@ export function configText(config) {
 }
 
 /**
- * Whether event.config.ts is still the kit's own sample: the line "sample: true" and one of the sample's
- * made-up places. Demo mode prints its passwords on the door for anyone, so the site (src/demo/seed.ts) and
- * the build's checks (scripts/check-config.mjs) both run a demo only where this holds.
+ * Each kit's untouched sample as its event.config.ts has it: the name at the top of the home page, the town
+ * line, and each event's slug, title, date and place. A real event differs in at least one of these.
+ */
+export const SAMPLE_EVENTS = [
+  // Bar or bat mitzvah sample
+  { hero: 'Avery Rose Goldman', placeLine: 'Quillmere', events: [['shabbat', 'Shabbat Dinner', '2027-05-14', 'At our home'], ['service', 'Shabbat Morning Service', '2027-05-15', 'Quillmere Hebrew Congregation'], ['party', 'Evening Celebration', '2027-05-16', 'The Quillmere Boathouse']] },
+  // Wedding sample
+  { hero: 'Jamie Park & Morgan Ellis', placeLine: 'Quillmere', events: [['rehearsal-dinner', 'Rehearsal Dinner', '2027-09-17', 'Quillmere Orchard Hall'], ['ceremony', 'Ceremony', '2027-09-18', 'Quillmere Mill'], ['reception', 'Reception', '2027-09-18', 'Quillmere Mill'], ['farewell-brunch', 'Farewell Brunch', '2027-09-19', 'At the Ellis home']] },
+];
+
+const eventKeys = (events) => events.map((e) => JSON.stringify(e)).sort().join('\n');
+
+/**
+ * Whether event.config.ts is still the kit's own sample: the line "sample: true", one of the sample's made-up
+ * places, and the sample's own names, events, dates and places exactly as SAMPLE_EVENTS has them. Demo mode
+ * prints its passwords on the door for anyone, so the site (src/demo/seed.ts) and the build's checks
+ * (scripts/check-config.mjs) both run a demo only where this holds. A copy that kept the sample's line and a
+ * sample word but holds a real event's names or dates would otherwise show them next to those passwords.
  */
 export function holdsSample(config) {
   const text = configText(config).toLowerCase();
-  return config?.sample === true && SAMPLE_WORDS.some((w) => text.includes(w.toLowerCase()));
+  if (config?.sample !== true || !SAMPLE_WORDS.some((w) => text.includes(w.toLowerCase()))) return false;
+  const own = eventKeys((Array.isArray(config.events) ? config.events : []).map((e) => [e?.slug, e?.title, e?.date, e?.place]));
+  return SAMPLE_EVENTS.some((s) => s.hero === config.hero?.name && s.placeLine === config.placeLine && eventKeys(s.events) === own);
 }
 
 /** Notes like <!-- Hosts: ... --> are dropped when the site is built (astro.config.mjs), so they are left out. */

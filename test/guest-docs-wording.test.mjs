@@ -14,7 +14,7 @@ test('guide 5 and AGENTS.md keep right-to-left marks off Hebrew words spelled in
   assert.match(guide, /Hebrew words spelled in English letters, like mazel tov[^.]*stay as they are/);
   const prompt = /\*\*Paste this to your AI assistant:\*\*\s*```([\s\S]*?)```/.exec(guide.slice(guide.indexOf('Mark other languages')))?.[1] ?? '';
   assert.match(prompt.replace(/\s+/g, ' '), /Add dir="rtl" only to words written in the letters of a right-to-left language/);
-  assert.match(prompt.replace(/\s+/g, ' '), /Leave words spelled in English letters, like mazel tov or Shabbat, unmarked/);
+  assert.match(prompt.replace(/\s+/g, ' '), /Leave Hebrew or Yiddish words spelled in English letters inside an English sentence, like mazel tov, Shabbat or challah, unmarked\. Do mark a whole phrase in Spanish, Tagalog or any other language, even when it's written in English letters/);
   assert.match(read('AGENTS.md'), /Hebrew words spelled in English letters, like mazel tov, Shabbat or challah, stay unmarked/);
 });
 
@@ -32,8 +32,8 @@ test('the guides warn that their example guest passwords are refused', { skip: K
 
 test('AGENTS.md has an update list the owner’s own edits to kit files before anything is copied', { skip: KIT_ONLY }, () => {
   const agents = read('AGENTS.md');
-  assert.match(agents, /compare their copy with the kit as it was at their own version[^.]*, and list every kit file the owner or an assistant changed/);
-  assert.ok(agents.indexOf('as it was at their own version') < agents.indexOf('Copy them over on a separate branch'));
+  assert.match(agents, /find the kit commit their copy started from[\s\S]*compare their copy with the kit at that commit, and list every kit file the owner or an assistant changed/);
+  assert.ok(agents.indexOf('compare their copy with the kit at that commit') < agents.indexOf('Copy them over on a separate branch'));
 });
 
 test('guide 6 says siblings without a parent aren’t asked who is answering', { skip: KIT_ONLY }, () => {

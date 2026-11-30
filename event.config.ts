@@ -33,8 +33,8 @@ export default {
       maps: false,
       // A rehearsal dinner is a US custom: the evening before, after a run-through of the ceremony, the couple
       // or one of the families hosts the wedding party and close family. Guests from elsewhere may not know
-      // it, so the note says who it's for. Rename it, or leave it out, to fit your own families.
-      note: 'For family and the wedding party. Casual dress.',
+      // it, so the note says what it is and who it's for. Rename it, or leave it out, to fit your own families.
+      note: 'A dinner the night before the wedding, after a run-through of the ceremony, for family and the wedding party. Casual dress.',
     },
     {
       slug: 'ceremony',

@@ -33,9 +33,9 @@ export const GET: APIRoute = async ({ params }) => {
   let rows: (string | number | null)[][];
   if (SLUGS.includes(kind)) {
     // One row for each person, shared-password groups included, so counting the yes rows gives the headcount.
-    // A household writes one accommodations note for all its people, so it shows once, on its first yes row.
+    // A household writes one note of dietary or access needs for all its people, so it shows once, on its first yes row.
     // Repeated on every row, one child's allergy would read as an allergy for each of them.
-    rows = [['last', 'first', 'household', 'adult_or_child', 'answer', 'household_accommodations (once per household)', 'person_id']];
+    rows = [['last', 'first', 'household', 'adult_or_child', 'answer', 'household_dietary_or_access_needs (once per household)', 'person_id']];
     const byId = new Map(s.people.map((p) => [p.id, p]));
     // A guest someone brings sorts right after that person, named or not, so the list still reads by family. A
     // named guest's own last name is often empty, with the whole name in first, which would sort to the top.
@@ -62,7 +62,7 @@ export const GET: APIRoute = async ({ params }) => {
       for (const o of s.open.filter((x) => x.latest && s.forOpen(x))) {
         const group = [...Array(o.adults).fill('adult'), ...Array(o.children).fill('child')];
         // Someone on the guest list who also replied with the shared password would be counted twice.
-        const from = o.onList ? `Shared password reply, same email or phone as ${o.onList} on the guest list, so check it isn't counted twice` : 'Shared password reply, not on the guest list';
+        const from = o.onList ? `Shared password reply, same email or phone as ${o.onList} on the guest list, so check it isn't counted twice` : o.offList ? `Shared password reply, same email or phone as ${o.offList}, whom you removed` : 'Shared password reply, not on the guest list';
         // The guest typed their name in one box, so it goes whole under first, where a place card reads it as typed.
         // Splitting it at a space would guess wrong for names written family name first. The reply names only the
         // guest who sent it, so the others in the group are that guest's guests, and no two place cards read alike.
@@ -71,12 +71,12 @@ export const GET: APIRoute = async ({ params }) => {
       }
     }
   } else if (kind === 'open') {
-    rows = [['name', 'coming', 'adults', 'children', 'accommodations', 'email', 'phone', 'note', `when ${zone}`, 'counted', 'same_contact_as_household']];
+    rows = [['name', 'coming', 'adults', 'children', 'dietary_or_access_needs', 'email', 'phone', 'note', `when ${zone}`, 'counted', 'same_contact_as_household']];
     for (const o of s.open) rows.push([o.name, o.attending ? 'yes' : 'no', o.adults, o.children, o.access_note, o.email, textPhone(o.phone), o.note, local(o.created_at), o.replacedBy ? `no, replaced by the newer reply from ${o.replacedBy.name} on ${local(o.replacedBy.created_at)}`
-      : !s.forOpen(o) ? `no, sent for ${s.openElsewhere.find((x) => x.slug === o.event)?.title ?? o.event}, which doesn’t take shared-password replies now` : 'yes', o.onList ?? '']);
+      : !s.forOpen(o) ? `no, sent for ${s.openElsewhere.find((x) => x.slug === o.event)?.title ?? o.event}, which doesn’t take shared-password replies now` : 'yes', o.onList ?? (o.offList ? `${o.offList} (removed)` : '')]);
   } else if (kind === 'households') {
     // reply is the word the Replies page shows, so a household that still has a question open isn't read as done.
-    rows = [['household_id', 'household', 'group', 'email', 'phone', 'coming', 'reply', `link_opened ${zone}`, 'changed_by', `changed_at ${zone}`, 'accommodations', 'note']];
+    rows = [['household_id', 'household', 'group', 'email', 'phone', 'coming', 'reply', `link_opened ${zone}`, 'changed_by', `changed_at ${zone}`, 'dietary_or_access_needs', 'note']];
     const peopleOf = new Map<string, typeof s.people>();
     for (const p of s.people) peopleOf.set(p.household_id, [...(peopleOf.get(p.household_id) ?? []), p]);
     const status = householdStatuses(s);

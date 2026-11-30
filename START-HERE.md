@@ -286,7 +286,7 @@ What went wrong, and what should I change? Please explain in plain words.
 
 1. In the Cloudflare dashboard, open **Workers & Pages**, then your new Worker, then **Settings**, **Build**, **Branch control**.
 2. Set the **production branch** to `live`. Make sure **Enable Preview Builds** is unchecked. Save.
-3. Publish: on your repository's page on GitHub, open **Pull requests**, select **New pull request**, set **base** to `live` and **compare** to `main`, then select **Create pull request**. Wait a few minutes for its check to finish with a green check, then select **Merge pull request**. A red X means something is wrong, so don't merge then, and paste the error to your assistant. Use that button as it is, which makes a merge commit. Don't pick **Squash and merge** or **Rebase and merge** from its menu, because then the next publish shows old changes again or stops with a conflict. Or ask your assistant to do it.
+3. Publish: on your repository's page on GitHub, open **Pull requests**, select **New pull request**, set **base** to `live` and **compare** to `main`, then select **Create pull request**. Wait a few minutes for its check to finish with a green check, then select **Merge pull request**. A red X means something is wrong, so don't merge then, and paste the error to your assistant. A green check can still carry a warning that starts "Not ready to publish yet", shown under the check's **Details**. That means the sample's text or name is still in your site, and Cloudflare will stop instead of publishing. Paste the warning to your assistant and fix what it names on main first. Use that button as it is, which makes a merge commit. Don't pick **Squash and merge** or **Rebase and merge** from its menu, because then the next publish shows old changes again or stops with a conflict. Or ask your assistant to do it.
 
 **You'll see:** A new build in Cloudflare. After a few minutes, it says the deploy succeeded and shows your site's address. If you changed the deploy command to `npx wrangler versions upload`, it says it uploaded a version instead, and you deploy that version from the Worker's **Deployments** tab. Your site shows a sign-in box, but no password works until step 9. That's expected. If the build fails, copy the last 20 lines of the log and paste them to your assistant.
 
@@ -412,7 +412,7 @@ Before anyone else sees the site, be your own first guest.
 6. Open a private browser window, paste your link, and select **Open your invitation**.
 7. Open the **RSVP** page and reply. Then check the **Replies** page as the host and see your answer counted.
 8. In another private window, sign in with the guest password instead. Check that you only see what everyone should see.
-9. If you'd rather not be on the list, select **Remove** next to your household on the **Guest list** page. That stops your link and takes you out of the counts. Your name, email and reply stay saved, marked uninvited. To erase them as well, select **Erase** next to your household on the same page instead, which removes the household and deletes its details for good. If you also sent a test reply with the shared password using the same email or phone, leave the box to delete it checked. **Erase** shows next to removed households too. Or use **Delete everything** on the **Settings** page. Take your row out of your sheet too, or the next import brings your household back with a new link.
+9. Take your test household off the list before step 12. Otherwise your test reply is counted with your real guests, and it's in the lists you download for the caterer. Importing your real sheet doesn't take it off, because an import leaves households that aren't in the sheet as they are. On the **Guest list** page, select **Erase** next to your household, which removes it and deletes its details for good. If you also sent a test reply with the shared password using the same email or phone, leave the box to delete it checked. Or select **Remove** instead, which stops your link and takes you out of the counts, but keeps your name, email and reply saved, marked uninvited. **Erase** shows next to removed households too. Take your row out of your sheet too, or the next import brings your household back with a new link.
 
 **You'll see:** Exactly what your guests will see. This is the best moment to catch a wrong time or a typo.
 
@@ -426,11 +426,11 @@ Please fix it, and tell me in plain words what you changed.
 
 ## Step 12. Bring in your guest list
 
-**Do this:** Build your real list in the spreadsheet from step 11, one row per person. Each household shares one `household_id`, like `H001`. Each event has its own column, where `Y` means invited. Then download it as CSV and import it on the **Guest list** page. Check the preview of what will change, then select **Apply**. [Guide 2](guides/02-guest-list.md) explains every column, including plus-ones and families you'd rather list as a number instead of by name.
+**Do this:** First check that your test household from step 11 is off the **Guest list** page (step 11, item 9). Then build your real list in the spreadsheet from step 11, one row per person. Each household shares one `household_id`, like `H001`. Each event has its own column, where `Y` means invited. Then download it as CSV and import it on the **Guest list** page. Check the preview of what will change, then select **Apply**. [Guide 2](guides/02-guest-list.md) explains every column, including plus-ones and families you'd rather list as a number instead of by name.
 
 If you want your own web address, like `event.example.com`, set it up first (see [After launch](#after-launch)) and open the admin page at that address when you import. Each personal link starts with the address you're using when you import.
 
-**Keep Workers Paid on**, the plan you switched to in step 11, until after the event. Every import compares the whole sheet with the whole saved list, so it needs that room each time, not only the first.
+**Keep Workers Paid on**, the plan you switched to in step 11, until after the event, and after it until you've downloaded everything and used **Delete everything** ([guide 9](guides/09-privacy-and-after.md#after-the-event)). Every import compares the whole sheet with the whole saved list, so it needs that room each time, not only the first.
 
 **You'll see:** A count of households and people, and a table with one personal link per household. **Download the personal links as a CSV right away.** The links show only this once, because the site keeps only a scrambled fingerprint of each one. If you lose one, you can always make a new link for that household.
 
@@ -497,10 +497,16 @@ Your site is live, tested and on its way to your guests.
   my version is the same as that release's, or newer, stop and tell me
   my copy is up to date, and change nothing. Otherwise read the kit's
   CHANGELOG.md from the newest entry back to my version, starting with
-  any security fixes and anything I need to do myself. Then compare my
-  copy with that release and list, in plain words, what changed in each
-  file that the kit's AGENTS.md in that release, under "Updating from the
-  kit", says an update may change. Follow that list exactly: copy only
+  any security fixes and anything I need to do myself. To tell my own
+  edits from the kit's changes, first find the kit commit my copy started
+  from: my copy's first commit, the one Use this template made, holds the
+  same files as one commit in the kit's history. If none matches, use my
+  version and the table at the end of the kit's CHANGELOG.md. Reading the
+  kit's history for this is fine, but copy files only from the release.
+  Tell me which commit you start from. Then compare my copy with that
+  release and list, in plain words, what changed in each file that the
+  kit's AGENTS.md in that release, under "Updating from the kit", says an
+  update may change. Follow that list exactly: copy only
   what it says to copy, show me wrangler.jsonc line by line, and never
   touch my event.config.ts, content or the database. Keep anything I added
   myself, like my own theme or a font I installed. Ask me before you copy

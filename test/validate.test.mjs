@@ -44,3 +44,11 @@ test('a time typed on the 12-hour clock gets the same time on the 24-hour clock,
     assert.ok(problems.some((p) => /should look like 18:30\.$/.test(p)), `${time}\n${problems.join('\n')}`);
   }
 });
+
+test('two events with one slug and a reply date after them are each said once', () => {
+  const [first] = config.events;
+  const twin = { ...first, date: '2027-01-01' };
+  const problems = validateConfig({ ...config, rsvpBy: '2027-02-01', events: [{ ...twin }, { ...twin }] }, themes);
+  assert.equal(problems.filter((p) => p.includes('rsvpBy is after')).length, 1, problems.join('\n'));
+  assert.equal(problems.filter((p) => p.includes('two events use the slug')).length, 1, problems.join('\n'));
+});
