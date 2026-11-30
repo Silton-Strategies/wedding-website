@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { copySite, cleanEnv } from './support/site-copy.mjs';
 import { shellCommand, startedBy, testsFollowBuild } from '../scripts/build-command.mjs';
 import { TESTS_LOCK, withDeployGate, withoutTestsLock } from '../scripts/site-name.mjs';
-import { TESTS_PASSED } from '../scripts/record-tests.mjs';
+import { BUILD_PASSED, TESTS_PASSED } from '../scripts/record-tests.mjs';
 
 const script = fileURLToPath(new URL('../scripts/check-config.mjs', import.meta.url));
 const ID = '0123abcd-4567-89ab-cdef-0123456789ab';
@@ -68,6 +68,11 @@ test('the command typed for the build is read from the shells that started it, a
   }
   // Tests run before the build count for nothing, since the build empties the folder their note goes in.
   assert.equal(testsFollowBuild({ own, ...viaNpm('npm test && npm run build') }).follow, false);
+  // Only && waits for the build to pass. Tests run after any other joiner leave their note on a build that stopped partway.
+  for (const typed of ['npm run build; npm test', 'npm run build || npm test', 'npm run build\nnpm test', 'npm run build & npm test', 'npm run build && echo done; npm test', 'npm run build | tee build.log && npm test']) {
+    assert.equal(testsFollowBuild({ own, ...viaNpm(typed) }).follow, false, typed);
+  }
+  assert.equal(testsFollowBuild({ own, ...viaNpm('npm run build && npm run check:contrast && npm test') }).follow, true);
   // A build started as npx astro build is read the same way.
   assert.equal(testsFollowBuild({ own: undefined, ...chain(npmBuild, ['node', 'astro', 'build'], ['sh', '-c', 'npx astro build']) }).follow, false);
   // No command that builds the site could be read, so the check before the publish is left to decide.
@@ -79,9 +84,9 @@ test('a Workers Builds run whose command runs no tests stops in the build, befor
   // `exit` ends each command after the check, so the words after it are only read, never run.
   const bare = await run('/bin/sh', ['-c', `${check}; exit $?; npm run build`], cloudflare(BUILD));
   assert.equal(bare.code, 1, bare.out);
-  assert.match(bare.out, /Nothing was published, because this build's command \(.+\) doesn't run the kit's tests after the build/);
+  assert.match(bare.out, /Nothing was published, because this build's command \(.+\) doesn't run the kit's tests after the build, joined to it with &&/);
   assert.match(bare.out, /set the Build command to npm run build && npm test/);
-  const tested = await run('/bin/sh', ['-c', `${check}; exit $?; npm test`], cloudflare(BUILD));
+  const tested = await run('/bin/sh', ['-c', `${check} && exit 0 && npm test`], cloudflare(BUILD));
   assert.equal(tested.code, 0, tested.out);
   assert.doesNotMatch(tested.out, /doesn't run the kit's tests/);
   // Away from a real Workers Builds run the command isn't read at all.
@@ -123,6 +128,13 @@ test('on Cloudflare the build names no file Wrangler can publish until npm test 
     g('commit', '-q', '--allow-empty', '-m', 'a newer merge into live');
     g('remote', 'add', 'origin', remote);
     g('push', '-q', 'origin', 'live');
+    // Tests run after a build that stopped partway, as with `npm run build; npm test`, unlock nothing.
+    const unfinished = record({ ...cloudflare(), npm_lifecycle_event: 'test' });
+    assert.equal(unfinished.status, 1, unfinished.stdout + unfinished.stderr);
+    assert.match(unfinished.stderr, /Nothing was published, because this build didn't finish\. One of its checks stopped it, like the privacy check/);
+    assert.match(unfinished.stderr, /with && between them/);
+    assert.equal(JSON.parse(readFileSync(wrangler, 'utf8')).main, locked.main);
+    writeFileSync(join(site, 'dist', BUILD_PASSED), 'The build finished.\n');
     const older = record({ ...cloudflare(), npm_lifecycle_event: 'test', WORKERS_CI_COMMIT_SHA: buildCommit });
     assert.equal(older.status, 1, older.stdout + older.stderr);
     assert.match(older.stderr, /Nothing was published from this build, because a newer publish is on its way/);

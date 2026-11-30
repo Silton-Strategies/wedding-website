@@ -2,7 +2,7 @@
   "name": "event-website",
   "private": true,
   "type": "module",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "A private, password-protected event website with RSVPs, made to set up with an AI assistant and Cloudflare.",
   "license": "MIT",
   "scripts": {

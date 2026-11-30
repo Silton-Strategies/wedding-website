@@ -29,7 +29,12 @@ function runsIn(expression, repository) {
 test('the kit\'s own repositories also run the tests on macOS and on the newest LTS Node, and a family\'s copy skips both', { skip: KIT_ONLY }, () => {
   const mac = yml.jobs.macos;
   assert.equal(mac['runs-on'], 'macos-latest');
-  assert.equal(mac.steps.find((s) => s.uses?.startsWith('actions/setup-node@')).with['node-version-file'], '.node-version');
+  // START-HERE offers hosts Node 24 or the newest LTS, and says the kit is tested on both. nodejs.org offers a
+  // host on a Windows computer or a Mac the newest LTS first, so those run it, and the check job runs 24.
+  const setup = (job) => job.steps.find((s) => s.uses?.startsWith('actions/setup-node@')).with;
+  for (const job of [mac, yml.jobs.windows]) assert.equal(setup(job)['node-version'], 'lts/*');
+  assert.equal(setup(yml.jobs.check)['node-version-file'], '.node-version');
+  assert.equal(readFileSync(new URL('../.node-version', import.meta.url), 'utf8').trim(), '24');
   const lts = yml.jobs['newest-lts'];
   assert.equal(lts.steps.find((s) => s.uses?.startsWith('actions/setup-node@')).with['node-version'], 'lts/*');
   for (const job of [mac, lts]) {

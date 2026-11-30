@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { copySite, cleanEnv } from './support/site-copy.mjs';
-import { TESTS_PASSED } from '../scripts/record-tests.mjs';
+import { BUILD_PASSED, TESTS_PASSED } from '../scripts/record-tests.mjs';
 
 const script = fileURLToPath(new URL('../scripts/check-config.mjs', import.meta.url));
 const ID = '0123abcd-4567-89ab-cdef-0123456789ab';
@@ -59,8 +59,14 @@ test('a bare wrangler deploy from a computer publishes only a build the tests pa
   // Tests that ran on another commit don't count for this build.
   writeFileSync(join(copy, 'dist', TESTS_PASSED), `${'b'.repeat(40)}\n`);
   assert.ok((await gate()).out.includes(untested));
-  // With the note `npm test` leaves for this build, `npm run deploy` publishes, and a bare deploy goes on to the deploy checks.
+  // Tests that passed after a build that stopped partway, as on a privacy problem, don't let that build out.
   writeFileSync(join(copy, 'dist', TESTS_PASSED), `${head}\n`);
+  const unfinished = await gate();
+  assert.equal(unfinished.code, 1, unfinished.out);
+  assert.match(unfinished.out, /Nothing was published, because the last build didn't finish\. One of its checks stopped it, like the privacy check/);
+  assert.equal((await gate({ npm_lifecycle_event: 'deploy' })).code, 1);
+  // With the notes the build and `npm test` leave, `npm run deploy` publishes, and a bare deploy goes on to the deploy checks.
+  writeFileSync(join(copy, 'dist', BUILD_PASSED), 'The build finished.\n');
   const deploy = await gate({ npm_lifecycle_event: 'deploy' });
   assert.equal(deploy.code, 0, deploy.out);
   assert.ok(!(await gate()).out.includes(untested));

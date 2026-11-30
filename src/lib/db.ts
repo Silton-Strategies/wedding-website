@@ -117,8 +117,14 @@ async function missingColumns(): Promise<typeof ADDED_COLUMNS> {
   return (await missingParts()).columns;
 }
 
+type SchemaRow = { type: string; name: string; sql: string };
+const SCHEMA_ROWS = "SELECT type, name, sql FROM sqlite_master WHERE type IN ('table', 'index')";
+
 async function missingParts(): Promise<{ columns: typeof ADDED_COLUMNS; indexes: typeof ADDED_INDEXES }> {
-  const { results } = await db().prepare("SELECT type, name, sql FROM sqlite_master WHERE type IN ('table', 'index')").all<{ type: string; name: string; sql: string }>();
+  return partsMissing((await db().prepare(SCHEMA_ROWS).all<SchemaRow>()).results);
+}
+
+function partsMissing(results: SchemaRow[]): { columns: typeof ADDED_COLUMNS; indexes: typeof ADDED_INDEXES } {
   const tables = new Map(results.filter((t) => t.type === 'table').map((t) => [t.name, columnsIn(t.sql ?? '')]));
   const indexes = new Set(results.filter((t) => t.type === 'index').map((t) => t.name));
   return {
@@ -295,6 +301,40 @@ async function checkOwner(): Promise<void> {
   if (wrong) throw wrong;
 }
 
+/** The tables and indexes SCHEMA makes. */
+const SCHEMA_PARTS = SCHEMA.flatMap((s) => [...s.matchAll(/CREATE (?:TABLE|INDEX) IF NOT EXISTS (\w+)/g)].map((m) => m[1]));
+
+/**
+ * Whether the database is already this site's, with every table, column and index, found in one trip to it.
+ * Every new copy of the Worker asks before its first page, and on the event day many start at once, each
+ * waiting on the one database, so the full setup below, with its writes, runs only when something is missing.
+ * Any doubt, like a mark that isn't there yet, leaves the answer to that full setup and its checks.
+ */
+async function alreadySetUp(): Promise<boolean> {
+  let marks: { key: string; value: string }[];
+  let rows: SchemaRow[];
+  try {
+    const [m, r] = await db().batch([
+      db().prepare("SELECT key, value FROM settings WHERE key IN ('purpose', 'site_name')"),
+      db().prepare(SCHEMA_ROWS),
+    ]);
+    marks = m.results as { key: string; value: string }[];
+    rows = r.results as SchemaRow[];
+  } catch (err) {
+    // A new database has no settings table yet. Any other failure, like the database being out of reach, is
+    // the request's own error, so it isn't waited on a second time.
+    if (/no such table/i.test(String((err as Error)?.message))) return false;
+    throw err;
+  }
+  const mark = (key: string) => marks.find((r) => r.key === key)?.value;
+  if (mark('purpose') !== wantedPurpose()) return false;
+  if (SITE_NAME && mark('site_name') !== SITE_NAME) return false;
+  const names = new Set(rows.map((r) => r.name));
+  if (!SCHEMA_PARTS.every((n) => names.has(n))) return false;
+  const missing = partsMissing(rows);
+  return !missing.columns.length && !missing.indexes.length;
+}
+
 /** Runs the schema once per Worker instance. Every statement is safe to run again. */
 export function ensureSchema(): Promise<void> {
   const DB = env.DB;
@@ -302,12 +342,16 @@ export function ensureSchema(): Promise<void> {
   if (!p) {
     // First of all, so a demo that holds a real event changes nothing and shows nothing.
     const demo = env.DEMO_MODE === 'true' ? import('../demo/seed').then((m) => { const no = m.demoRefusal(); if (no) throw no; }) : Promise.resolve();
-    p = demo.then(checkBeforeTables).then(() => db().batch(SCHEMA.map((s) => db().prepare(s)))).then(async () => {
-      // Run again once the tables are there, because they also mark a new database as this site's.
-      await checkPurpose();
-      await checkOwner();
-      // After the checks, so a database that belongs to another site is never changed.
-      await upgrade();
+    p = demo.then(alreadySetUp).then(async (ready) => {
+      if (!ready) {
+        await checkBeforeTables();
+        await db().batch(SCHEMA.map((s) => db().prepare(s)));
+        // Run again once the tables are there, because they also mark a new database as this site's.
+        await checkPurpose();
+        await checkOwner();
+        // After the checks, so a database that belongs to another site is never changed.
+        await upgrade();
+      }
       if (env.DEMO_MODE === 'true') await (await import('../demo/seed')).seedDemo();
     }).catch((err) => {
       ready.delete(DB);

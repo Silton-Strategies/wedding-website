@@ -12,6 +12,19 @@ if (!base || !GUEST_PASSWORD || !ADMIN_PASSWORD) {
   process.exit(1);
 }
 const BASE = base.replace(/\/$/, '');
+// On a live site this would still try the door with the hosts' passwords, which counts against their
+// wrong-password caps, and could save a made-up reply to their Replies page before the test API, which
+// answers only on their own computer, turned it away and left that reply behind. So it stops before sending anything.
+let host;
+try {
+  host = new URL(BASE).hostname;
+} catch {
+  host = undefined;
+}
+if (!['localhost', '127.0.0.1', '[::1]'].includes(host)) {
+  console.error(`npm run smoke checks only the site running on your own computer, like BASE=http://localhost:8787, and BASE is set to ${host ? `an address on ${host}` : 'something that isn\'t a web address'}. Nothing was sent. To check the live site, open it in a browser and sign in there.`);
+  process.exit(1);
+}
 const events = config.events;
 const pub = events.filter((e) => e.public);
 const openEvent = pub.find((e) => e.openRsvp);

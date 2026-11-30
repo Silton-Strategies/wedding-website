@@ -13,7 +13,7 @@ const { title, current, admin = false } = Astro.props;
   <SiteHeader current={current} admin={admin} />
   <DemoBanner />
   {Astro.locals.withoutDatabase && (
-    <p class="container note limited" role="status">Part of the site isn’t working right now, so you’re seeing only the details every guest can see. Replies, and anything shown just to your household, will be back soon. Please check again later.</p>
+    <p class="container note limited" role="status">Part of the site isn’t working right now, so you’re seeing only the details every guest can see. Replies will be back soon. Please check again later.</p>
   )}
   <main id="main"><slot /></main>
   <SiteFooter />

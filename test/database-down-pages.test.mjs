@@ -1,9 +1,10 @@
-// Guards for a database that isn't answering: a signed-in visitor still gets the home page, the
-// content pages, the not-found page and calendar files, with only what the shared password opens, so a
-// guest on the way can find the time and place. Nothing read from the database, no private address, no
-// invite-only event and no admin page is shown then, and every lock-out (a removed household, a new link,
-// a changed password, Sign everyone out) holds again as soon as the database answers. Each one fails if
-// the problem it guards against comes back.
+// Guards for a database that isn't answering: a shared-password or host sign-in still gets the home page,
+// the content pages, the not-found page, calendar files and photos, with only what the shared password
+// opens, so a guest on the way can find the time and place. A personal link sign-in gets the error page,
+// because the shared view would show a household events it isn't invited to and leave out its own. Nothing
+// read from the database, no private address, no invite-only event and no admin page is shown then, and
+// every lock-out (a removed household, a new link, a changed password, Sign everyone out) holds again as
+// soon as the database answers. Each one fails if the problem it guards against comes back.
 import './support/astro-hooks.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -95,7 +96,7 @@ test('with the database down, a signed-in guest still gets the home page with on
   const guest = await signIn('guest', undefined, undefined, 'sign-in-id-1');
   laterOn();
   outage();
-  for (const [path, routePattern] of [['/', '/'], ['/travel/', '/[page]'], ['/no-such-page/', '/404'], ['/calendar/service.ics', '/calendar/[slug].ics']]) {
+  for (const [path, routePattern] of [['/', '/'], ['/travel/', '/[page]'], ['/no-such-page/', '/404'], ['/calendar/service.ics', '/calendar/[slug].ics'], ['/photos/a.jpg', '/photos/[name]']]) {
     const { sent, locals, lines, res } = await visit(path, guest, { routePattern });
     assert.deepEqual(sent, [undefined], `${path} shows the page itself`);
     assert.equal(locals.withoutDatabase, true);
@@ -108,20 +109,79 @@ test('with the database down, a signed-in guest still gets the home page with on
   assert.deepEqual((await visit('/', guest, { method: 'HEAD' })).sent, [undefined]);
 });
 
-test('a household or host sign-in opens no more than the shared password while the database is down', async () => {
+test('a host sign-in opens no more than the shared password while the database is down', async () => {
   await fresh();
-  await household();
-  const home = await signIn('household', 'h-test', CODE_HASH);
   const host = await signIn('admin');
   laterOn();
   outage();
-  for (const cookie of [home, host]) {
-    const { locals, sent } = await visit('/', cookie);
-    assert.deepEqual(sent, [undefined]);
-    assert.equal(locals.session.r, 'guest');
-    assert.equal(locals.session.h, undefined, 'no household is named, so nothing of its own is looked up');
-    assert.equal(locals.session.i, undefined);
+  const { locals, sent } = await visit('/', host);
+  assert.deepEqual(sent, [undefined]);
+  assert.equal(locals.session.r, 'guest');
+  assert.equal(locals.session.h, undefined);
+  assert.equal(locals.session.i, undefined);
+});
+
+test('a personal link sign-in gets the error page while the database is down, never the shared view', async () => {
+  // The shared view shows the public events, which a household may not be invited to, and leaves out the
+  // invite-only ones it is invited to. Only the database says which are its own.
+  await fresh();
+  await household();
+  const home = await signIn('household', 'h-test', CODE_HASH);
+  laterOn();
+  outage();
+  for (const [path, routePattern] of [['/', '/'], ['/travel/', '/[page]'], ['/no-such-page/', '/404'], ['/calendar/service.ics', '/calendar/[slug].ics'], ['/photos/a.jpg', '/photos/[name]']]) {
+    assert.ok(await refused(path, home, { routePattern }), `${path} is left to the error page`);
   }
+  assert.equal(await auth.sessionWithoutDatabase({ get: () => ({ value: home }) }, new URL('https://x.test/')), null);
+});
+
+test('in the first minute of an outage, a page that fails is shown again without the database', async () => {
+  // Within a minute of reading the signing key, checking a cookie needs no database, so the outage shows
+  // up only when the page itself reads from it.
+  await fresh();
+  const guest = await signIn('guest', undefined, undefined, 'sign-in-id-2');
+  outage();
+  const url = new URL('https://x.test/');
+  const c = {
+    url, routePattern: '/', request: new Request(url),
+    cookies: { get: () => ({ value: guest }), set() {}, delete() {} },
+    locals: {},
+  };
+  const tries = [];
+  const lines = [];
+  const was = console.error;
+  console.error = (...a) => lines.push(a.join(' '));
+  try {
+    const res = await onRequest(c, async () => {
+      tries.push({ withoutDatabase: c.locals.withoutDatabase, r: c.locals.session.r, v: c.locals.session.v });
+      if (!c.locals.withoutDatabase) throw new Error('D1_ERROR: simulated outage');
+      return new Response('page');
+    });
+    assert.equal(await res.text(), 'page');
+    assert.equal(res.headers.get('Cache-Control'), 'no-store');
+  } finally {
+    console.error = was;
+  }
+  assert.equal(tries.length, 2);
+  assert.equal(tries[0].withoutDatabase, undefined);
+  assert.deepEqual(tries[1], { withoutDatabase: true, r: 'guest', v: '' });
+  assert.equal(c.locals.session.i, 'sign-in-id-2');
+  assert.match(lines.join('\n'), /Shown without the database/);
+  // A household in that minute still reads its sign-in from the database, so it gets the error page.
+  answers();
+  await household();
+  const home = await signIn('household', 'h-test', CODE_HASH);
+  outage();
+  assert.ok(await refused('/', home));
+});
+
+test('a copy that last read the signing key hours ago lets no one in without the database', async () => {
+  // Sign everyone out from another copy reaches this one only when it reads the key again.
+  await fresh();
+  const guest = await signIn('guest');
+  outage();
+  at += 6 * 3600_000 + 60_000;
+  assert.ok(await refused('/', guest));
 });
 
 test('with the database down, admin pages, forms, other pages and strangers still get the error page', async () => {
@@ -136,7 +196,6 @@ test('with the database down, admin pages, forms, other pages and strangers stil
     // An admin address that Astro handed to the content page route is still an admin address.
     assert.ok(await refused('/%61dmin/', cookie, { routePattern: '/[page]' }));
     assert.ok(await refused('/rsvp/', cookie, { routePattern: '/rsvp' }));
-    assert.ok(await refused('/photos/a.jpg', cookie, { routePattern: '/photos/[...path]' }));
     assert.ok(await refused('/', cookie, { method: 'POST' }));
   }
   // No cookie, or one that isn't one at all, gets the sign-in form as always, and never the page.
@@ -218,9 +277,11 @@ test('every lock-out holds again as soon as the database answers', async () => {
   await db().prepare("UPDATE households SET status = 'removed' WHERE id = 'h-gone'").run();
   await db().prepare("UPDATE households SET code_hash = ? WHERE id = 'h-relinked'").bind('9'.repeat(64)).run();
   laterOn();
-  // While the database is down, each of these sees only the shared details.
+  // While the database is down, the removed household and the replaced link see nothing, and the
+  // shared-password guest sees only the shared details.
   outage();
-  for (const cookie of [gone, relinked, guest]) assert.equal((await visit('/', cookie)).locals.session.r, 'guest');
+  for (const cookie of [gone, relinked]) assert.ok(await refused('/', cookie));
+  assert.equal((await visit('/', guest)).locals.session.r, 'guest');
   // Once it answers, the removed household and the replaced link are turned away again.
   answers();
   for (const cookie of [gone, relinked]) {

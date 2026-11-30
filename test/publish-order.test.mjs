@@ -49,6 +49,7 @@ function cloudflareCopy(label) {
 /** What Wrangler runs on Cloudflare just before it uploads, after the tests left their note for this commit. */
 function gate(cwd, head, more = {}) {
   writeFileSync(join(site, 'dist/.tests-passed'), `${head}\n`);
+  writeFileSync(join(site, 'dist/.build-passed'), 'The build finished.\n');
   const env = { ...cleanEnv(), WORKERS_CI: '1', WORKERS_CI_BRANCH: 'live', WORKERS_CI_COMMIT_SHA: head, WRANGLER_COMMAND: 'deploy', ...more };
   const child = spawn(process.execPath, [join(site, 'scripts/check-config.mjs'), '--from-wrangler', '--built-from', head, '--config', config], { cwd, env });
   let out = '';
@@ -75,6 +76,7 @@ test('a Cloudflare build whose branch can\'t be read on GitHub warns and goes on
   const r = await gate(copy, head);
   assert.equal(r.code, 0, r.out);
   assert.match(r.out, /Warning: GitHub's live branch couldn't be read from Cloudflare's copy of the repository, so nothing checked that this build is of its newest commit\. The build goes on\./);
+  assert.match(r.out, /If this shows on every build, Cloudflare's copy can't reach GitHub by itself, so this check can't run for your site/);
 });
 
 // Wrangler runs its build step through a shell, and when that step fails it prints over a hundred lines of

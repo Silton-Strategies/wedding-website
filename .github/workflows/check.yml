@@ -96,8 +96,9 @@ jobs:
 
   # Hosts on Windows build and deploy from their own computer (START-HERE.md, step 8B), where paths start
   # with a drive letter and use backslashes, and `npm run deploy` runs the tests too. This runs the kit's own
-  # two repositories on Windows before each release. A family's private copy skips it, because GitHub counts
-  # Windows minutes double against a private repository's free allowance.
+  # two repositories on Windows before each release, on the newest LTS Node, which is what nodejs.org offers a
+  # host first. The check job above runs .node-version, the other version START-HERE names. A family's private
+  # copy skips it, because GitHub counts Windows minutes double against a private repository's free allowance.
   windows:
     if: >-
       ${{ github.repository == 'Silton-Strategies/brit-mitzvah-website' ||
@@ -112,7 +113,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version-file: .node-version
+          node-version: lts/*
           cache: npm
       - run: npm ci
       - run: npm run build
@@ -122,8 +123,8 @@ jobs:
 
   # Hosts on a Mac build and deploy from their own computer too (START-HERE.md, step 8B), where temporary
   # folders sit under /private/var and Git may be Apple's own. This runs the kit's own two repositories on macOS
-  # before each release. A family's private copy skips it, because GitHub counts macOS minutes ten times
-  # against a private repository's free allowance.
+  # before each release, on the newest LTS Node, as the Windows job does. A family's private copy skips it,
+  # because GitHub counts macOS minutes ten times against a private repository's free allowance.
   macos:
     if: >-
       ${{ github.repository == 'Silton-Strategies/brit-mitzvah-website' ||
@@ -138,7 +139,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version-file: .node-version
+          node-version: lts/*
           cache: npm
       - run: npm ci
       - run: npm run build
@@ -147,9 +148,9 @@ jobs:
       - run: npm run check:dev
 
   # START-HERE.md sends hosts to nodejs.org for the version marked LTS, which can be newer than the one in
-  # .node-version that the other jobs use. This runs the kit's own two repositories on that newest LTS, so a
-  # Node release that breaks the site shows here first. A family's copy skips it, since it runs the version
-  # its own computer has.
+  # .node-version that the check job uses. This runs the kit's own two repositories on that newest LTS on
+  # Linux too, so a Node release that breaks the site shows here first. A family's copy skips it, since it
+  # runs the version its own computer has.
   newest-lts:
     if: >-
       ${{ github.repository == 'Silton-Strategies/brit-mitzvah-website' ||

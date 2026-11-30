@@ -12,8 +12,9 @@
  * database or Worker of the site's name, which would belong to another site. On Cloudflare's GitHub
  * deploys it stops any build that isn't on the live branch, a live branch that holds something main
  * doesn't, any build whose Worker name differs from wrangler.jsonc, and any build of a commit that is no
- * longer its branch's newest. Either way, Wrangler publishes only a build the tests passed on. The kit's demo
- * deploys only with CLOUDFLARE_ACCOUNT_ID set, so it can't land in an account with a real event.
+ * longer its branch's newest. Either way, Wrangler publishes only a build that finished and that the tests
+ * passed on. The kit's demo deploys only with CLOUDFLARE_ACCOUNT_ID set, so it can't land in an account with a
+ * real event.
  *
  * Each stop that a host may need to pass on purpose has its own variable, named in its message:
  * REPO_PRIVATE_CONFIRMED, DEPLOY_OUTSIDE_MAIN, DEPLOY_FROM_COMPUTER, EXISTING_NAME_CONFIRMED, KEEP_SAMPLE_WORDS,
@@ -73,7 +74,7 @@ if (fromWrangler) {
   // Only `npm test` leaves the note that the tests passed on this build (scripts/record-tests.mjs).
   // Cloudflare's usual build command for Astro is `npm run build` alone, and an assistant on a computer
   // often runs `npm run build && npx wrangler deploy`, so either would otherwise publish untested code.
-  const { TESTS_PASSED } = await import('./record-tests.mjs');
+  const { TESTS_PASSED, BUILD_PASSED } = await import('./record-tests.mjs');
   const note = join(root, 'dist', TESTS_PASSED);
   const built = args.includes('--built-from') ? (args[args.indexOf('--built-from') + 1] ?? '').split('-')[0] : '';
   const ran = existsSync(note) ? readFileSync(note, 'utf8').trim().split('-')[0] : undefined;
@@ -82,6 +83,14 @@ if (fromWrangler) {
     console.error(ci
       ? 'Nothing was published, because the kit\'s tests didn\'t run on this build, so a change that breaks the site could go live. In the Cloudflare dashboard, open Workers & Pages, then your Worker, then Settings, Build, and set the Build command to npm run build && npm test. Then build again (START-HERE.md, step 8A-2).'
       : 'Nothing was published, because the kit\'s tests didn\'t run on this build, so a change that breaks the site could go live. Run npm run deploy instead, which builds the site, runs the tests and then publishes (START-HERE.md, step 8B).');
+    endBuild();
+  }
+  // The tests can pass on a build that stopped partway, as when the privacy check found a guest's phone number
+  // in a public file and the tests ran after it anyway. Only a build that reached its last check leaves this note.
+  if (!existsSync(join(root, 'dist', BUILD_PASSED))) {
+    console.error(ci
+      ? 'Nothing was published, because this build didn\'t finish. One of its checks stopped it, like the privacy check, and its message is further up in this build log, after "Stopped before going live". Fix what it says. In the Cloudflare dashboard, open Workers & Pages, then your Worker, then Settings, Build, and check that the Build command is npm run build && npm test, with && between them, so the tests run only after a build that finished. Then build again (START-HERE.md, step 8A-2).'
+      : 'Nothing was published, because the last build didn\'t finish. One of its checks stopped it, like the privacy check, and its message starts with "Stopped before going live". Fix what it says, then run npm run deploy, which builds the site, runs the tests and publishes only when every step passes (START-HERE.md, step 8B).');
     endBuild();
   }
   if (ci) {
@@ -93,7 +102,7 @@ if (fromWrangler) {
       console.error(`Nothing was published from this build, because a newer publish is on its way. The ${moved.branch} branch has moved on to commit ${moved.tip.slice(0, 7)} since this build of ${moved.building.slice(0, 7)} started, and Cloudflare builds that newer commit too. Publishing this older one now could replace it. Nothing needs fixing: under your Worker's Deployments, check that the build of ${moved.tip.slice(0, 7)} finishes.`);
       endBuild();
     }
-    if (moved?.unread) console.warn(loudly(`GitHub's ${moved.branch} branch couldn't be read from Cloudflare's copy of the repository, so nothing checked that this build is of its newest commit. The build goes on. If two merges into ${moved.branch} landed minutes apart, check under your Worker's Deployments that the newest one is the one live.`));
+    if (moved?.unread) console.warn(loudly(`GitHub's ${moved.branch} branch couldn't be read from Cloudflare's copy of the repository, so nothing checked that this build is of its newest commit. The build goes on. If two merges into ${moved.branch} landed minutes apart, check under your Worker's Deployments that the newest one is the one live. If this shows on every build, Cloudflare's copy can't reach GitHub by itself, so this check can't run for your site, and that look at Deployments stands in for it.`));
   }
   // Cloudflare's GitHub deploys and `npm run deploy` ran every other check before the build.
   if (ci || process.env.npm_lifecycle_event === 'deploy') process.exit(0);
@@ -208,7 +217,7 @@ for (const [f, text] of Object.entries(pageText)) {
 // passwords and every sign-in fails, with nothing saying why.
 if (process.env.WORKERS_CI !== '1') {
   const devVars = join(root, '.dev.vars');
-  const makeIt = 'Make it again as plain text: in the terminal, in this folder, run cp .dev.vars.example .dev.vars, then change the two passwords in it, or ask your assistant to make it (START-HERE.md, step 8B).';
+  const makeIt = 'Make it again as plain text: in the terminal, in this folder, run cp .dev.vars.example .dev.vars, then change the two passwords in it, or ask your assistant to make it (START-HERE.md, step 8B). If .dev.vars.example is gone, make .dev.vars with two lines of your own: GUEST_PASSWORD="..." and ADMIN_PASSWORD="...".';
   const bytes = existsSync(devVars) ? readFileSync(devVars) : undefined;
   if (bytes && /^\s*\{\\rtf/.test(bytes.subarray(0, 200).toString('utf8'))) warnings.push(`.dev.vars is saved as rich text, so npm run dev can't read the passwords in it. ${makeIt}`);
   // Windows Notepad's "Unicode" is UTF-16, which starts with one of these two marks and puts a zero byte
@@ -431,7 +440,7 @@ if (ci) {
     const seen = testsFollowBuild();
     if (seen.follow === false) {
       const typed = seen.command.trim().replace(/\s+/g, ' ');
-      problems.push(`Nothing was published, because this build's command (${typed.length > 80 ? `${typed.slice(0, 77)}...` : typed}) doesn't run the kit's tests after the build, so a change that breaks the site could go live. In the Cloudflare dashboard, open Workers & Pages, then your Worker, then Settings, Build, and set the Build command to npm run build && npm test. Then build again (START-HERE.md, step 8A-2).`);
+      problems.push(`Nothing was published, because this build's command (${typed.length > 80 ? `${typed.slice(0, 77)}...` : typed}) doesn't run the kit's tests after the build, joined to it with &&, so a build that stopped partway or a change that breaks the site could go live. In the Cloudflare dashboard, open Workers & Pages, then your Worker, then Settings, Build, and set the Build command to npm run build && npm test, exactly like that on one line. Then build again (START-HERE.md, step 8A-2).`);
     }
   }
 
@@ -464,7 +473,7 @@ if (ci) {
     // Cloudflare's copy may hold only the live branch and be unable to fetch main, and stopping there would
     // stop every publish and teach the hosts to waive this check for good. So only a main that was read
     // and doesn't match stops the build.
-    else if (onMain === undefined) loud.push(`GitHub's main couldn't be read from Cloudflare's copy of the repository, so nothing checked that the ${LIVE_BRANCH} branch holds only what main holds. The build goes on. Make every change on main and publish it by merging main into ${LIVE_BRANCH} (START-HERE.md, step 8A-3), and check under your Worker's Deployments that what went live is what you merged.`);
+    else if (onMain === undefined) loud.push(`GitHub's main couldn't be read from Cloudflare's copy of the repository, so nothing checked that the ${LIVE_BRANCH} branch holds only what main holds. The build goes on. Make every change on main and publish it by merging main into ${LIVE_BRANCH} (START-HERE.md, step 8A-3), and check under your Worker's Deployments that what went live is what you merged. If this shows on every build, Cloudflare's copy can't reach GitHub by itself, so this check can't run for your site, and that look at Deployments after each publish stands in for it.`);
   }
 
   // The Worker name typed in the dashboard is the one that goes live, so every check above would be about a

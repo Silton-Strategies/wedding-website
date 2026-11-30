@@ -1,4 +1,5 @@
 import { defineMiddleware } from 'astro:middleware';
+import type { APIContext } from 'astro';
 import { ensureSchema } from './lib/db';
 import { IN_PLACE, isAdminPath, isForeignPost, readSession, safeReturnPath, sessionWithoutDatabase, type Session } from './lib/auth';
 import { blankPrivate, hideLinkCodes } from './lib/log';
@@ -12,10 +13,14 @@ const LINK_STEP = /^\/invitation\/[^/]+\/?$/;
 const OPEN = [/^\/sign-in\/?$/, LINK_STEP, /^\/lost-link\/?$/, /^\/admin\/sign-in\/?$/, /^\/robots\.txt$/];
 /**
  * Pages built from the site's own files that, for a shared-password guest, read nothing from the database:
- * the home page, the pages in content/pages, the not-found page and calendar files. They still show to a
- * signed-in visitor while the database isn't answering, so a guest on the way can find the time and place.
+ * the home page, the pages in content/pages, the not-found page, calendar files and photos. While the
+ * database isn't answering, they may still show to a shared-password or host sign-in, with only what the
+ * shared password opens, so a guest on the way can find the time and place (sessionWithoutDatabase).
  */
-const WITHOUT_DATABASE = ['/', '/[page]', '/404', '/calendar/[slug].ics'];
+const WITHOUT_DATABASE = ['/', '/[page]', '/404', '/calendar/[slug].ics', '/photos/[name]'];
+
+/** A setup mistake is never covered over, so the hosts see what to change. */
+const isSetupError = (err: unknown) => err instanceof Error && (err.name === 'SiteSetupError' || (err.cause instanceof Error && err.cause.name === 'SiteSetupError'));
 
 /**
  * An address as a page might be picked from it: decoded (twice over, for "%2561" written for "%61"),
@@ -84,17 +89,7 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
       ctx.locals.session = null;
       return withHeaders(await next(), false);
     }
-    // A setup mistake is never covered over, so the hosts see what to change.
-    const setup = err instanceof Error && (err.name === 'SiteSetupError' || (err.cause instanceof Error && err.cause.name === 'SiteSetupError'));
-    const shared = !setup && (ctx.request.method === 'GET' || ctx.request.method === 'HEAD') && WITHOUT_DATABASE.includes(ctx.routePattern)
-      && !isAdminPath(plainPath(url.pathname)) ? await sessionWithoutDatabase(ctx.cookies, url) : null;
-    if (shared) {
-      const said = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
-      console.error(JSON.stringify({ page: hideLinkCodes(url.pathname), error: `Shown without the database: ${blankPrivate(hideLinkCodes(said.slice(0, 300)))}` }));
-      ctx.locals.session = shared;
-      ctx.locals.withoutDatabase = true;
-      return withHeaders(await next(), false);
-    }
+    if (await showWithoutDatabase(ctx, err)) return withHeaders(await next(), false);
     // Those pages offer Sign out, which only clears this browser's cookie, so a guest on a borrowed
     // device can still sign out while the database isn't answering.
     if (ctx.routePattern === '/sign-out' && ctx.request.method === 'POST') {
@@ -130,10 +125,38 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
     // The form takes the place of the page at the same address, so the page itself is never sent.
     res = await next(`/sign-in/?${IN_PLACE}`);
   } else {
-    res = await next();
+    try {
+      res = await next();
+    } catch (err) {
+      // A sign-in checked against the key this copy read in the last minute needs no database, so a
+      // database that stops answering shows up only once the page reads from it. The page is shown again
+      // the way it would be a minute later, instead of the error page.
+      if (!(await showWithoutDatabase(ctx, err))) throw err;
+      return withHeaders(await next(), false);
+    }
   }
   return withHeaders(res, !!session && url.pathname.startsWith('/photos/') && res.status === 200);
 });
+
+/**
+ * Whether a page that failed may be shown again with only what the shared password opens, for a request
+ * whose sign-in allows that while the database isn't answering. When it may, the request is set up for
+ * that view and the failure is logged.
+ */
+async function showWithoutDatabase(ctx: APIContext, err: unknown): Promise<boolean> {
+  const { url } = ctx;
+  const page = !isSetupError(err) && (ctx.request.method === 'GET' || ctx.request.method === 'HEAD')
+    && WITHOUT_DATABASE.includes(ctx.routePattern) && !isAdminPath(plainPath(url.pathname));
+  const shared = page ? await sessionWithoutDatabase(ctx.cookies, url) : null;
+  if (!shared) return false;
+  const said = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+  console.error(JSON.stringify({ page: hideLinkCodes(url.pathname), error: `Shown without the database: ${blankPrivate(hideLinkCodes(said.slice(0, 300)))}` }));
+  ctx.locals.session = shared;
+  ctx.locals.withoutDatabase = true;
+  // The events read for the failed try are read again for this view.
+  delete ctx.locals.visible;
+  return true;
+}
 
 /** A redirect whose headers can still be added to, which a Response.redirect's can't. */
 const moved = (to: string, status: number) => new Response(null, { status, headers: { Location: to } });

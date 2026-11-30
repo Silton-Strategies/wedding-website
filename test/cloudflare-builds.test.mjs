@@ -74,6 +74,8 @@ test('a live build whose shallow, live-only copy can\'t fetch main warns and goe
   const r = await run(['--config', config], { cwd: copy, env: ci() });
   assert.equal(r.code, 0, r.out);
   assert.match(r.out, /Warning: GitHub's main couldn't be read from Cloudflare's copy of the repository, so nothing checked that the live branch holds only what main holds\. The build goes on\./);
+  // Nothing shows yet how Cloudflare's copy reaches a private repository, so the host is told what a warning on every build means.
+  assert.match(r.out, /If this shows on every build, Cloudflare's copy can't reach GitHub by itself, so this check can't run for your site, and that look at Deployments after each publish stands in for it\./);
   assert.doesNotMatch(r.out, /Nothing was published/);
 });
 
@@ -104,6 +106,12 @@ test('a Cloudflare build publishes only when the tests ran on that build', async
     execFileSync('git', ['-C', site, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-q', '--allow-empty', '-m', 'start']);
     execFileSync(process.execPath, [join(site, 'scripts/record-tests.mjs')], { cwd: site, env: { ...process.env, npm_lifecycle_event: 'test' } });
     const head = execFileSync('git', ['-C', site, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+    // Tests that ran after a build that stopped partway, as with `npm run build; npm test`, don't count.
+    const unfinished = await gate(head);
+    assert.equal(unfinished.code, 1, unfinished.out);
+    assert.match(unfinished.out, /Nothing was published, because this build didn't finish/);
+    // The privacy check, the build's last step, leaves this note when it passes.
+    writeFileSync(join(site, 'dist', '.build-passed'), 'The build finished.\n');
     assert.equal((await gate(head)).code, 0);
     // A note left by tests on another commit doesn't count for this build.
     const other = await gate(commit);

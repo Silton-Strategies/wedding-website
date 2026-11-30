@@ -201,18 +201,26 @@ async function versionWith(key: CryptoKey, secret: string): Promise<string> {
 }
 
 /**
+ * How long a running copy of the site trusts the signing key it last read once the database stops
+ * answering. "Sign everyone out" made from another copy reaches this one only when it reads the key
+ * again, so an old cookie could otherwise open the shared details here for a whole outage.
+ */
+const KEY_OUTAGE_MS = 6 * 3600_000;
+
+/**
  * The sign-in a request carries, checked without the database, for the few pages that still show,
  * with only what the shared password opens, while the database isn't answering. Only the signing key
- * this running copy of the site last read can check a cookie, so a copy that hasn't read it yet lets
- * no one in this way. A household's link and the events it was invited to live in the database, so a
- * household that was removed or given a new link can't be told apart from one still invited. That is
- * why every cookie, whatever door it came in by, opens no more than the shared password does, and why a
- * site with no shared password opens nothing this way. A shared-password or host sign-in must still
- * have been made with today's password, which the Worker's own settings hold. Every page checks the
- * sign-in in full again once the database answers, so a lock-out made meanwhile still holds.
+ * this running copy of the site read in the last six hours can check a cookie, so a copy that has just
+ * started lets no one in this way. A shared-password or host sign-in must still have been made with
+ * today's password, which the Worker's own settings hold, and a site with no shared password opens
+ * nothing this way. A personal link sign-in never gets in this way. Which events a household is invited
+ * to, and whether its link was replaced or the household removed, live only in the database, and the
+ * shared view would show it events it isn't invited to and leave out its own, so it gets the error page,
+ * which points to the invitation. Every page checks the sign-in in full again once the database answers,
+ * so a lock-out made meanwhile still holds.
  */
 export async function sessionWithoutDatabase(cookies: AstroCookies, url: URL): Promise<Session | null> {
-  const key = cached?.key;
+  const key = cached && Date.now() - cached.at < KEY_OUTAGE_MS ? cached.key : undefined;
   const shared = guestPassword();
   const token = cookies.get(cookieName(url))?.value;
   if (!key || !shared || !token || !token.includes('.')) return null;
@@ -222,8 +230,7 @@ export async function sessionWithoutDatabase(cookies: AstroCookies, url: URL): P
   const admin = adminPassword();
   const allowed =
     s.r === 'guest' ? !!s.v && s.v === (await versionWith(key, shared))
-    : s.r === 'admin' ? !!admin && !!s.v && s.v === (await versionWith(key, admin))
-    : s.r === 'household' && typeof s.h === 'string' && !!s.h;
+    : s.r === 'admin' && !!admin && !!s.v && s.v === (await versionWith(key, admin));
   if (!allowed) return null;
   // A shared-password sign-in keeps its id, so the reply note its browser holds still reads as its own.
   return { r: 'guest', v: '', exp: s.exp, ...(s.r === 'guest' && typeof s.i === 'string' ? { i: s.i } : {}) };

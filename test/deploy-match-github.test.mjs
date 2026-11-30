@@ -121,6 +121,7 @@ test('a bare wrangler deploy of a build made from another commit, or with uncomm
   mkdirSync(join(copy, 'dist'), { recursive: true });
   const gate = (from) => {
     writeFileSync(join(copy, 'dist/.tests-passed'), `${from}\n`);
+    writeFileSync(join(copy, 'dist/.build-passed'), 'The build finished.\n');
     return check(dir, { args: ['--from-wrangler', '--built-from', from], using: join(copy, 'scripts/check-config.mjs'), env: { WRANGLER_COMMAND: 'deploy', ...waived } });
   };
   const other = await gate('b'.repeat(40));

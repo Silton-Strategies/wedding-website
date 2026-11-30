@@ -333,11 +333,15 @@ export async function saveHouseholdReply(
   const mine = 'EXISTS (SELECT 1 FROM households WHERE id = ? AND rev = ?)';
   const answering = "SELECT id FROM people WHERE household_id = ? AND status = 'invited' AND plus_one_of IS NULL";
   const keepGuests = declining.length ? ` AND plus_one_of NOT IN (${declining.map(() => '?').join(',')})` : '';
+  // A form opened before an import lowered how many guests someone may bring would lose a guest it names
+  // without a word, so the whole save is refused instead and the page shows the reply as it is now.
+  const mostGuests = JSON.stringify([...new Map(guests.map((g) => [g.host, g.n])).entries()]);
   const stmts: D1PreparedStatement[] = [
     d.prepare(
       `UPDATE households SET rev = ? WHERE id = ? AND COALESCE(rev, '') = ?
-       AND NOT EXISTS (SELECT 1 FROM settings WHERE key = 'rsvp_closed' AND value = '1')`,
-    ).bind(after, household.id, before),
+       AND NOT EXISTS (SELECT 1 FROM settings WHERE key = 'rsvp_closed' AND value = '1')
+       AND NOT EXISTS (SELECT 1 FROM json_each(?) j JOIN people p ON p.id = json_extract(j.value, '$[0]') WHERE p.plus_ones < json_extract(j.value, '$[1]'))`,
+    ).bind(after, household.id, before, mostGuests),
     // Answers and guests are removed and written again, so a guest whose name was cleared is gone and nothing
     // needs a long list of ids. Someone taken off the guest list keeps their answers and their named guest,
     // so adding them back to the sheet brings both back. Only the people this form answers for are cleared.

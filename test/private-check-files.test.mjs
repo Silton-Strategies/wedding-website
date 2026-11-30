@@ -42,9 +42,12 @@ function run(tracked, { loose = {}, gitconfig } = {}) {
   }
 }
 
-// Put together here, so this file itself holds no address or number for the check to find.
+// Put together here, so this file itself holds no address or number for the check to find. Both can never
+// reach anyone: .invalid is a top-level domain set aside never to exist, and no North American area code
+// is ever an N11 service code like 311, yet the check catches both the way it catches a real guest's.
 const at = '@';
-const list = `name\temail\tphone\r\nAnn Lee\tann${at}gmail.com\t(612) ${'734'}-2291\r\n`;
+const phone = `(311) ${'456'}-7890`;
+const list = `name\temail\tphone\r\nAnn Lee\tann${at}guests.invalid\t${phone}\r\n`;
 const utf16le = (text, bom = true) => Buffer.concat([bom ? Buffer.from([0xff, 0xfe]) : Buffer.alloc(0), Buffer.from(text, 'utf16le')]);
 const utf16be = (text, bom = true) => Buffer.concat([bom ? Buffer.from([0xfe, 0xff]) : Buffer.alloc(0), Buffer.from(text, 'utf16le').swap16()]);
 
@@ -110,7 +113,7 @@ test('Office, OpenDocument and email files stop the check anywhere but public/, 
 });
 
 test('a page hidden from Git by the host\'s own settings is still checked, because the build still publishes it', () => {
-  const page = { 'content/pages/party-draft.md': `---\ntitle: Party\n---\n\nCall (612) ${'734'}-2291.\n` };
+  const page = { 'content/pages/party-draft.md': `---\ntitle: Party\n---\n\nCall ${phone}.\n` };
   const hidden = (dir) => {
     writeFileSync(join(dir, '.host-ignore'), '*-draft.md\n');
     return `[core]\n\texcludesFile = ${join(dir, '.host-ignore').replace(/\\/g, '/')}\n[status]\n\tshowUntrackedFiles = no\n`;

@@ -49,6 +49,7 @@ export const EXAMPLE_PASSWORDS = { guest: 'pick-a-guest-password', admin: 'pick-
  * The example guest passwords the guides show. A host or their assistant may copy one as it is, and a
  * stranger who finds a site made with the kit can try them, so they open nothing either.
  * test/published-passwords.test.mjs fails if the guides show an example that isn't listed here.
+ * Only made-up examples from the kit's own docs go here. A host's real password never does, since the site refuses every password on this list.
  */
 export const GUIDE_PASSWORDS = ['maple river lantern', 'blue kite orchard sunday'] as const;
 const PUBLISHED = [...Object.values(DEMO_PASSWORDS), ...Object.values(EXAMPLE_PASSWORDS), ...GUIDE_PASSWORDS].map(normalizePassword);

@@ -70,5 +70,10 @@ export function testsFollowBuild({ own = process.env.npm_lifecycle_script, ...re
   const command = startedBy(rest).find((c) => c !== own && BUILD.test(c));
   if (command === undefined) return { follow: undefined };
   const m = BUILD.exec(command);
-  return { follow: TESTS.test(command.slice(m.index + m[0].length)), command };
+  const after = command.slice(m.index + m[0].length);
+  const t = TESTS.exec(after);
+  // Only && runs the tests when the build passed. After ; || & or a new line they run even when the build
+  // stopped partway, as on a privacy problem, and their note would then let that build go live.
+  const between = t ? after.slice(0, t.index) : '';
+  return { follow: Boolean(t) && between.includes('&&') && !/[;|&\n\r]/.test(between.replaceAll('&&', '')), command };
 }

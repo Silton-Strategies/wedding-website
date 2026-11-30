@@ -46,15 +46,20 @@ Accessibility means a site works for people with different abilities and devices
 
    The rest of the page still runs left to right. Your assistant can mark every phrase at once.
 
+   `dir="rtl"` and the class `hebrew` are only for words written in that language's own letters, like מזל טוב. Hebrew words spelled in English letters, like mazel tov, Shabbat, kippah or challah, stay as they are, with no span. Inside a right-to-left span, a colon or period at the edge jumps to the wrong side, so `**Mazel tov:**` would show as ":Mazel tov", and a screen reader would read English letters in a Hebrew voice. Words like these are part of the English around them, so they need no span at all.
+
    For a name under the big name on the home page, `event.config.ts` does the same with `hero.hebrewName` for Hebrew, or `hero.otherName` for any other script, which takes the name, its language code and, for a right-to-left language, its direction, like `otherName: { text: 'سارة', lang: 'ar', dir: 'rtl' }`. The language code is a short tag like `ko`, `zh-Hant`, `ar` or `hi`, not a word like `korean`, and the build stops on one it can't read.
 
    **Paste this to your AI assistant:**
 
    ```
    Find every phrase in content/pages that isn't in English. Wrap each
-   one in a span with the right lang code, and add dir="rtl" for a
-   language written right to left. Give Hebrew phrases the class hebrew
-   too, so they use the Hebrew font. Tell me which languages you found.
+   one in a span with the right lang code. Add dir="rtl" only to words
+   written in the letters of a right-to-left language, like Hebrew or
+   Arabic letters, and give words in Hebrew letters the class hebrew
+   too, so they use the Hebrew font. Leave words spelled in English
+   letters, like mazel tov or Shabbat, unmarked, and keep any bold label
+   or punctuation outside the span. Tell me which languages you found.
    ```
 
 7. **Test on a phone.** Most guests will open your link on a phone. Open your own test invitation on a phone, reply, change your reply and read every page.

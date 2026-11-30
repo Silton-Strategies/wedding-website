@@ -83,7 +83,7 @@ test('a household erased while an Apply saves stays erased, and the host is told
   await importGuests(sheet(person('A', 'A-1', 'Ann'), person('B', 'B-1', 'Bo')), origin);
   before(/INSERT INTO households/, () => deleteHousehold('A'));
   const done = await importGuests(sheet(person('A', 'A-1', 'Ann', 'ann@example.com'), person('B', 'B-1', 'Bo', 'bo@example.com')), origin);
-  assert.match(done.problems[0], /A household was erased while this import was saving/);
+  assert.match(done.problems[0], /A household or a person was erased while this import was saving/);
   assert.equal((await db().prepare("SELECT COUNT(*) AS n FROM households WHERE id = 'A'").first()).n, 0);
   assert.equal((await db().prepare("SELECT COUNT(*) AS n FROM people WHERE household_id = 'A'").first()).n, 0);
 });

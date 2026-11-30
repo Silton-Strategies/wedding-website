@@ -83,8 +83,8 @@ Contrast is how much a color stands out from the color behind it. Guests with lo
 
 WCAG is the international guideline for accessible websites, and the kit holds every theme to its AA level, on all three grounds:
 
-- **At least 4.5 to 1** for reading text, the small labels, and button text on its button.
-- **At least 3 to 1** for titles, which are large, and for form borders, the focus ring, checkboxes and buttons against the page.
+- **At least 4.5 to 1** for reading text, titles (their color also colors small text, like the current menu link), the small labels, and button text on its button.
+- **At least 3 to 1** for form borders, the focus ring, checkboxes and buttons against the page.
 
 Check it with this command, which your AI assistant can run for you:
 

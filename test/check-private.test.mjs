@@ -49,12 +49,12 @@ test('a spreadsheet anywhere in the repository stops the build, except the made-
 
 test('an email or phone in any tracked file stops the build, and the log names only the file and line', () => {
   // Put together here, so this file itself holds no address or number for the check to find.
-  const contact = `Ask pat.real${'@'}mailbox.invalid or call (612) ${'734'}-2291`;
+  const contact = `Ask pat.real${'@'}mailbox.invalid or call (311) ${'456'}-7890`;
   const r = run({ ...site, 'notes/todo.txt': `first line\n${contact}\n` });
   assert.equal(r.code, 1);
   assert.match(r.out, /notes\/todo\.txt, line 2, has an email address/);
   assert.match(r.out, /notes\/todo\.txt, line 2, has what looks like a phone number/);
-  assert.doesNotMatch(r.out, /pat\.real|734/);
+  assert.doesNotMatch(r.out, /pat\.real|456-7890/);
 });
 
 test('an international phone number written with + is caught, and the example numbers pass', () => {
@@ -92,7 +92,7 @@ test('a phone number written with slashes, or in wide or Arabic digits, is caugh
   // Built from parts, so this file holds no real-looking number for the check to find.
   const wide = (s) => s.replace(/\d/g, (d) => String.fromCodePoint(0xff10 + Number(d)));
   const arabic = (s) => s.replace(/\d/g, (d) => String.fromCodePoint(0x0660 + Number(d)));
-  const us = `(612) ${'734'}-2291`;
+  const us = `(311) ${'456'}-7890`;
   for (const real of [`030/${'1234'}567`, `299/734/${'22'}91`, `+49 30/${'1234'}567`, wide(us), arabic(`054-${'734'}-2291`), `ｔｅｌ ${wide(`020 ${'71'}23 ${'45'}67`)}`]) {
     const r = run({ ...site, 'notes.md': `Call ${real}\n` });
     assert.equal(r.code, 1, real);

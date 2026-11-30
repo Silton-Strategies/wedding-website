@@ -16,7 +16,7 @@ Six years, two apartments and one very loud cat later, Morgan proposed on the ri
 
 ## The wedding party
 
-These are the friends and family who will stand with us at the ceremony.
+These are the friends and family standing with us.
 
 - **Alex Rivers,** Jamie's oldest friend
 - **Chris Ellis,** Morgan's brother

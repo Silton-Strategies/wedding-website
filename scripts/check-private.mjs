@@ -1,7 +1,7 @@
 // Runs after the build and before any deploy, and in GitHub's check. Plain files skip the sign-in check,
 // so anyone on the internet could read them, and anything in the repository stays in its history for good.
 // This stops when something private would go out either way.
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join, sep } from 'node:path';
 
@@ -29,15 +29,17 @@ const walk = (dir, fn) => {
 // strangers, so its words must be drawn as shapes or the drawing kept behind the sign-in.
 const svgWords = /<(?:[\w-]+:)?(?:text|tspan|textPath)[\s>/]/i;
 const wordsInDrawing = (p) => `${p} has words written in it as text, and anyone can open the files in public/ without signing in, so strangers could read them. If it's a picture for guests, move it to content/photos/. If it's an ornament whose words aren't private, turn the words into shapes in your drawing app (often called Convert to outlines or Object to path).`;
-walk('dist/client', (p, name) => {
+walk('dist/client', (found, name) => {
+  // Every message names the file the same way on Windows, macOS and Linux.
+  const p = found.split(sep).join('/');
   if (/^(_headers|\.assetsignore)$/.test(name)) return;
   if (!/\.(woff2?|css|js|svg)$/i.test(name)) problems.push(`${p} would be public without a sign-in. Move it to content/photos/.`);
   if (!/\.svg$/i.test(name)) return;
-  const drawing = readFileSync(p, 'utf8');
+  const drawing = readFileSync(found, 'utf8');
   // A drawing can carry a script, which would run on the site.
   if (/<script|on\w+\s*=|javascript:/i.test(drawing)) problems.push(`${p} has a script inside. Remove it.`);
   // A drawing copied from public/ is named once, by its own file there (step 3).
-  if (svgWords.test(drawing) && !existsSync(join('public', ...p.split(sep).slice(2)))) problems.push(wordsInDrawing(p));
+  if (svgWords.test(drawing) && !existsSync(join('public', ...p.split('/').slice(2)))) problems.push(wordsInDrawing(p));
 });
 
 // The files in the repository. GitHub's Upload files button ignores .gitignore, so a guest list
@@ -116,6 +118,8 @@ for (const f of files) {
 //   Australia, 06 xx xx xx xx in France, or 030 xxxxxxx in Germany. A US ZIP code with its four extra digits,
 //   like 02134-1234, and a date with a time, like 01.05.2027 10.00, 01/05/27 10.00 or 2027-05-01 09 00, look
 //   the same, so they pass. So do times and dates alone, which have too few digits.
+// A phone extension written right after the last digits, like x12, ext12, ext.12 or #12, or a word joined on
+// with an underscore, like _home, doesn't hide the number.
 // Numbers written as digits alone, like 07700900123, look too much like an id or a date to tell apart, so
 // they are not caught. Neither is a number written at home without a 0 first, as in India or Brazil.
 // London's 020 7946 0000 to 0999 is set aside for examples too, as 555-01xx is.
@@ -126,12 +130,12 @@ for (const f of files) {
 // Only the file and line are printed, because build logs can be read by more people than the repository.
 const email = /[A-Z0-9._%+-]+@(?!example\.(?:com|org|net)(?![\w-]|\.\w))[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 const noReply = /^(?:no-?reply|git)@/i;
-const phone = /(?<![\w./])\(?[2-9]\d{2}\)?[ .\/\-\u00a0\u2010-\u2015\u202f]{0,3}[2-9]\d{2}[ .\/\-\u00a0\u2010-\u2015\u202f]{0,3}\d{4}(?!\w|\/\d)|(?<![\w+])\+\d(?:[ ().\/\-\u00a0\u2010-\u2015\u202f]{0,2}\d){7,14}(?!\d)/g;
+const phone = /(?<![\w./])\(?[2-9]\d{2}\)?[ .\/\-\u00a0\u2010-\u2015\u202f]{0,3}[2-9]\d{2}[ .\/\-\u00a0\u2010-\u2015\u202f]{0,3}\d{4}(?!(?![xX]\d|[eE][xX][tT]\.?\s?\d|_)\w|\/\d)|(?<![\w+])\+\d(?:[ ().\/\-\u00a0\u2010-\u2015\u202f]{0,2}\d){7,14}(?!\d)/g;
 // After the 00 or 011 come a country code, which never starts with 0, and the rest of the number.
 const dialedAbroad = /(?<![\w.+\-\u2010-\u2015/])(?:00|011)[ .\/\-\u00a0\u2010-\u2015\u202f]{0,2}[1-9](?:[ ().\/\-\u00a0\u2010-\u2015\u202f]{0,2}\d){7,14}(?!\d|[.,/\-\u2010-\u2015]\d)/g;
 // The first group is the 0 and up to four digits, maybe in brackets. Nothing that continues the number, like
 // another digit after a dot, may follow, so the end of a longer run of digits is never taken alone.
-const homePhone = /(?<![\w.+\-\u2010-\u2015/])(?:\(0\d{1,4}\)|0\d{1,4})(?:[ .\/\-\u00a0\u2010-\u2015\u202f]{1,3}\d{2,8}){1,4}(?!\w|[.,/\-\u2010-\u2015]\d)/g;
+const homePhone = /(?<![\w.+\-\u2010-\u2015/])(?:\(0\d{1,4}\)|0\d{1,4})(?:[ .\/\-\u00a0\u2010-\u2015\u202f]{1,3}\d{2,8}){1,4}(?!(?![xX]\d|[eE][xX][tT]\.?\s?\d|_)\w|[.,/\-\u2010-\u2015]\d)/g;
 const zipPlusFour = /^0\d{4}[-\u2010-\u2015]\d{4}$/;
 // A day, a month and a year in either order, like 01.05.2027, 01/05/2027 or 0000-01-01, or a date with a short
 // year and then a time, like 01.05.27 10.00. A French number written with dots alone has no space in it, so it
@@ -367,8 +371,16 @@ function gifHasComment(b) {
   return false;
 }
 
+// The build's last step, so this note in the build folder is how a deploy knows the build finished and
+// passed this check (scripts/check-config.mjs, --from-wrangler). Without it, a build command that goes on to
+// the tests after a failed build, like `npm run build; npm test`, would leave a build that can still go live.
+// It sits outside dist/client and dist/server, so it is never published, and `astro build` empties the folder,
+// so a note from an earlier build never counts for a newer one.
+const BUILD_PASSED = join('dist', '.build-passed');
 if (problems.length) {
+  rmSync(BUILD_PASSED, { force: true });
   console.error(`Stopped before going live:\n- ${problems.join('\n- ')}`);
   process.exit(1);
 }
+if (existsSync('dist')) writeFileSync(BUILD_PASSED, 'The build finished and passed the privacy check.\n');
 console.log('Private check passed: no stray files, spreadsheets, documents, contact details or oversized photos.');

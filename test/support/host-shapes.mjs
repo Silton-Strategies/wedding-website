@@ -9,8 +9,9 @@ import { availableParallelism } from 'node:os';
  * asked to rewrite each page usually does. The other shapes start from the sample's events:
  * - minimal: a single event of the kind "other", with no pages, no photos, no guide button and no
  *   .github/ISSUE_TEMPLATE, which START-HERE says a host may delete. Its host has also tidied up the kit's
- *   own files: the guides, CHANGELOG.md, CONTRIBUTING.md and GitHub's check are gone, and START-HERE.md and
- *   README.md hold the host's own notes, so a test that reads them as the kit wrote them fails here;
+ *   own files: every one in TIDIED_FILES is gone, and START-HERE.md and README.md hold the host's own
+ *   notes, one of them naming the guest password, so a test that needs a kit file the site never reads, or
+ *   reads one as the kit wrote it, or prints or stops on a host's password in their notes, fails here;
  * - punctuated: titles a host may well write, each starting with "The" and holding a curly apostrophe and
  *   & ( ) +, and a photo but no pages folder, so a test that builds a pattern from a raw title fails here;
  * - reversed: the events typed last day first, which the site puts back in date order;
@@ -25,7 +26,7 @@ import { availableParallelism } from 'node:os';
  */
 export const SHAPES = {
   renamed: 'with the sample\'s pages rewritten, one event renamed, one added and no notes to the hosts left',
-  minimal: 'with one event, no pages, no photos, no issue forms and the kit\'s guides and GitHub check deleted',
+  minimal: 'with one event, no pages, no photos, and the kit\'s docs, sample settings file and preview scripts deleted',
   punctuated: 'with titles that start with "The" and hold ’ & ( ) +, a photo and no pages folder',
   reversed: 'with the events typed last day first',
   'one-day': 'with every event on one day, typed evening first',
@@ -34,6 +35,22 @@ export const SHAPES = {
   'after-event': 'run a month after its last event',
   staging: 'on the staging branch, built and tested as Cloudflare\'s staging build does',
 };
+
+/**
+ * The kit's own files that the site never reads, which a host may delete once their site is set up. A test
+ * that needs one of them, or reads it as the kit wrote it, would stop every publish in a copy without it.
+ */
+export const TIDIED_FILES = ['AGENTS.md', 'CLAUDE.md', 'SECURITY.md', 'CODE_OF_CONDUCT.md', 'CHANGELOG.md', 'CONTRIBUTING.md', 'guides', '.github', '.dev.vars.example', 'scripts/build-preview.mjs', 'scripts/publish-preview.mjs'];
+
+/** The docs a host rewrites as notes of their own, with nothing left of the kit's words. */
+export const REWRITTEN_FILES = ['START-HERE.md', 'README.md'];
+
+/**
+ * A host's own note, as a host may write it, that names the guest password their invitations show. The
+ * tests that read the docs must never print that password or stop on it, and must never suggest adding it
+ * to the kit's list of published passwords, which would close the host's own door.
+ */
+export const hostNote = (password) => `# Our garden party\n\nNotes for ourselves: order the lemonade, and ask about chairs. The guest password \`${password}\` is printed on the invitation, like \`${password}\`.\n`;
 
 /** The longest one copy took on a busy Linux machine with 4 cores. Two copies there ran out of a 600 s limit. */
 export const SLOWEST_SEEN_MS = 330_000;

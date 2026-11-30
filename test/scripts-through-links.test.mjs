@@ -10,13 +10,18 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symli
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { cleanEnv, siteRoot } from './support/site-copy.mjs';
+import { withoutScript } from './support/sample-shape.mjs';
+
+const PREVIEW_SCRIPTS = ['build-preview.mjs', 'publish-preview.mjs'];
 
 let home;
 let linked;
 before(() => {
   home = realpathSync(mkdtempSync(join(tmpdir(), 'scripts-through-links-')));
   const real = join(home, 'real');
-  for (const f of ['scripts/record-tests.mjs', 'scripts/site-name.mjs', 'scripts/build-preview.mjs', 'scripts/publish-preview.mjs', 'scripts/sample-check.mjs', 'src/lib/validate.ts']) {
+  // A family's copy may have deleted the preview scripts, which the site never runs.
+  const previews = withoutScript(...PREVIEW_SCRIPTS) ? [] : PREVIEW_SCRIPTS.map((f) => `scripts/${f}`);
+  for (const f of ['scripts/record-tests.mjs', 'scripts/site-name.mjs', ...previews, 'scripts/sample-check.mjs', 'src/lib/validate.ts']) {
     cpSync(join(siteRoot, f), join(real, f));
   }
   mkdirSync(join(real, 'dist'));
@@ -35,8 +40,8 @@ test('npm test leaves its note for Cloudflare when the site folder is reached th
   assert.equal(existsSync(join(home, 'real', 'dist', '.tests-passed')), true);
 });
 
-test('the preview scripts still run and answer when the site folder is reached through a link', () => {
-  for (const script of ['scripts/build-preview.mjs', 'scripts/publish-preview.mjs']) {
+test('the preview scripts still run and answer when the site folder is reached through a link', { skip: withoutScript(...PREVIEW_SCRIPTS) }, () => {
+  for (const script of PREVIEW_SCRIPTS.map((f) => `scripts/${f}`)) {
     // Started with no folder to work on, each one says how it's used and stops.
     const r = node(script);
     assert.equal(r.status, 1, `${script}:\n${r.stdout}${r.stderr}`);

@@ -164,8 +164,10 @@ const field = (name: string, fallback?: string | number | null) => (posted ? Str
 const yesNo = [{ value: 'yes', label: 'Yes' }, { value: 'no', label: 'No' }];
 const solo = listed.length === 1;
 // Children are listed for their own answers, but an adult is the one answering for the household.
+// Siblings invited without a parent are answered for by a parent who isn't on the list, so they aren't
+// asked which child is answering, and the page never names a child as the one who replied.
 const grownUps = listed.filter((p) => !p.is_child);
-const answerers = grownUps.length ? grownUps : listed;
+const answerers = grownUps.length ? grownUps : listed.slice(0, 1);
 const counted = !!household?.headcount;
 const countFor = (slug: string, field: string, group: Person[]) => {
   if (posted) return String(posted.get(field) ?? '');
@@ -346,7 +348,7 @@ const sentLines = lastSent && openRsvpEvent ? [
     <SectionHeading label={saved ? 'Your reply' : noForm ? 'RSVP' : 'Kindly reply'} title={saved ? 'Thank you' : !open && session.r !== 'admin' ? 'Replies are closed' : noForm ? 'How to reply' : household ? 'Will you join us?' : openTitle} level="h1" />
     {open && !saved && !replied && !noForm && !(hasReply && !posted) && (late ? <p class="center">We’d still love to hear from you.</p> : <p class="center">Please reply by {rsvpBy.long}.</p>)}
     {open && !saved && !posted && hasReply && listed.length > 0 && (
-      <p class="center">{solo ? 'You' : 'Your household'} replied{repliedOn && ` on ${repliedOn}`}{!solo && lastAnswerer ? `, last changed by ${nameOf(lastAnswerer)}` : ''}. {solo || counted ? 'To change it, change anything below and send it again.' : 'To change it, say who is answering, change anything below and send it again.'}</p>
+      <p class="center">{solo ? 'You' : 'Your household'} replied{repliedOn && ` on ${repliedOn}`}{!solo && lastAnswerer && grownUps.length ? `, last changed by ${nameOf(lastAnswerer)}` : ''}. {solo || counted || answerers.length === 1 ? 'To change it, change anything below and send it again.' : 'To change it, say who is answering, change anything below and send it again.'}</p>
     )}
 
     {session.r === 'admin' && <p class="message center">You’re signed in as an admin. Replies are on the <a href="/admin/">admin page</a>.</p>}
@@ -497,7 +499,7 @@ const sentLines = lastSent && openRsvpEvent ? [
                     ask={`whether ${solo ? 'you’re' : `${nameOf(p)} is`} bringing ${n === 1 ? 'a guest' : 'another guest'}`} error={errorFor(`bring:${p.id}:${n}`)} />
                   <div data-if-bring={`bring:${p.id}:${n}`}>
                     <Field label={solo ? `Your ${guestOwn(n)}’s name` : `${nameOf(p)}’s ${guestOwn(n)}’s name`} name={`plus:${p.id}:${n}`} maxlength={MAX.guestName} value={field(`plus:${p.id}:${n}`, existing ? `${existing.first} ${existing.last}`.trim() : '')}
-                      hint="Optional. If you don’t know it yet, leave it blank and we’ll still count your guest." />
+                      hint={`Optional. If you don’t know it yet, leave it blank and we’ll still count ${solo ? 'your' : 'this'} guest.`} />
                   </div>
                 </div>
               );

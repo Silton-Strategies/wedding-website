@@ -9,9 +9,12 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync,
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { makeStatic, previewBanner, PREVIEW_SOURCE, sourceRefusals, sourceState } from '../scripts/build-preview.mjs';
-import { FETCH_MAIN, KIT_IDENTITY, publish } from '../scripts/publish-preview.mjs';
 import { cleanEnv } from './support/site-copy.mjs';
+import { loadScript, withoutScript } from './support/sample-shape.mjs';
+
+const { makeStatic, previewBanner, PREVIEW_SOURCE, sourceRefusals, sourceState } = await loadScript('build-preview.mjs');
+const { FETCH_MAIN, KIT_IDENTITY, publish } = await loadScript('publish-preview.mjs');
+const skip = withoutScript('build-preview.mjs', 'publish-preview.mjs');
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 // The test's own commits need a name, which a test computer may not have set. The scripts must not use it.
@@ -40,7 +43,7 @@ function repoAt(name) {
   return { dir, git, env };
 }
 
-test('a clean folder gives its commit, and every change Git shows is named', () => {
+test('a clean folder gives its commit, and every change Git shows is named', { skip }, () => {
   const { dir, git } = repoAt('state');
   const head = git('rev-parse', 'HEAD');
   assert.deepEqual(sourceState(dir), { commit: head, changes: [] });
@@ -65,7 +68,7 @@ test('a clean folder gives its commit, and every change Git shows is named', () 
   assert.equal(sourceState(dir, { exclude: 'my-preview' }).changes.includes('my-preview/index.html'), false);
 });
 
-test('outside a repository, or before its first commit, there is no commit to name', () => {
+test('outside a repository, or before its first commit, there is no commit to name', { skip }, () => {
   const plain = join(home, 'plain');
   mkdirSync(plain);
   const ceiling = process.env.GIT_CEILING_DIRECTORIES;
@@ -99,7 +102,7 @@ function sampleSite(name) {
   return site;
 }
 
-test('the build stops before anything is built while a change isn\'t committed, unless asked to go on', () => {
+test('the build stops before anything is built while a change isn\'t committed, unless asked to go on', { skip }, () => {
   const site = sampleSite('dirty-build');
   const out = join(site.dir, 'static-preview');
   const run = (...extra) => spawnSync(process.execPath, [join(site.dir, 'scripts/build-preview.mjs'), out, '--base', '/our-site/', ...extra], { cwd: site.dir, env: site.env, encoding: 'utf8' });
@@ -117,7 +120,7 @@ test('the build stops before anything is built while a change isn\'t committed, 
   assert.match(anyway.stdout, /Building the sample site/);
 });
 
-const page = makeStatic('<!doctype html><html><head><meta charset="utf-8"><title>Sample</title></head><body><p>Hello</p></body></html>\n', { origin: 'http://localhost:1', lookup: () => undefined, banner: previewBanner() });
+const page = skip ? '' : makeStatic('<!doctype html><html><head><meta charset="utf-8"><title>Sample</title></head><body><p>Hello</p></body></html>\n', { origin: 'http://localhost:1', lookup: () => undefined, banner: previewBanner() });
 
 /** A finished preview folder, with the note build-preview.mjs writes of where it came from. */
 function preview(name, source) {
@@ -130,7 +133,7 @@ function preview(name, source) {
   return dir;
 }
 
-test('publishing names the commit the preview was built from, only once GitHub\'s main has it, and as the kit', () => {
+test('publishing names the commit the preview was built from, only once GitHub\'s main has it, and as the kit', { skip }, () => {
   const kit = repoAt('publish');
   const origin = join(home, 'publish-origin.git');
   spawnSync('git', ['init', '-q', '--bare', origin]);
@@ -184,7 +187,7 @@ test('publishing names the commit the preview was built from, only once GitHub\'
   }
 });
 
-test('a page\'s skip link stays first, with the banner right after it', () => {
+test('a page\'s skip link stays first, with the banner right after it', { skip }, () => {
   const opts = { origin: 'http://localhost:1', lookup: (p) => (p === '/' ? '' : undefined), banner: previewBanner({ links: [{ label: 'The door', href: '/' }] }) };
   const withSkip = makeStatic('<html><head><meta charset="utf-8"></head><body class="site-page">\n  <a class="skip" href="#main">Skip to the page</a>\n  <header><a href="/">Home</a></header><main id="main"><p>Hi</p></main></body></html>', opts);
   const skip = withSkip.indexOf('Skip to the page');

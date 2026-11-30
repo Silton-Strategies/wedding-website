@@ -1,5 +1,6 @@
 // Checks that every theme's colors are easy to read, by the WCAG AA standard:
-// 4.5 to 1 for reading text, 3 to 1 for large titles, field edges and focus rings.
+// 4.5 to 1 for reading text, 3 to 1 for field edges and focus rings. Titles are held to 4.5 too,
+// because the title color also colors small text, like the current menu link and small headings.
 // Ornaments are decoration, so they are not checked.
 import { readdirSync } from 'node:fs';
 
@@ -13,7 +14,7 @@ const lum = (c) => hex(c).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 
 const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
 
 const pairs = [
-  ['text', 'background', 4.5], ['label', 'background', 4.5], ['title', 'background', 3],
+  ['text', 'background', 4.5], ['label', 'background', 4.5], ['title', 'background', 4.5],
   ['edge', 'background', 3], ['focus', 'background', 3], ['accent', 'background', 3],
   ['buttonText', 'button', 4.5], ['button', 'background', 3],
 ];

@@ -8,15 +8,18 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, write
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { pagesBase } from '../scripts/build-preview.mjs';
 import { cleanEnv } from './support/site-copy.mjs';
+import { loadScript, withoutScript } from './support/sample-shape.mjs';
+
+const { pagesBase } = await loadScript('build-preview.mjs');
+const skip = withoutScript('build-preview.mjs');
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 
 // GitHub's SSH address, put together here so the privacy check doesn't read it as someone's email address.
 const sshUser = ['git', 'github.com'].join('@');
 
-test('the base comes from GITHUB_REPOSITORY first, then from any form of the origin remote\'s address', () => {
+test('the base comes from GITHUB_REPOSITORY first, then from any form of the origin remote\'s address', { skip }, () => {
   assert.equal(pagesBase({ repository: 'example-family/our-wedding', remote: 'https://github.com/example-family/other.git' }), '/our-wedding/');
   for (const remote of [
     'https://github.com/example-family/our-wedding.git',
@@ -51,7 +54,7 @@ function sampleSite() {
 // Without GITHUB_REPOSITORY, which GitHub's own runs set, and with Git kept from finding a repository around the folder.
 const envFor = (site) => cleanEnv({ GIT_CEILING_DIRECTORIES: dirname(site) });
 
-test('with no --base and no repository to read, the script asks for --base and builds nothing', () => {
+test('with no --base and no repository to read, the script asks for --base and builds nothing', { skip }, () => {
   const site = sampleSite();
   try {
     const out = join(site, 'preview-out');
@@ -65,7 +68,7 @@ test('with no --base and no repository to read, the script asks for --base and b
   }
 });
 
-test('with no --base, the origin remote\'s name is used, and a --base given is used as it is', () => {
+test('with no --base, the origin remote\'s name is used, and a --base given is used as it is', { skip }, () => {
   const site = sampleSite();
   try {
     const env = envFor(site);

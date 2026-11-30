@@ -4,12 +4,18 @@
 // or the tests print a password that a real site would take, so a new example has to be added to
 // GUIDE_PASSWORDS in src/lib/env.ts, or the test has to make its password at run time
 // (support/passwords.mjs).
+//
+// The docs and .dev.vars.example are checked only in the kit itself. In a family's copy those files are
+// theirs to delete or rewrite, and a note of their own may well name their real password, which must not
+// stop their publish or turn up in a build log, and which must never go on the kit's list, since every
+// password on it is refused at the door. So no message here prints a password, only where it was found.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fakeD1 } from './support/d1.mjs';
+import { KIT_ONLY } from './support/sample-shape.mjs';
 
 const { guestPassword, adminPassword, GUIDE_PASSWORDS } = await import('../src/lib/env.ts');
 
@@ -32,23 +38,24 @@ function files(dir, keep) {
  */
 function docExamples(text) {
   const found = [];
-  for (const line of text.split('\n')) {
+  for (const [i, line] of text.split('\n').entries()) {
     if (!/password/i.test(line)) continue;
     const chain = '((?:`[^`]+`(?:,\\s*|\\s+(?:or|and)\\s+)?)+)';
     for (const [, run] of line.matchAll(new RegExp(`\\bpasswords?\\s+${chain}`, 'gi')))
-      for (const [, pw] of run.matchAll(/`([^`]+)`/g)) if (/^[\p{L}' -]+$/u.test(pw)) found.push(pw);
+      for (const [, pw] of run.matchAll(/`([^`]+)`/g)) if (/^[\p{L}' -]+$/u.test(pw)) found.push({ pw, line: i + 1 });
     for (const [, run] of line.matchAll(new RegExp(`\\b(?:like|such as|for example|e\\.g\\.,?)\\s+${chain}`, 'gi')))
       for (const [, pw] of run.matchAll(/`([^`]+)`/g))
-        if (/^\p{Ll}+(?: \p{Ll}+)+$/u.test(pw) && !/^(?:npm|npx|git|node|wrangler|cd)\b/.test(pw)) found.push(pw);
+        if (/^\p{Ll}+(?: \p{Ll}+)+$/u.test(pw) && !/^(?:npm|npx|git|node|wrangler|cd)\b/.test(pw)) found.push({ pw, line: i + 1 });
   }
   return found;
 }
 
 /** The passwords a test file sets for the site from a written-out value. */
 function testPasswords(text) {
+  const line = (index) => text.slice(0, index).split('\n').length;
   const found = [];
-  for (const [, , pw] of text.matchAll(/\b(GUEST|ADMIN)_PASSWORD\s*[:=]\s*'([^']+)'/g)) found.push(pw);
-  for (const [, pw] of text.matchAll(/^const (?:GUEST|ADMIN|OLD|NEW)\w*\s*=\s*'([^']+)'/gm)) found.push(pw);
+  for (const m of text.matchAll(/\b(GUEST|ADMIN)_PASSWORD\s*[:=]\s*'([^']+)'/g)) found.push({ pw: m[2], line: line(m.index) });
+  for (const m of text.matchAll(/^const (?:GUEST|ADMIN|OLD|NEW)\w*\s*=\s*'([^']+)'/gm)) found.push({ pw: m[1], line: line(m.index) });
   return found;
 }
 
@@ -57,33 +64,31 @@ const opens = (pw) => {
   return { guest: guestPassword() !== undefined, admin: adminPassword() !== undefined };
 };
 
-const docs = files(root, (name) => /\.(md|mdx|txt)$/i.test(name)).map((f) => ({ file: relative(root, f), found: docExamples(readFileSync(f, 'utf8')) }));
-
-test('every example password the docs print is treated as not set, so a host who copies one gets a closed door', () => {
-  const all = docs.flatMap(({ file, found }) => found.map((pw) => ({ file, pw })));
+test('every example password the kit\'s docs print is treated as not set, so a host who copies one gets a closed door', { skip: KIT_ONLY }, () => {
+  const all = files(root, (name) => /\.(md|mdx|txt)$/i.test(name)).flatMap((f) => docExamples(readFileSync(f, 'utf8')).map((x) => ({ file: relative(root, f), ...x })));
   assert.ok(all.length > 0, 'the docs show the demo passwords at least, so finding none means this check stopped reading them');
-  for (const { file, pw } of all) assert.deepEqual(opens(pw), { guest: false, admin: false }, `${file} shows "${pw}" as an example password. Add it to GUIDE_PASSWORDS in src/lib/env.ts.`);
+  for (const { file, line, pw } of all)
+    assert.ok(Object.values(opens(pw)).every((open) => !open), `Line ${line} of ${file} shows an example password that a real site would take. If it's an example made up for the kit's docs, add it to GUIDE_PASSWORDS in src/lib/env.ts. A real password never goes there, since the site refuses every password on that list.`);
 });
 
-test('the sample passwords in .dev.vars.example are treated as not set', () => {
+test('the sample passwords in .dev.vars.example are treated as not set', { skip: KIT_ONLY }, () => {
   const sample = readFileSync(join(root, '.dev.vars.example'), 'utf8');
-  const found = [...sample.matchAll(/^\w*PASSWORD="([^"]*)"/gm)].map(([, pw]) => pw);
-  assert.ok(found.length >= 2);
-  for (const pw of found) assert.deepEqual(opens(pw), { guest: false, admin: false }, pw);
+  const found = [...sample.matchAll(/^(\w*PASSWORD)="([^"]*)"/gm)];
+  assert.ok(found.length >= 2, '.dev.vars.example shows a sample GUEST_PASSWORD and ADMIN_PASSWORD');
+  for (const [, name, pw] of found) assert.ok(Object.values(opens(pw)).every((open) => !open), `The sample ${name} in .dev.vars.example would open a real site. It must be one of EXAMPLE_PASSWORDS in src/lib/env.ts.`);
 });
 
 test('no test prints a password that a real site would take', () => {
   const tests = files(fileURLToPath(new URL('.', import.meta.url)), (name) => name.endsWith('.mjs'));
   for (const f of tests)
-    for (const pw of testPasswords(readFileSync(f, 'utf8')))
-      assert.deepEqual(opens(pw), { guest: false, admin: false }, `${relative(root, f)} sets the password "${pw}". Use one from support/passwords.mjs instead.`);
+    for (const { pw, line } of testPasswords(readFileSync(f, 'utf8')))
+      assert.ok(Object.values(opens(pw)).every((open) => !open), `Line ${line} of ${relative(root, f)} sets a password that a real site would take. Use one from support/passwords.mjs instead.`);
 });
 
 test('the guides’ examples stay refused however a phone types them', () => {
-  for (const pw of GUIDE_PASSWORDS) {
-    for (const typed of [pw.toUpperCase(), pw.replaceAll(' ', ''), ` ${pw[0].toUpperCase()}${pw.slice(1)} `]) {
-      assert.deepEqual(opens(typed), { guest: false, admin: false }, typed);
-    }
+  for (const [i, pw] of GUIDE_PASSWORDS.entries()) {
+    const typed = { 'in capitals': pw.toUpperCase(), 'with no spaces': pw.replaceAll(' ', ''), 'capitalized, with spaces around it': ` ${pw[0].toUpperCase()}${pw.slice(1)} ` };
+    for (const [how, value] of Object.entries(typed)) assert.ok(Object.values(opens(value)).every((open) => !open), `GUIDE_PASSWORDS[${i}] typed ${how} opens the site`);
   }
   // A password of the host's own that only shares words with an example is kept.
   assert.deepEqual(opens(`${GUIDE_PASSWORDS[0]} again`), { guest: true, admin: true });

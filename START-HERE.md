@@ -258,7 +258,7 @@ Cloudflare calls this Workers Builds. A Worker is the small program that runs yo
 3. Pick your repository from the list.
 4. Fill in the settings:
    - **Project name:** the exact name from step 4. It has to match the `name` in `wrangler.jsonc`, or the build stops.
-   - **Build command:** `npm run build && npm test`. Type exactly this, because Cloudflare may fill in only `npm run build`. It builds the site, then runs the kit's own tests, so a change that breaks something stops before it goes live. A build without the tests publishes nothing and says "Nothing was published, because the kit's tests didn't run on this build". The tests add a few minutes to each publish. They leave a small file, `dist/.tests-passed`, behind for that check. Git ignores it, and it's harmless.
+   - **Build command:** `npm run build && npm test`. Type exactly this, because Cloudflare may fill in only `npm run build`. It builds the site, then runs the kit's own tests, so a change that breaks something stops before it goes live. A build without the tests publishes nothing and says "Nothing was published, because the kit's tests didn't run on this build". The tests add a few minutes to each publish. Type `&&` between them, not `;` or a new line, because a build that stops partway, like on a privacy problem, then publishes nothing either. They leave two small files, `dist/.build-passed` and `dist/.tests-passed`, behind for that check. Git ignores them, and they're harmless.
    - **Deploy command:** leave it as `npx wrangler deploy` for now. Later, for the weeks around your reply date and the event, we recommend changing it to `npx wrangler versions upload`, so nothing reaches guests until you press **Deploy** yourself ([guide 1](guides/01-setup.md#press-deploy-yourself-in-the-busy-weeks)).
    - **Builds for non-production branches** (it may say **Enable Preview Builds**): turn this off. Those builds would try to put your drafts online at an address of their own. The site's own check stops every build that isn't for the `live` branch, but leaving them off keeps it simple.
    - Leave everything else as it is, including the path, which is also called the root directory.
@@ -356,7 +356,7 @@ To publish later changes, merge them into main, then run `npm run deploy` again 
 
 The site uses two passwords, and they're the only ones it needs.
 
-- **The guest password** opens the general view of the site, for anyone you tell it to. Make it three or more ordinary random words that are easy to type on a phone, like `maple river lantern` or `blue kite orchard sunday`. Don't take words from your invitation, like a name or the date, because anyone who has seen the invitation could guess them. It must be at least 8 characters, not counting spaces or dashes. Capital letters, spaces and dashes don't matter when guests type it, so a guest who heard it said aloud, or whose phone turns - into –, still gets in.
+- **The guest password** opens the general view of the site, for anyone you tell it to. Make it three or more ordinary random words that are easy to type on a phone, like `maple river lantern` or `blue kite orchard sunday`, but not those exact words, because the site refuses the guides' examples. Don't take words from your invitation, like a name or the date, because anyone who has seen the invitation could guess them. It must be at least 8 characters, not counting spaces or dashes. Capital letters, spaces and dashes don't matter when guests type it, so a guest who heard it said aloud, or whose phone turns - into –, still gets in.
 - **The admin password** is yours alone. It opens the guest list, the replies and the settings, and it works only at the `/admin/` address. It must be at least 16 characters and different from the guest password. Let a password manager make one for you. The site refuses an admin password that's too short or the same as the guest one, and it has to be typed exactly.
 
 You type both into Cloudflare yourself. They're called secrets because Cloudflare keeps them hidden after you save them.
@@ -493,8 +493,10 @@ Your site is live, tested and on its way to your guests.
   My copy's version is the "version" in its package.json. Please find the
   kit's newest release on its GitHub Releases page, and use the kit's files
   as they are in that release, not its main branch. If the kit has no
-  release yet, stop and tell me. Don't read its main branch instead. Read
-  its CHANGELOG.md from the newest entry back to my version, starting with
+  release yet, stop and tell me. Don't read its main branch instead. If
+  my version is the same as that release's, or newer, stop and tell me
+  my copy is up to date, and change nothing. Otherwise read the kit's
+  CHANGELOG.md from the newest entry back to my version, starting with
   any security fixes and anything I need to do myself. Then compare my
   copy with that release and list, in plain words, what changed in each
   file that the kit's AGENTS.md in that release, under "Updating from the

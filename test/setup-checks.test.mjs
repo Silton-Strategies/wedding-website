@@ -223,6 +223,7 @@ test('a build made on another commit, or with uncommitted changes, doesn\'t go l
   mkdirSync(join(copy, 'dist'), { recursive: true });
   const gate = (from, env = {}) => {
     writeFileSync(join(copy, 'dist/.tests-passed'), `${from}\n`);
+    writeFileSync(join(copy, 'dist/.build-passed'), 'The build finished.\n');
     return run(process.execPath, [join(copy, 'scripts/check-config.mjs'), '--test-without-sample-check', '--from-wrangler', '--built-from', from, '--config', config], { env: { WRANGLER_COMMAND: 'deploy', ...env } });
   };
   assert.equal((await gate(head)).code, 0);

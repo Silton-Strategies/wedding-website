@@ -10,7 +10,7 @@ export interface EventItem {
   /** A short id with lowercase letters, numbers and hyphens, like "ceremony" or "welcome-dinner". It becomes a column in the guest list sheet. */
   slug: string;
   title: string;
-  /** A small line above the title, like "The celebration continues". */
+  /** A small line above the title, like "Friday night". */
   label?: string;
   /** The day, as YYYY-MM-DD. */
   date: string;

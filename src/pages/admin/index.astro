@@ -71,7 +71,7 @@ const rows = filter.show === 'no-reply' ? chaseOrder(picked) : picked;
 const unopenedCount = rows.filter((r) => !r.household.opened_at).length;
 const n = (count: number, word: string, many = `${word}s`) => `${count} ${count === 1 ? word : many}`;
 const fmt = (t: string | null) => (t ? new Date(`${t}Z`).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: site.timeZone }) : '');
-// Shared password replies can come from anyone who has the password, so they sit beside the guest list totals and never inside them.
+// Shared password replies can come from anyone who has the password, so they get their own line beside the guest list numbers, and the big total names them as its own part.
 const showOpen = Boolean(openRsvpEvent) || s.open.length > 0;
 // Each Remove button names its reply, so a screen reader can tell apart a reply and the newer one that replaced
 // it, which often share a name. Two still alike, sent by the same name in the same minute, are told apart by row.
@@ -113,11 +113,14 @@ const sinceBrings = sinceCheck ? comesBack(sinceCheck.replies.map((o) => o.id)) 
       {s.counts.map((c) => (
         <article class="count">
           <h2 class="heading">{title(c.slug)}</h2>
-          <p class="big">{c.yesAdults + c.yesKids + c.yesPlaces}</p>
-          <p class="note">coming from the guest list: {c.yesPlaces
+          {/* The big number is the one a host hands the caterer, so it counts everyone the event's own list
+              counts, shared-password yeses included, and names its two parts right under it. */}
+          <p class="big">{c.yesAdults + c.yesKids + c.yesPlaces + (s.openSlug === c.slug ? s.openCount.yesAdults + s.openCount.yesKids : 0)}</p>
+          {s.openSlug === c.slug && <p class="note">coming in all: {c.yesAdults + c.yesKids + c.yesPlaces} from the guest list and {s.openCount.yesAdults + s.openCount.yesKids} with the shared password</p>}
+          <p class="note">{s.openSlug === c.slug ? 'From the guest list' : 'coming from the guest list'}: {c.yesPlaces
             ? `${n(c.yesAdults, 'adult')}, ${n(c.yesKids, 'child', 'children')} and ${n(c.yesPlaces, 'person', 'people')} from families listed by size, who give one number for the whole family`
             : `${n(c.yesAdults, 'adult')} and ${n(c.yesKids, 'child', 'children')}`}</p>
-          {s.openSlug === c.slug && <p class="note">Also {n(s.openCount.yesAdults, 'adult')} and {n(s.openCount.yesKids, 'child', 'children')} said yes with the shared password. Those aren’t checked against your guest list, so they’re counted separately.</p>}
+          {s.openSlug === c.slug && <p class="note">With the shared password: {n(s.openCount.yesAdults, 'adult')} and {n(s.openCount.yesKids, 'child', 'children')}. Those replies aren’t checked against your guest list, so look over the list of them below for anyone counted twice.</p>}
           <p class="note">{c.no} not coming, {c.waiting} no reply yet, {c.invited} invited</p>
           <p class="note"><a href={`/admin/export/${c.slug}.csv`}>Download the {title(c.slug)} list</a></p>
         </article>

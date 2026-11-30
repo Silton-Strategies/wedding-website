@@ -9,7 +9,7 @@ import { isDemo } from '../../../lib/env';
  * the host's own computer, so a deployed site has no way in that skips the admin pages.
  */
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
-const local = (url: URL) => url.hostname === 'localhost' || url.hostname === '127.0.0.1';
+const local = (url: URL) => ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
 
 export const GET: APIRoute = async ({ params, url }) => {
   if (!local(url)) return json({ error: 'not found' }, 404);

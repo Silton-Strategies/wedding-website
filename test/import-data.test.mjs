@@ -199,7 +199,7 @@ test('Delete everything and Erase leave no guest names in the settings an unfini
   assert.equal(await count("SELECT COUNT(*) AS n FROM settings WHERE key IN ('import_lost_people', 'import_applied', 'contact') OR key LIKE 'unshown:%'"), 0);
 });
 
-test('a guest named on a form opened before an import lowered plus_ones_allowed isn’t saved', async () => {
+test('a form that names a guest an import has since taken away is refused, not saved without the guest', async () => {
   await site();
   await apply(sheet(person('H1', 'H1-1', 'Ann', 'Lee', { plus: 1 })));
   const before = await loadHousehold('H1');
@@ -210,8 +210,15 @@ test('a guest named on a form opened before an import lowered plus_ones_allowed 
   for (const s of slugs) f.set(`a:H1-1:${s}`, 'yes');
   f.set('bring:H1-1:1', 'yes');
   f.set('plus:H1-1:1', 'Jo Park');
-  await saveHouseholdReply(before.household, before.people, before.invitations, f);
+  // The whole save is refused, so the page shows the reply as it is now instead of saying it saved.
+  assert.equal((await saveHouseholdReply(before.household, before.people, before.invitations, f)).stale, 'changed');
   assert.equal(await count("SELECT COUNT(*) AS n FROM people WHERE plus_one_of = 'H1-1'"), 0);
+  assert.equal((await countsFor(slugs[0])).yesAdults, 0);
+  // Sent again from the page as it is now, with no guest to name, it saves.
+  const now = await loadHousehold('H1');
+  f.set('rev', now.household.rev ?? '');
+  f.delete('bring:H1-1:1'); f.delete('plus:H1-1:1');
+  assert.deepEqual((await saveHouseholdReply(now.household, now.people, now.invitations, f)).missing, []);
   assert.equal((await countsFor(slugs[0])).yesAdults, 1);
 });
 
@@ -390,5 +397,5 @@ test('a message alone on the guest list page takes focus, so a screen reader rea
   await site();
   const { html } = await render({ action: 'preview', csv: '' });
   assert.match(html, /<p class="message" role="status" id="page-message" tabindex="-1">Choose the CSV file or paste the sheet first\.<\/p>/);
-  assert.match(readFileSync(new URL('../src/pages/admin/guest-list.astro', import.meta.url), 'utf8'), /'erase-check', 'page-message'\]\.map\(\(id\) => document\.getElementById\(id\)\)\.find\(Boolean\)\)\?\.focus\(\)/);
+  assert.match(readFileSync(new URL('../src/pages/admin/guest-list.astro', import.meta.url), 'utf8'), /'erase-check', 'person-check', 'page-message'\]\.map\(\(id\) => document\.getElementById\(id\)\)\.find\(Boolean\)\)\?\.focus\(\)/);
 });

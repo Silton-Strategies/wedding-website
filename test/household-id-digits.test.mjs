@@ -73,10 +73,25 @@ test('the preview warns when the site would make person ids from a household_id 
   await site();
   const digits = await importGuests(sheet([{ household_id: '7', first: 'Cy', last: 'Ng' }, { household_id: '8', last: 'Ode', family_size: '2' }]), origin, { preview: true });
   assert.ok(digits.problems.some((x) => /Households 7 and 8 have household_ids made only of digits\. The person_ids the site makes from them, like 7-1, look like dates/.test(x)), digits.problems.join('\n'));
-  const lettered = await importGuests(sheet([{ household_id: 'H7', first: 'Cy', last: 'Ng' }, { household_id: '9', person_id: 'P9-1', first: 'Di', last: 'Ng' }]), origin, { preview: true });
-  assert.ok(!lettered.problems.some((x) => /made only of digits/.test(x)), 'typed person_ids and lettered household ids are left alone');
+  const lettered = await importGuests(sheet([{ household_id: 'H7', first: 'Cy', last: 'Ng' }, { household_id: 'H9', person_id: 'H9-1', first: 'Di', last: 'Ng' }]), origin, { preview: true });
+  assert.ok(!lettered.problems.some((x) => /made only of digits|reads as a date/.test(x)), 'lettered ids are left alone');
+  // Typed person_ids don't keep the household_id from changing, so a household of digits is named either way.
+  const typed = await importGuests(sheet([{ household_id: '9', person_id: '9-1', first: 'Di', last: 'Ng' }, { household_id: '9', person_id: '9-2', first: 'Ed', last: 'Ng' }]), origin, { preview: true });
+  assert.ok(typed.problems.some((x) => /Household 9 has a household_id made only of digits\. A person_id like 9-1 looks like a date/.test(x)), typed.problems.join('\n'));
   // A household already on the guest list keeps its id, because changing it now could cost it its reply.
   await apply(sheet([{ household_id: '7', first: 'Cy', last: 'Ng' }]));
   const later = await importGuests(sheet([{ household_id: '7', first: 'Cy', last: 'Ng' }]), origin, { preview: true });
   assert.ok(!later.problems.some((x) => /made only of digits/.test(x)));
+});
+
+test('the preview warns about person_ids a spreadsheet already turned into dates', async () => {
+  await site();
+  const rows = [['H9', '1-Sep', 'Di'], ['H9', '2-Sep', 'Ed'], ['H8', '9/1/2026', 'Fay'], ['H7', '2026-09-01', 'Gil'], ['H6', 'Ann-1', 'Ann'], ['H5', 'H5-1', 'Hal']];
+  const p = await importGuests(sheet(rows.map(([household_id, person_id, first]) => ({ household_id, person_id, first, last: 'Ng' }))), origin, { preview: true });
+  const line = p.problems.find((x) => /reads as a date/.test(x)) ?? '';
+  assert.match(line, /^Rows 2, 3, 4 and 5 have person_ids that a spreadsheet reads as a date, like 1-Sep\./, p.problems.join('\n'));
+  // Someone already saved under such an id keeps it without a word, since changing it now would cost their answers.
+  await apply(sheet([{ household_id: 'H9', person_id: '1-Sep', first: 'Di', last: 'Ng' }]));
+  const later = await importGuests(sheet([{ household_id: 'H9', person_id: '1-Sep', first: 'Di', last: 'Ng' }]), origin, { preview: true });
+  assert.ok(!later.problems.some((x) => /reads as a date/.test(x)));
 });

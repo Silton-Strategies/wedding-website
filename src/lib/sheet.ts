@@ -124,6 +124,12 @@ export function lettersLost(saved: string, typed: string): boolean {
  */
 export const questionMarkName = (v: string | null | undefined) => /\?\?|(^|\s)[\p{P}\p{S}]*\?[\p{P}\p{S}]*(?=\s|$)/u.test(v ?? '');
 /**
+ * Whether a name has a question mark right before a letter, as "Małgorzata Łukasiewicz" or "Nguyễn Văn An" come
+ * back from Excel's "CSV (Comma delimited)": "Ma?gorzata ?ukasiewicz", "Nguy?n V?n An". A question mark a host
+ * types after a word, like "Guest?", is left alone.
+ */
+export const questionMarkLetter = (v: string | null | undefined) => /\?\p{L}/u.test(v ?? '');
+/**
  * A name read in the wrong encoding: “JosÃ©” or “Oâ€™Brien” where a UTF-8 file was read as Western European
  * text, or “JosŽ” and “Mu–oz” where a Mac Roman file was, as Excel for Mac's Comma Separated Values saves one.
  * In the first, each accented letter becomes two or three characters. In the second, it becomes a capital or
@@ -376,6 +382,13 @@ export function householdRenames(rows: SheetRow[], existing: ExistingPerson[], n
 
 /** An id with the zeros taken off the front of each number in it, the way a spreadsheet turns 003 into 3. */
 const withoutZeros = (id: string) => id.replace(/(^|\D)0+(?=\d)/g, '$1');
+/**
+ * An id a spreadsheet reads as a date: 9-1 or 9/1/2026, 2026-09-01, or what it writes in their place, like
+ * 1-Sep or Sep-26. Names of months are matched only whole or as their usual short form, so Ann-1 isn't one.
+ */
+const MONTH = '(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec|january|february|march|april|june|july|august|september|october|november|december)';
+const DATE_ID = new RegExp(`^(\\d{1,2}[-/.]\\d{1,2}([-/.]\\d{2,4})?|\\d{4}[-/.]\\d{1,2}[-/.]\\d{1,2}|\\d{1,2}[- ]${MONTH}([- ]\\d{2,4})?|${MONTH}[- ]\\d{1,4})$`, 'i');
+export const looksLikeDate = (id: string) => DATE_ID.test(id.trim());
 /** The number of a family's numbered place, like 2 for Guest 2, or 0 for anyone listed by name. */
 export const placeNumber = (p: { first: string }) => Number(/^Guest (\d+)$/.exec(p.first)?.[1] ?? 0);
 
@@ -479,6 +492,7 @@ export function planImport(rows: SheetRow[], existing: ExistingPerson[], eventKe
       }
       const named = ids.map((id) => known.get(id)).filter((p): p is ExistingPerson => !!p && !/^Guest \d+$/.test(p.first));
       if (named.length) toCounted.push({ id: hid, names: named.map((p) => full(p.first, p.last)) });
+      if (!/^\d+$/.test((c.family_size ?? '').trim())) noteOdd('size', r.row, 'family_size', c.family_size ?? '', plural(places, 'place', 'places'));
       if (size > MAX_PLACES) problems.push(`Row ${r.row} has a family_size of ${size}, but a family listed by size can have at most ${MAX_PLACES} places, so it gets ${MAX_PLACES}. List a bigger family by name, or as two households.`);
       const kids = c.children === undefined || c.children === '' ? null : Math.max(0, Math.min(places, Math.floor(Number(c.children) || 0)));
       // A family whose sheet gives no number of children keeps the places saved as children, so a trimmed sheet
@@ -627,10 +641,18 @@ export function planImport(rows: SheetRow[], existing: ExistingPerson[], eventKe
   for (const h of households) h.dropped = (listedIn.get(h.id) ?? []).filter((p) => !claimed.has(p.id));
   // An id like 1-1 reads as a date to a spreadsheet, which changes it the next time the sheet is saved. Only a
   // household new to the guest list is named, because changing the id of one that has a link could cost it its reply.
-  const digitsOnly = [...drafts.keys()].filter((hid) => madeFor.has(hid) && /^\d+$/.test(hid) && !listedIn.has(hid));
+  const digitsOnly = [...drafts.keys()].filter((hid) => /^\d+$/.test(hid) && !listedIn.has(hid));
   if (digitsOnly.length) {
     const one = digitsOnly.length === 1;
-    problems.push(`${one ? 'Household' : 'Households'} ${rowListOf(digitsOnly)} ${one ? 'has a household_id' : 'have household_ids'} made only of digits. The person_ids the site makes from ${one ? 'it' : 'them'}, like ${digitsOnly[0]}-1, look like dates to a spreadsheet, which can change them when the sheet is saved, and a spreadsheet can turn 001 into 1. Before you send any links, put a letter at the start, like H${digitsOnly[0]}.`);
+    const made = digitsOnly.some((hid) => madeFor.has(hid));
+    problems.push(`${one ? 'Household' : 'Households'} ${rowListOf(digitsOnly)} ${one ? 'has a household_id' : 'have household_ids'} made only of digits. ${made ? `The person_ids the site makes from ${one ? 'it' : 'them'}, like ${digitsOnly[0]}-1, look like dates to a spreadsheet` : `A person_id like ${digitsOnly[0]}-1 looks like a date to a spreadsheet`}, which can change them when the sheet is saved, and a spreadsheet can turn 001 into 1. Before you send any links, put a letter at the start, like H${digitsOnly[0]}${made ? '' : ` and H${digitsOnly[0]}-1`}.`);
+  }
+  // A person_id a spreadsheet already turned into a date, like 1-Sep for 9-1, comes back another way the next
+  // time the sheet is saved, and the people it names then look new, with their answers left behind.
+  const dated = households.filter((h) => !digitsOnly.includes(h.id)).flatMap((h) => h.people.filter((p) => !known.has(p.id) && looksLikeDate(p.id)));
+  if (dated.length) {
+    const at = [...new Set(dated.map((p) => p.row))];
+    problems.push(`${rowList(at)} ${at.length === 1 ? 'has a person_id' : 'have person_ids'} that a spreadsheet reads as a date, like ${dated[0].id}. A spreadsheet turns an id like 9-1 into a date such as 1-Sep, and can write it another way the next time the sheet is saved, so those people would look new. Before you send any links, give each a person_id that starts with a letter, like H9-1.`);
   }
   if (oddStatus.length) {
     const where = oddStatus.length === 1 ? `Row ${oddStatus[0].row} has` : `Rows ${oddStatus.slice(0, -1).map((o) => o.row).join(', ')} and ${oddStatus[oddStatus.length - 1].row} have`;
@@ -641,13 +663,14 @@ export function planImport(rows: SheetRow[], existing: ExistingPerson[], eventKe
   return { households, problems, blockers, moves, renames, toCounted, absent };
 }
 
-interface OddCell { kind: 'event' | 'plus' | 'age' | 'children'; row: number; column: string; value: string; read: string }
+interface OddCell { kind: 'event' | 'plus' | 'age' | 'children' | 'size'; row: number; column: string; value: string; read: string }
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 const HOW_TO_FILL: Record<OddCell['kind'], string> = {
   event: 'Event columns take Y or N.',
   plus: 'plus_ones_allowed takes a number from 0 to 3.',
   age: 'adult_or_child takes adult or child.',
   children: 'children takes how many of the family are children, as a number.',
+  size: 'family_size takes how many of the family are invited, as a whole number.',
 };
 
 /** "1", "1 and 2", or "1, 2, 3, 4, 5, 6 and 20 more". */

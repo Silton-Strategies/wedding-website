@@ -2,7 +2,7 @@ import { db, type Household, type Person } from './db';
 import { giveBackOpenReplies, randomToken, replaceSigningKey, replySaves, sha256 } from './auth';
 import { site, SLUGS, openRsvpEvent } from './config';
 import { wallToUtc } from './calendar';
-import { readSheet, planImport, householdRenames, householdName, inNameOrder, lettersLost, questionMarkName, garbledName, eventCellRead, fullEmail, rowList, madeName, toCsv, textPhone, unreadablePhone, phoneLostFormat, yes, markLatest, normName, normEmail, phoneDigits, samePhone, placeNumber, type ExistingPerson } from './sheet';
+import { readSheet, planImport, householdRenames, householdName, inNameOrder, lettersLost, questionMarkName, questionMarkLetter, garbledName, eventCellRead, fullEmail, rowList, madeName, toCsv, textPhone, unreadablePhone, phoneLostFormat, yes, markLatest, normName, normEmail, phoneDigits, samePhone, placeNumber, type ExistingPerson } from './sheet';
 
 export { parseCsv, readSheet, toCsv, householdName } from './sheet';
 
@@ -19,13 +19,15 @@ export function sheetTemplate(): string {
   const row = (vals: Record<string, string>) => sheetColumns().map((c) => vals[c] ?? '');
   const everything = Object.fromEntries(SLUGS.map((s) => [key(s), 'Y']));
   const publicOnly = Object.fromEntries(site.events.map((e) => [key(e.slug), yn(!!e.public)]));
+  // The examples use ids no host would pick for a real household, so a sheet that still holds them can't hand
+  // their links and replies to a real family given the same ids, like H001.
   return toCsv([
     sheetColumns(),
-    row({ household_id: 'H001', person_id: 'H001-1', household_name: 'The Rivera family', first: 'Sam', last: 'Rivera', adult_or_child: 'adult', ...everything, plus_ones_allowed: '0', email: 'sam@example.com', group: 'Family', status: 'invited' }),
-    row({ household_id: 'H001', person_id: 'H001-2', first: 'Lee', last: 'Rivera', adult_or_child: 'child', ...everything, plus_ones_allowed: '0', status: 'invited' }),
-    row({ household_id: 'H002', person_id: 'H002-1', first: 'Alex', last: 'Kim', adult_or_child: 'adult', ...publicOnly, plus_ones_allowed: '1', phone: '555-0100', group: 'Friends', status: 'invited' }),
+    row({ household_id: 'EX1', person_id: 'EX1-1', household_name: 'The Rivera family', first: 'Sam', last: 'Rivera', adult_or_child: 'adult', ...everything, plus_ones_allowed: '0', email: 'sam@example.com', group: 'Family', status: 'invited' }),
+    row({ household_id: 'EX1', person_id: 'EX1-2', first: 'Lee', last: 'Rivera', adult_or_child: 'child', ...everything, plus_ones_allowed: '0', status: 'invited' }),
+    row({ household_id: 'EX2', person_id: 'EX2-1', first: 'Alex', last: 'Kim', adult_or_child: 'adult', ...publicOnly, plus_ones_allowed: '1', phone: '555-0100', group: 'Friends', status: 'invited' }),
     // A family listed by size: family_size places, and the children column says how many of them are children.
-    row({ household_id: 'H003', household_name: 'The Okafor family', last: 'Okafor', adult_or_child: 'adult', ...publicOnly, family_size: '4', children: '2', email: 'okafor@example.com', group: 'Neighbors', status: 'invited' }),
+    row({ household_id: 'EX3', household_name: 'The Okafor family', last: 'Okafor', adult_or_child: 'adult', ...publicOnly, family_size: '4', children: '2', email: 'okafor@example.com', group: 'Neighbors', status: 'invited' }),
   ]);
 }
 
@@ -112,6 +114,11 @@ export interface ImportResult {
   toCounted: { id: string; names: string[] }[];
   /** Households whose id comes back with none of the same people, so they start over with a new link. */
   restarted: { id: string; name: string }[];
+  /**
+   * Households whose person_ids all come back with names none of their people had, so they start over as
+   * another family, also listed in `restarted`, unless `kept` says the host chose to keep them as the same family.
+   */
+  newFamily: { id: string; name: string; was: string; kept: boolean }[];
   /** Households missing from the sheet that have nobody left on the guest list, so they are marked uninvited. */
   emptied: { id: string; name: string }[];
   /**
@@ -174,6 +181,8 @@ export interface ImportResult {
   /** New links whose save never answered, so they may be saved without anyone seeing them. */
   linksUnsure?: boolean;
   problems: string[];
+  /** Set when an Apply stopped partway. Its first problem says why and what was saved. */
+  stopped?: boolean;
   /** Anything here stopped the import before it changed anything. */
   blockers: string[];
 }
@@ -219,6 +228,9 @@ const newVersion = (d: D1Database, mark = randomToken(9)) =>
 const BATCH_LIMIT = 900;
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 const fullName = (p: { first: string; last: string }) => [p.first, p.last].filter(Boolean).join(' ');
+/** The words of a person's name, leaving out the Guest and number a family listed by size gives each place. */
+const nameWords = (p: { first: string; last: string }) =>
+  new Set(normName(`${p.first} ${p.last}`).split(/[\s\-'’.,]+/).filter((w) => w && w !== 'guest' && !/^\d+$/.test(w)));
 
 /** How many single-letter changes turn one word into the other, to spot a misspelled event column. */
 function distance(a: string, b: string): number {
@@ -267,7 +279,7 @@ export const scrubbed = (err: unknown) => (err instanceof Error ? `${err.name}: 
  * With `expectPlan`, it writes only if the changes are still the ones that preview showed, and with
  * `token` it refuses a preview that was already applied, such as a page sent again by a refresh.
  */
-export async function importGuests(csv: string, origin: string, opts: { newLinksFor?: string[]; isTest?: boolean; codeFor?: (householdId: string) => string; preview?: boolean; expectPlan?: string; token?: string; markUnshown?: boolean } = {}): Promise<ImportResult> {
+export async function importGuests(csv: string, origin: string, opts: { newLinksFor?: string[]; keepFor?: string[]; isTest?: boolean; codeFor?: (householdId: string) => string; preview?: boolean; expectPlan?: string; token?: string; markUnshown?: boolean } = {}): Promise<ImportResult> {
   // A sheet sent back from the preview's text box comes with CRLF line breaks, where the file had LF. A line
   // break inside a quoted cell would then read differently at Apply and look like a change nobody made.
   const { columns, rows, repeated } = readSheet(csv.replace(/\r\n?/g, '\n'));
@@ -418,7 +430,7 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
   const result: ImportResult = {
     previewOnly: true, households: plan.households.length, people: 0, removed: 0, removedNames: [], added: 0, addedNames: [], addedUninvited: [], addedPeople: [], newLinks: 0,
     moves: plan.moves, renames: plan.renames,
-    householdRenames: renamed.map((r) => ({ ...r, name: plan.households.find((h) => h.id === r.to)?.name ?? byId.get(r.to)?.name ?? r.to })), toCounted: plan.toCounted, restarted: [], emptied: [], lostPeople: [], clearedNotes: [], shrunk: [], grown: [], recounted: [], closed: [], detailChanges: [], eventChanges: [], ageChanges: [], plusChanges: [], comingBack: [], guestsRemoved: [],
+    householdRenames: renamed.map((r) => ({ ...r, name: plan.households.find((h) => h.id === r.to)?.name ?? byId.get(r.to)?.name ?? r.to })), toCounted: plan.toCounted, restarted: [], newFamily: [], emptied: [], lostPeople: [], clearedNotes: [], shrunk: [], grown: [], recounted: [], closed: [], detailChanges: [], eventChanges: [], ageChanges: [], plusChanges: [], comingBack: [], guestsRemoved: [],
     keptColumns: [], links: [], linksSkipped: 0, plan: '', problems, blockers, invited: [],
   };
   const sheetIds = new Set(plan.households.map((h) => h.id));
@@ -615,7 +627,18 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
     // off earlier doesn't count as one of its people, so adding them back can't carry over another's note.
     // A whole household that was taken off counts everyone it had, so bringing it back as it was keeps its reply.
     const before = new Set(was.filter((p) => existing?.status !== 'invited' || p.status === 'invited').map((p) => p.id));
-    const restart = !!existing && !h.people.some((m) => before.has(m.id));
+    // The same person_ids with none of the same names is most often another family given ids already used, like
+    // a real household given the H001 of an example row. It starts over unless the host says it's the same
+    // family with its names fixed, because otherwise the first family's link would open the second's reply.
+    const kept = h.people.filter((m) => before.has(m.id));
+    // A switch between named people and a family listed by size is reported on its own, with what carries over.
+    const otherNames = !!existing && kept.length > 0 && !existing.headcount === !h.headcount && !kept.some((m) => {
+      const a = nameWords(personById.get(m.id)!);
+      const b = nameWords(m);
+      return !a.size || !b.size || [...b].some((w) => a.has(w));
+    });
+    if (otherNames) result.newFamily.push({ id: h.id, name: h.name, was: existing!.name, kept: !!opts.keepFor?.includes(h.id) });
+    const restart = !!existing && (!kept.length || (otherNames && !opts.keepFor?.includes(h.id)));
     if (restart && h.status === 'invited') result.restarted.push({ id: h.id, name: h.name });
     const comesBack = !!existing && existing.status !== 'invited' && h.status === 'invited' && !restart;
     if (comesBack) result.comingBack.push({ id: h.id, name: h.name });
@@ -848,6 +871,8 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
   for (const id of leaving.keys()) newRev.add(id);
   // Only a household that stays on the list with the same link is reported. One that restarts gets a new link anyway.
   const restartedIds = new Set(result.restarted.map((h) => h.id));
+  // A household that starts over keeps none of its people's answers, so nobody in it is renamed with them.
+  result.renames = result.renames.filter((r) => !restartedIds.has(personById.get(r.id)?.household_id ?? ''));
   const emptiedIds = new Set(result.emptied.map((e) => e.id));
   const cleared = new Set(clearNotes.map((c) => c.id));
   const lostIds = new Map<string, string[]>();
@@ -934,6 +959,21 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
       if (!emptiedNames.has(m.row) && (unlike(m.first, p?.first) || unlike(m.last, p?.last))) emptiedNames.set(m.row, fullName(m));
     }
   }
+  // Letters only Excel's Western European set lacks come back as a question mark inside a word, like Ma?gorzata.
+  const lostLetters = new Map<number, string>();
+  const swapped = (now: string, was: string | undefined) => questionMarkLetter(now) && !questionMarkName(now) && normName(now) !== normName(was) && !(was && lettersLost(was, now));
+  for (const h of plan.households) {
+    const typed = h.people.find((m) => (m.cells.household_name ?? '').trim());
+    if (typed && !emptiedNames.has(typed.row) && swapped(h.name, byId.get(h.id)?.name)) lostLetters.set(typed.row, h.name);
+    for (const m of h.people) {
+      const p = personById.get(m.id);
+      if (!emptiedNames.has(m.row) && !lostLetters.has(m.row) && (swapped(m.first, p?.first) || swapped(m.last, p?.last))) lostLetters.set(m.row, fullName(m));
+    }
+  }
+  if (lostLetters.size) {
+    const at = [...lostLetters.keys()].sort((a, b) => a - b);
+    blockers.push(`${rowList(at)} ${at.length === 1 ? 'has a name' : 'have names'} with a question mark where a letter should be, like “${lostLetters.get(at[0])}”. Excel writes names that way when it saves a sheet as CSV (Comma delimited), which keeps only Western European letters, so letters like ł, ễ or ă are lost. Save the sheet again as CSV UTF-8 and import that file. In Excel, that’s File, then Save As, then CSV UTF-8 (Comma delimited). If you typed the question mark yourself, take it out.`);
+  }
   if (emptiedNames.size) {
     const at = [...emptiedNames.keys()].sort((a, b) => a - b);
     blockers.push(`${rowList(at)} ${at.length === 1 ? 'has a name' : 'have names'} made of question marks, like “${emptiedNames.get(at[0])}”. Excel writes names that way when it saves a sheet as CSV (Comma delimited), which keeps only Western European letters, so their letters aren’t in this file. Save the sheet again as CSV UTF-8 and import that file. In Excel, that’s File, then Save As, then CSV UTF-8 (Comma delimited). If you typed a question mark yourself for a name you don’t know yet, put a word there instead, like Guest, or leave last empty.`);
@@ -968,8 +1008,14 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
   // A sheet whose ids a spreadsheet changed, such as 1-1 turned into a date, matches none of the saved people,
   // so most households would start over and every link sent so far would stop working.
   const alreadyListed = plan.households.filter((h) => (listedIn.get(h.id) ?? []).length > 0).length;
-  if (result.restarted.length >= 3 && result.restarted.length * 2 > alreadyListed) {
-    blockers.push(`${result.restarted.length} of the ${alreadyListed} households in this sheet that are already on the guest list would start over, because none of their people match the ones saved. Each would lose its reply and note, and the personal link it has would stop working. That usually means a spreadsheet changed the ids, for example turning 1-1 into a date or 001 into 1. Use the ids from your last import. Download the guest list sheet on the Guest list page to get them.`);
+  const byIds = result.restarted.filter((r) => !result.newFamily.some((f) => f.id === r.id));
+  if (byIds.length >= 3 && byIds.length * 2 > alreadyListed) {
+    blockers.push(`${byIds.length} of the ${alreadyListed} households in this sheet that are already on the guest list would start over, because none of their people match the ones saved. Each would lose its reply and note, and the personal link it has would stop working. That usually means a spreadsheet changed the ids, for example turning 1-1 into a date or 001 into 1. Use the ids from your last import. Download the guest list sheet on the Guest list page to get them.`);
+  }
+  // A names column sorted on its own, or pasted a row off, gives most households names none of their people had.
+  const renamedAll = result.newFamily.filter((f) => !f.kept);
+  if (renamedAll.length >= 3 && renamedAll.length * 2 > alreadyListed) {
+    blockers.push(`${renamedAll.length} of the ${alreadyListed} households in this sheet that are already on the guest list have none of the names they had, like household ${renamedAll[0].id}, which was ${renamedAll[0].was} and is now ${renamedAll[0].name}. That usually means the first or last column was sorted or pasted on its own, apart from the ids. Each would start over as another family, with its reply and note cleared and its personal link stopped. Fix the names in the sheet, or start from the guest list sheet you can download on the Guest list page.`);
   }
   // The same mistake can show up as moves: the household ids changed while the person ids stayed, in a way
   // that isn't one whole household renamed, so each person would land in a household they weren't in.
@@ -988,10 +1034,20 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
   }
   if (result.keptColumns.length) problems.push(`The sheet has no ${result.keptColumns.join(', ')} column, so what’s saved for ${result.keptColumns.length === 1 ? 'it' : 'them'} stays as it is.`);
   // A household_id a spreadsheet changed, such as 003 turned into 3, would add the household a second time.
+  const twins: string[] = [];
   for (const h of plan.households) {
     if (byId.has(h.id) || h.status !== 'invited') continue;
     const twin = known.find((k) => k.status === 'invited' && !sheetIds.has(k.id) && !emptiedIds.has(k.id) && normName(k.name) === normName(h.name));
-    if (twin) problems.push(`${h.name} (household ${h.id}) is new to the guest list, but household ${twin.id} has the same name, is still invited and isn’t in this sheet. If they’re one household, give it the household_id ${twin.id}. Otherwise it’s added a second time, with its own link, and both count.`);
+    if (twin) {
+      twins.push(`${h.id} and ${twin.id}`);
+      problems.push(`${h.name} (household ${h.id}) is new to the guest list, but household ${twin.id} has the same name, is still invited and isn’t in this sheet. If they’re one household, give it the household_id ${twin.id}. Otherwise it’s added a second time, with its own link, and both count.`);
+    }
+  }
+  // Most new households sharing a name with one left out of the sheet is a sheet whose ids a spreadsheet changed,
+  // and applying it would count each of those households twice, with no way back but Erase one at a time.
+  const newInvited = plan.households.filter((h) => !byId.has(h.id) && h.status === 'invited').length;
+  if (twins.length >= 3 && twins.length * 2 > newInvited) {
+    blockers.push(`${twins.length} of the ${newInvited} households new to the guest list have the same name as a household that’s still invited and isn’t in this sheet, like households ${twins[0]}. Applying it would add each of them a second time, with its own link, and count them twice. That usually means a spreadsheet changed the ids, for example turning 001 into 1 or 1-1 into a date. Use the ids from your last import. Download the guest list sheet on the Guest list page to get them.`);
   }
   if (known.some((k) => k.status === 'invited' && !sheetIds.has(k.id) && !emptiedIds.has(k.id))) problems.push('Households not in this sheet are left as they are. Use Remove on the guest list to take one off.');
 
@@ -1007,7 +1063,7 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
   result.plan = (await sha256(JSON.stringify([
     plan.households.map((h) => [h.id, h.name, h.status, h.email, h.phone, h.group, h.headcount,
       h.people.map((m) => [m.id, m.first, m.last, m.status, m.isChild, m.plusOnes, eventsOf(m)])]),
-    stored, result.removedNames, result.addedNames, result.addedUninvited, result.addedPeople, result.moves, result.renames, result.householdRenames, result.toCounted, result.restarted,
+    stored, result.removedNames, result.addedNames, result.addedUninvited, result.addedPeople, result.moves, result.renames, result.householdRenames, result.toCounted, result.restarted, result.newFamily,
     result.emptied, result.lostPeople, result.clearedNotes, result.shrunk, result.grown, result.recounted, result.closed, result.detailChanges, result.eventChanges, result.ageChanges, result.plusChanges, result.comingBack, result.guestsRemoved,
 
     result.invited, result.keptColumns, freshIds, closed,
@@ -1094,6 +1150,7 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
     }
   } catch (err) {
     console.error('Guest list import stopped partway', scrubbed(err));
+    result.stopped = true;
     // A part of the links that ran out of time may have been saved after all. Its households are found by
     // the link they now hold, and the page offers them to the recovery.
     const unsure = unsureTag === null ? false
@@ -1103,7 +1160,7 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
     const erased = await d.prepare(`SELECT value FROM settings WHERE key = '${ERASED}'`).first<{ value: string }>().catch(() => null);
     const version = await d.prepare(`SELECT value FROM settings WHERE key = '${LIST_VERSION}'`).first<{ value: string }>().catch(() => null);
     if (now && now.value !== deletedMark) problems.unshift('Delete everything was used on the Settings page while this import was saving, so the rest of it wasn’t saved, and the guest list stays empty. If you want the guest list back, import the sheet again.');
-    else if (erased && erased.value !== erasedMark) problems.unshift(`A household was erased while this import was saving, so the rest of it wasn’t saved${result.links.length ? '. The personal links below were saved and work now, so keep them' : ''}. Take the erased household out of the sheet, then import it again to finish. Left in, it’s added again as a new household.`);
+    else if (erased && erased.value !== erasedMark) problems.unshift(`A household or a person was erased while this import was saving, so the rest of it wasn’t saved${result.links.length ? '. The personal links below were saved and work now, so keep them' : ''}. Take whoever was erased out of the sheet, then import it again to finish. Left in, they’re added again as new.`);
     else if (version && version.value !== versionMark && version.value !== ownMark) problems.unshift(`The guest list changed while this import was saving, from another tab or by someone else signed in as admin, so the rest of it wasn’t saved${result.links.length ? '. The personal links below were saved and work now, so keep them' : ''}. Import the same sheet again to see what’s left to change, then apply it.`);
     else if (result.linksUnsure) problems.unshift(`The import stopped partway while it was saving new personal links${result.links.length ? '. The personal links below were saved and work now, so keep them' : ''}. ${unsure ? 'Others were' : 'Others may have been'} saved without showing here, so nobody has them yet. Import the same sheet again to finish, then use New links for the import that didn’t finish, below, so those households get links you can see.`);
     else problems.unshift(`The import stopped partway${result.links.length ? '. The personal links below were saved and work now, so keep them' : ', before any new personal link was saved'}. Import the same sheet again to finish.`);
@@ -1143,7 +1200,8 @@ export async function removeHousehold(id: string) {
  * day's count of the household's reply saves (takeReplySave in auth.ts), because
  * someone holding a forwarded link may have used them all up, and the family with the new link must be able to reply.
  */
-export async function newLink(householdId: string, origin: string): Promise<string | null> {
+export async function newLink(householdId: string, origin: string, token = ''): Promise<string | null> {
+  if (await linksMade(token)) throw new LinksMadeAlready();
   const code = randomToken(16);
   const hash = await sha256(`link:${code}`);
   const d = db();
@@ -1151,9 +1209,25 @@ export async function newLink(householdId: string, origin: string): Promise<stri
     d.prepare("UPDATE households SET code_hash = ?, opened_at = NULL, link_batch = NULL WHERE id = ? AND status = 'invited'").bind(hash, householdId),
     replySavesReset(d, householdId, hash),
     newVersion(d),
-  ]);
+    ...(token ? [useLinksToken(d, token)] : []),
+  ]).catch(async (err) => {
+    if (await linksMade(token)) throw new LinksMadeAlready();
+    throw err;
+  });
   return res.meta.changes ? `${origin}/invitation/${code}` : null;
 }
+
+/**
+ * Each page that asks before making new links carries a one-time mark, saved with the first links it makes. A
+ * refresh or a second press sends the same request again, and would otherwise replace links the host was just
+ * shown, and may already have sent, with links nobody sees.
+ */
+const LINKS_MADE = 'links_made:';
+const linksMade = async (token: string) => !!token && !!(await db().prepare('SELECT 1 AS x FROM settings WHERE key = ?').bind(`${LINKS_MADE}${token}`).first());
+// A plain insert, so a second request with the same mark fails its whole batch and changes nothing.
+const useLinksToken = (d: D1Database, token: string) => d.prepare("INSERT INTO settings (key, value) VALUES (?, datetime('now'))").bind(`${LINKS_MADE}${token}`);
+/** Thrown when a page that makes new links was sent again, so the links it made the first time stay. */
+export class LinksMadeAlready extends Error {}
 
 /**
  * New links for every invited household that hasn't opened its link, for a links file that was lost or a
@@ -1163,7 +1237,7 @@ export async function newLink(householdId: string, origin: string): Promise<stri
  * Links already sent that nobody has opened yet are left alone then. `stopped` says the database stopped
  * answering partway: the links returned were saved, and any others may have been saved unseen.
  */
-export async function newLinksForUnopened(origin: string, opts: { preview?: boolean; unshown?: boolean } = {}) {
+export async function newLinksForUnopened(origin: string, opts: { preview?: boolean; unshown?: boolean; only?: string[]; token?: string } = {}) {
   const d = db();
   // An invited household with no link at all is always offered, because an Apply that stopped before saving
   // its link leaves nothing anyone could have been sent.
@@ -1171,9 +1245,13 @@ export async function newLinksForUnopened(origin: string, opts: { preview?: bool
   const { results } = await d.prepare(`SELECT id, name, email, phone, code_hash FROM households WHERE status = 'invited' AND (code_hash IS NULL OR opened_at IS NULL${only}) ORDER BY name`)
     .all<{ id: string; name: string; email: string | null; phone: string | null; code_hash: string | null }>();
   const links: ImportResult['links'] = [];
-  let skipped = 0;
-  const households = results.map((h) => ({ id: h.id, name: h.name }));
-  if (opts.preview) return { households, links, skipped, stopped: false };
+  // Only the households the host was shown, so one added or given a link since keeps the link it has.
+  const shown = opts.only ? new Set(opts.only) : null;
+  const chosen = shown ? results.filter((h) => shown.has(h.id)) : results;
+  let skipped = shown ? shown.size - chosen.length : 0;
+  const households = chosen.map((h) => ({ id: h.id, name: h.name }));
+  if (opts.preview) return { households, links, skipped, stopped: false, already: false };
+  if (await linksMade(opts.token ?? '')) return { households, links, skipped: 0, stopped: false, already: true };
   // Each part is saved with a mark of its own, because a save that runs out of time may still finish. A part
   // that never answered keeps its mark, so its households are offered again rather than left with links
   // nobody saw. The parts that answered are shown below, so their marks go.
@@ -1181,9 +1259,9 @@ export async function newLinksForUnopened(origin: string, opts: { preview?: bool
   let stopped = false;
   try {
     // Each link goes with the reset of its household's reply saves, so two statements for each.
-    for (let i = 0; i < results.length; i += LINKS_PER_BATCH) {
+    for (let i = 0; i < chosen.length; i += LINKS_PER_BATCH) {
       const tag = randomToken(12);
-      const part = await Promise.all(results.slice(i, i + LINKS_PER_BATCH).map(async (h) => {
+      const part = await Promise.all(chosen.slice(i, i + LINKS_PER_BATCH).map(async (h) => {
         const code = randomToken(16);
         const hash = await sha256(`link:${code}`);
         return {
@@ -1192,11 +1270,13 @@ export async function newLinksForUnopened(origin: string, opts: { preview?: bool
           link: { id: h.id, name: h.name, email: h.email ?? '', phone: h.phone ?? '', url: `${origin}/invitation/${code}` },
         };
       }));
-      const done = (await d.batch([newVersion(d), markUnshown(d, `${UNSHOWN}${tag}`), ...part.flatMap((x) => [x.stmt, x.reset])])).slice(2);
+      const once = i === 0 && opts.token ? [useLinksToken(d, opts.token)] : [];
+      const done = (await d.batch([newVersion(d), markUnshown(d, `${UNSHOWN}${tag}`), ...once, ...part.flatMap((x) => [x.stmt, x.reset])])).slice(2 + once.length);
       answered.push(`${UNSHOWN}${tag}`);
       part.forEach((x, j) => (done[2 * j]?.meta.changes ? links.push(x.link) : skipped++));
     }
   } catch (err) {
+    if (!answered.length && await linksMade(opts.token ?? '').catch(() => false)) return { households, links, skipped: 0, stopped: false, already: true };
     console.error('New links stopped partway', scrubbed(err));
     stopped = true;
   }
@@ -1208,7 +1288,7 @@ export async function newLinksForUnopened(origin: string, opts: { preview?: bool
     await d.prepare(`DELETE FROM settings WHERE key IN (${some.map(() => '?').join(', ')})`).bind(...some).run().catch(() => {});
   }
   if (clear) await clear.run().catch(() => {});
-  return { households, links, skipped, stopped };
+  return { households, links, skipped, stopped, already: false };
 }
 
 type Contact = { name: string; email: string | null; phone: string | null };
@@ -1285,6 +1365,91 @@ export async function deleteHousehold(id: string, openReplies: string[] = []) {
 }
 
 /**
+ * Erases one person for good, for a guest who asks to have their details deleted while the rest of their
+ * household stays invited: their answers, the guests they named and those guests' answers. A guest someone
+ * named can be erased on their own the same way. A note or accommodations they wrote for the household go too,
+ * and the household is asked to finish its reply again. A household name the site made from its people stops
+ * naming them. A place in a family listed by size holds no name, and the last person named in a household goes
+ * with Erase for the whole household, so neither is erased here.
+ */
+export async function erasePerson(id: string): Promise<
+  | { erased: { name: string; household: string; guest: boolean; guests: number; noteCleared: boolean } }
+  | { refused: 'gone' | 'place' | 'last' }
+> {
+  const d = db();
+  const [pr, hr] = await d.batch([
+    d.prepare('SELECT id, household_id, first, last, plus_one_of, status FROM people WHERE id = ?').bind(id),
+    d.prepare('SELECT h.* FROM households h JOIN people p ON p.household_id = h.id WHERE p.id = ?').bind(id),
+  ]);
+  const p = (pr.results as Person[])[0];
+  const h = (hr.results as Household[])[0];
+  if (!p || !h) return { refused: 'gone' };
+  const people = (await d.prepare('SELECT id, household_id, first, last, plus_one_of, status FROM people WHERE household_id = ? ORDER BY sort, id').bind(h.id).all<Person>()).results;
+  const listed = people.filter((x) => !x.plus_one_of);
+  if (!p.plus_one_of && h.headcount) return { refused: 'place' };
+  if (!p.plus_one_of && listed.length < 2) return { refused: 'last' };
+  const guests = people.filter((x) => x.plus_one_of === id);
+  const gone = new Set([id, ...guests.map((g) => g.id)]);
+  const stmts: D1PreparedStatement[] = [];
+  let name = h.name;
+  let noteCleared = false;
+  if (!p.plus_one_of) {
+    // The same people the guest list sheet makes the name from: those invited, or everyone when nobody is.
+    const base = listed.filter((x) => x.status === 'invited').length ? listed.filter((x) => x.status === 'invited') : listed;
+    if (madeName(h.name, base, false, h.id)) {
+      const rest = base.filter((x) => x.id !== id);
+      name = householdName(inNameOrder(rest.length ? rest : listed.filter((x) => x.id !== id)), false, h.id);
+    }
+    // A reply saved before the site kept the answerer's id names them by first name only.
+    const wrote = h.changed_by_id ? h.changed_by_id === id
+      : !!h.changed_by && normName(h.changed_by) === normName(p.first) && !listed.some((x) => x.id !== id && normName(x.first) === normName(p.first));
+    if (wrote) {
+      noteCleared = !!(h.note || h.access_note);
+      stmts.push(d.prepare(
+        `UPDATE households SET note = NULL, access_note = NULL, changed_by = NULL, changed_by_id = NULL,
+           needs_reconfirm = CASE WHEN note IS NOT NULL OR access_note IS NOT NULL THEN 1 ELSE needs_reconfirm END WHERE id = ?`,
+      ).bind(h.id));
+    }
+  }
+  const ids = [...gone];
+  const marks = ids.map(() => '?').join(', ');
+  const answers = `SELECT 1 FROM replies r JOIN people p ON p.id = r.person_id JOIN invitations i ON i.person_id = p.id AND i.event = r.event
+    WHERE p.household_id = households.id AND p.status = 'invited' AND p.plus_one_of IS NULL`;
+  stmts.push(
+    d.prepare(`DELETE FROM replies WHERE person_id IN (${marks})`).bind(...ids),
+    d.prepare(`DELETE FROM invitations WHERE person_id IN (${marks})`).bind(...ids),
+    d.prepare(`DELETE FROM people WHERE id IN (${marks})`).bind(...ids),
+    // A form opened before this is refused, so it can't write the person's answers back.
+    d.prepare('UPDATE households SET name = ?, rev = lower(hex(randomblob(9))) WHERE id = ?').bind(name, h.id),
+    d.prepare(`UPDATE households SET coming = CASE WHEN EXISTS (${answers} AND r.attending = 1) THEN 1 WHEN EXISTS (${answers}) THEN 0 ELSE NULL END WHERE id = ? AND coming IS NOT NULL`).bind(h.id),
+    // An import that stopped partway keeps the names of people who left a household, for the next run to show.
+    d.prepare(`UPDATE settings SET value = (SELECT json_group_array(json_object('id', json_extract(j.value, '$.id'), 'name', json_extract(j.value, '$.name'),
+        'who', json((SELECT json_group_array(json_extract(j.value, '$.who[' || k.key || ']')) FROM json_each(j.value, '$.ids') k WHERE k.value IS NOT ?)),
+        'ids', json((SELECT json_group_array(k.value) FROM json_each(j.value, '$.ids') k WHERE k.value IS NOT ?))))
+      FROM json_each(settings.value) j)
+      WHERE key = '${PENDING_LOST}'`).bind(id, id),
+    // An import saving at this moment would otherwise write the person back.
+    d.prepare(`INSERT INTO settings (key, value) VALUES ('${ERASED}', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).bind(randomToken(9)),
+    newVersion(d),
+  );
+  await d.batch(stmts);
+  return { erased: { name: fullName(p) || 'A guest', household: name, guest: !!p.plus_one_of, guests: guests.length, noteCleared } };
+}
+
+/**
+ * People taken off the guest list while their household stays on it, and guests someone named who no longer
+ * count, so the host can see what is still saved about them and erase it. Removed households are listed apart.
+ */
+export async function peopleTakenOff() {
+  const { results } = await db().prepare(
+    `SELECT p.id, p.first, p.last, p.plus_one_of, h.id AS household_id, h.name AS household, b.first AS by_first, b.last AS by_last
+     FROM people p JOIN households h ON h.id = p.household_id LEFT JOIN people b ON b.id = p.plus_one_of
+     WHERE p.status != 'invited' AND h.status = 'invited' ORDER BY h.name, p.sort, p.id`,
+  ).all<{ id: string; first: string; last: string; plus_one_of: string | null; household_id: string; household: string; by_first: string | null; by_last: string | null }>();
+  return results;
+}
+
+/**
  * Deletes every guest, reply and private address after the event, so nothing personal lingers.
  * The sign-in key is replaced too, which signs everyone out.
  */
@@ -1295,7 +1460,7 @@ export async function deleteEverything() {
     d.prepare('DELETE FROM households'), d.prepare('DELETE FROM open_replies'), d.prepare('DELETE FROM attempts'),
     d.prepare("DELETE FROM settings WHERE key LIKE 'address:%'"),
     // An import that stopped partway can leave guests' names here.
-    d.prepare(`DELETE FROM settings WHERE key IN ('${PENDING_LOST}', 'import_applied') OR key LIKE '${UNSHOWN}%'`),
+    d.prepare(`DELETE FROM settings WHERE key IN ('${PENDING_LOST}', 'import_applied') OR key LIKE '${UNSHOWN}%' OR key LIKE '${LINKS_MADE}%'`),
     // How guests reach the hosts, typed on the Settings page, which may name a host's own phone or email.
     d.prepare("DELETE FROM settings WHERE key = 'contact'"),
     // Replies close, so the shared-password form can't start saving new names and emails afterwards.

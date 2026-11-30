@@ -349,6 +349,7 @@ test('Wrangler runs the deploy checks before it publishes a build, but not for i
   assert.equal((await gate(sample, { WRANGLER_COMMAND: 'dev' })).code, 0);
 
   writeFileSync(join(copy, 'dist/.tests-passed'), 'no-git\n');
+  writeFileSync(join(copy, 'dist/.build-passed'), 'The build finished.\n');
   const bare = await gate(sample, { WRANGLER_COMMAND: 'deploy' });
   assert.equal(bare.code, 1, bare.out);
   assert.match(bare.out, /change "name" and "database_name" from my-event-site/);

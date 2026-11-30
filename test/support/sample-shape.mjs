@@ -62,3 +62,16 @@ export const kitCopy = kitWorkspace || (KIT_REPOS.includes(process.env.GITHUB_RE
  * never reads.
  */
 export const KIT_ONLY = !kitCopy && 'this checks the kit\'s own docs and GitHub check, which a family\'s copy may change or delete';
+
+/**
+ * The reason a test of one of the kit's own scripts skips in a copy that no longer has it. The site never
+ * runs the preview scripts, so a family may delete them, and a test that needs one would otherwise stop
+ * every publish in their copy over a file the site never reads.
+ */
+export const withoutScript = (...names) => {
+  const gone = names.filter((name) => !existsSync(new URL(`../../scripts/${name}`, import.meta.url)));
+  return gone.length > 0 && `this copy has no ${gone.map((name) => `scripts/${name}`).join(' or ')}, which the site never runs`;
+};
+
+/** One of the kit's own scripts, or an empty module in a copy that no longer has it (withoutScript). */
+export const loadScript = async (name) => (withoutScript(name) ? {} : import(new URL(`../../scripts/${name}`, import.meta.url).href));

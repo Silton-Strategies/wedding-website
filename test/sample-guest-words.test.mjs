@@ -58,6 +58,9 @@ const TERMS = {
     { word: /\bkiddush\b/i, means: /kiddush, the blessing over wine/i },
     { word: /\baliyah\b/i, means: /aliyah, the honor of saying a blessing/i },
     { word: /\btzedakah\b/i, means: /Tzedakah \(giving to charity\)/i },
+    { word: /\bTorah\b/, means: /Torah(?:,| is) the scroll that holds the first five books/ },
+    { word: /\bcocktail attire\b/i, means: /cocktail attire, which means/i },
+    { word: /\bShabbat shalom\b/i, means: /Shabbat shalom" is the Shabbat greeting/i },
   ],
   wedding: [
     { word: /\bwedding party\b/i, means: /wedding party(?:, the|\n\nThese are the) friends and family/i },
@@ -124,4 +127,13 @@ test('guide 6 names the High Holy Days and Passover, and its Shabbat notes are f
   const festivals = /Major festival days keep many guests with their own families[^\n]*/.exec(guide)?.[0] ?? '';
   for (const day of ['Rosh Hashanah', 'Yom Kippur', 'Passover']) assert.match(festivals, new RegExp(day));
   assert.match(guide, /If your event is Jewish, or some of your guests keep Shabbat:/);
+});
+
+test('in the wedding sample, nothing a reception-only household reads talks about the ceremony', { skip }, async () => {
+  for (const sample of (await samples()).filter((s) => s.config.kind === 'wedding')) {
+    const reception = { for: ['reception'] };
+    for (const place of places(sample).filter((p) => covers(p, reception))) {
+      assert.doesNotMatch(place.text, /ceremony/i, `${sample.dir}: ${place.where}`);
+    }
+  }
 });

@@ -49,5 +49,5 @@ test('demo mode runs only on the kit’s own sample, never on a copy that holds 
     assert.match(no.shown, /This demo holds a real event, so it stopped before showing anything\./);
   }
   // The site asks before it touches the database.
-  assert.match(readFileSync(new URL('../src/lib/db.ts', import.meta.url), 'utf8'), /m\.demoRefusal\(\); if \(no\) throw no; \}\) : Promise\.resolve\(\);\n    p = demo\.then\(checkBeforeTables\)/);
+  assert.match(readFileSync(new URL('../src/lib/db.ts', import.meta.url), 'utf8'), /m\.demoRefusal\(\); if \(no\) throw no; \}\) : Promise\.resolve\(\);\n    p = demo\.then\(alreadySetUp\)/);
 });

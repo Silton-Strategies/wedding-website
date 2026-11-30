@@ -32,8 +32,8 @@ export default {
       address: ['48 Quillmere Orchard Road', 'Quillmere'],
       maps: false,
       // A rehearsal dinner is a US custom: the evening before, after a run-through of the ceremony, the couple
-      // hosts the wedding party and close family. Guests from elsewhere may not know it, so the note says who
-      // it's for. Rename it, or leave it out, to fit your own families.
+      // or one of the families hosts the wedding party and close family. Guests from elsewhere may not know
+      // it, so the note says who it's for. Rename it, or leave it out, to fit your own families.
       note: 'For family and the wedding party. Casual dress.',
     },
     {
@@ -53,9 +53,10 @@ export default {
       // Sample promises: chairs for everyone, and a garden seat for anyone who comes early. Keep only what
       // your venue has confirmed, and say the same in content/pages/faq.md.
       // Guests invited to the ceremony alone leave as the reception begins. That reads best when the
-      // reception is somewhere else or hours later. Here it follows at the same venue, so many guests
-      // would feel sent away. Invite them to both, or keep ceremony-only invitations to a courtesy few,
-      // like coworkers.
+      // reception is somewhere else or hours later. Here it follows at the same venue, and in many US
+      // families those guests would feel sent away. There, invite them to both, or keep ceremony-only
+      // invitations to a courtesy few, like coworkers. In the UK and many other places, separate day and
+      // evening guest lists are usual.
       note: 'Outdoors in the garden, with chairs for everyone. Please arrive 15 minutes early to find a seat.',
     },
     {

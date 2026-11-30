@@ -9,9 +9,12 @@ import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { makeStatic, previewBanner, PREVIEW_SOURCE } from '../scripts/build-preview.mjs';
-import { publish } from '../scripts/publish-preview.mjs';
 import { cleanEnv } from './support/site-copy.mjs';
+import { loadScript, withoutScript } from './support/sample-shape.mjs';
+
+const { makeStatic, previewBanner, PREVIEW_SOURCE } = await loadScript('build-preview.mjs');
+const { publish } = await loadScript('publish-preview.mjs');
+const skip = withoutScript('build-preview.mjs', 'publish-preview.mjs');
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 // The commits the script makes need a name, which a test computer may not have set.
@@ -27,7 +30,7 @@ const git = (...args) => {
   assert.equal(r.status, 0, `git ${args.join(' ')}:\n${r.stderr}`);
   return r.stdout.trim();
 };
-const page = makeStatic('<!doctype html><html><head><meta charset="utf-8"><title>Sample</title></head><body><p>Hello</p></body></html>\r\n', { origin: 'http://localhost:1', lookup: () => undefined, banner: previewBanner() });
+const page = skip ? '' : makeStatic('<!doctype html><html><head><meta charset="utf-8"><title>Sample</title></head><body><p>Hello</p></body></html>\r\n', { origin: 'http://localhost:1', lookup: () => undefined, banner: previewBanner() });
 // A style sheet with Windows line endings, kept byte for byte whatever the repository's line-ending setting.
 const css = 'body { color: #222; }\r\n';
 
@@ -47,6 +50,7 @@ function preview(name, { skip = [], extra = {} } = {}) {
 const state = () => ({ head: git('symbolic-ref', 'HEAD'), commit: git('rev-parse', 'HEAD'), status: git('status', '--porcelain', '--untracked-files=all'), staged: git('diff', '--cached', '--name-only'), log: git('log', '--format=%H', 'main') });
 
 before(() => {
+  if (skip) return;
   home = mkdtempSync(join(tmpdir(), 'publish-preview-'));
   repo = join(home, 'kit');
   origin = join(home, 'origin.git');
@@ -72,9 +76,9 @@ before(() => {
   mkdirSync(join(repo, 'scripts'));
   for (const f of ['build-preview.mjs', 'publish-preview.mjs']) cpSync(join(root, 'scripts', f), join(repo, 'scripts', f));
 });
-after(() => rmSync(home, { recursive: true, force: true }));
+after(() => home && rmSync(home, { recursive: true, force: true }));
 
-test('the preview becomes the one commit of gh-pages, dotfiles and bytes as they are, and nothing else changes', () => {
+test('the preview becomes the one commit of gh-pages, dotfiles and bytes as they are, and nothing else changes', { skip }, () => {
   const dir = join(repo, 'static-preview');
   cpSync(preview('built'), dir, { recursive: true });
   const was = state();
@@ -98,7 +102,7 @@ test('the preview becomes the one commit of gh-pages, dotfiles and bytes as they
   assert.deepEqual(state(), was);
 });
 
-test('run from the command line, it prints the push command and pushes nothing', () => {
+test('run from the command line, it prints the push command and pushes nothing', { skip }, () => {
   const r = spawnSync(process.execPath, [join(repo, 'scripts/publish-preview.mjs'), preview('cli')], { cwd: repo, env: cleanEnv(who), encoding: 'utf8' });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.match(r.stdout, /git push --force origin gh-pages/);
@@ -106,7 +110,7 @@ test('run from the command line, it prints the push command and pushes nothing',
   assert.equal(spawnSync('git', ['--git-dir', origin, 'branch', '--list', 'gh-pages'], { encoding: 'utf8' }).stdout.trim(), '');
 });
 
-test('a folder that isn\'t a finished preview is turned down and gh-pages is left as it was', () => {
+test('a folder that isn\'t a finished preview is turned down and gh-pages is left as it was', { skip }, () => {
   const dir = preview('first');
   publish(dir, repo);
   const kept = git('rev-parse', 'gh-pages');
@@ -124,7 +128,7 @@ test('a folder that isn\'t a finished preview is turned down and gh-pages is lef
   }
 });
 
-test('gh-pages checked out in a working folder is left alone', () => {
+test('gh-pages checked out in a working folder is left alone', { skip }, () => {
   publish(preview('before-worktree'), repo);
   const kept = git('rev-parse', 'gh-pages');
   const worktree = join(home, 'pages-worktree');

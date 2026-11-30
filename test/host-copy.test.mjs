@@ -19,7 +19,8 @@ import { githubStub } from './support/github-stub.mjs';
 import { copySite, cleanEnv } from './support/site-copy.mjs';
 import { kitCopy } from './support/sample-shape.mjs';
 import { withOpenRsvp } from './support/config-shapes.mjs';
-import { SHAPES, shapePlan } from './support/host-shapes.mjs';
+import { REWRITTEN_FILES, SHAPES, TIDIED_FILES, hostNote, shapePlan } from './support/host-shapes.mjs';
+import { GUEST } from './support/passwords.mjs';
 
 const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const load = async (file) => import(pathToFileURL(file).href);
@@ -98,8 +99,8 @@ async function personalize(dir, shape) {
     rmSync(join(dir, 'content'), { recursive: true, force: true });
     rmSync(join(dir, '.github/ISSUE_TEMPLATE'), { recursive: true, force: true });
     // The kit's own files, which a host may delete or rewrite as their own notes.
-    for (const f of ['guides', 'CHANGELOG.md', 'CONTRIBUTING.md', '.github/workflows']) rmSync(join(dir, f), { recursive: true, force: true });
-    for (const f of ['START-HERE.md', 'README.md']) writeFileSync(join(dir, f), '# Our garden party\n\nNotes for ourselves: order the lemonade, and ask about chairs.\n');
+    for (const f of TIDIED_FILES) rmSync(join(dir, f), { recursive: true, force: true });
+    for (const f of REWRITTEN_FILES) writeFileSync(join(dir, f), hostNote(GUEST));
     return { now };
   }
   if (shape === 'punctuated') {
@@ -141,6 +142,12 @@ function toStaging(dir, git, env) {
   return { ...env, WORKERS_CI: '1', WORKERS_CI_BRANCH: 'staging', WRANGLER_CI_OVERRIDE_NAME: 'spring-celebration-staging' };
 }
 
+/**
+ * A command's result with the guest password in the host's own notes hidden from its output, and whether
+ * it was there, so a failure can say a check printed it without printing it again.
+ */
+const hidden = (r) => ({ ...r, leaked: r.out.includes(GUEST), out: r.out.split(GUEST).join('[the host\'s password]') });
+
 function run(cmd, args, { cwd, env }) {
   const child = spawn(cmd, args, { cwd, env });
   let out = '';
@@ -169,16 +176,20 @@ async function checkCopy(shape) {
 
     const env = shape === 'staging' ? toStaging(dir, git, cleanEnv(github.env)) : cleanEnv(github.env);
     for (const script of ['check-config.mjs', 'check-private.mjs', 'check-contrast.mjs']) {
-      const r = await run(process.execPath, [join('scripts', script)], { cwd: dir, env });
+      const r = hidden(await run(process.execPath, [join('scripts', script)], { cwd: dir, env }));
+      assert.equal(r.leaked, false, `${shape}, ${script} printed the guest password from the host's own notes:\n${r.out}`);
       assert.equal(r.code, 0, `${shape}, ${script}:\n${r.out}`);
       assert.doesNotMatch(r.out, /Not ready to publish yet/, `${shape}, ${script}`);
     }
-    const deploy = await run(process.execPath, ['scripts/check-config.mjs', '--deploy'], { cwd: dir, env });
+    const deploy = hidden(await run(process.execPath, ['scripts/check-config.mjs', '--deploy'], { cwd: dir, env }));
+    assert.equal(deploy.leaked, false, `${shape}, the deploy check printed the guest password from the host's own notes:\n${deploy.out}`);
     assert.equal(deploy.code, 0, `${shape}:\n${deploy.out}`);
 
     // The tests themselves, as `npm test` runs them, all but this one.
     const tests = readdirSync(join(dir, 'test')).filter((f) => f.endsWith('.test.mjs') && f !== 'host-copy.test.mjs').map((f) => `test/${f}`);
-    const suite = await run(process.execPath, ['--disable-warning=ExperimentalWarning', '--import', './test/support/register.mjs', '--test', '--test-reporter=dot', ...tests], { cwd: dir, env: now ? { ...env, TEST_NOW: now.toISOString() } : env });
+    const suite = hidden(await run(process.execPath, ['--disable-warning=ExperimentalWarning', '--import', './test/support/register.mjs', '--test', '--test-reporter=dot', ...tests], { cwd: dir, env: now ? { ...env, TEST_NOW: now.toISOString() } : env }));
+    assert.equal(suite.leaked, false, `${shape}, a test printed the guest password from the host's own notes:\n${suite.out.slice(-6000)}`);
+    assert.doesNotMatch(suite.out, /add (?:it|them) to GUIDE_PASSWORDS/i, `${shape}, a test suggested adding a password of the host's to the kit's published list`);
     // The names of the failed tests come first, since the dot reporter's details can run long.
     const failed = [...new Set(suite.out.split('\n').filter((l) => l.includes('✖')).map((l) => l.trim()))].join('\n');
     assert.equal(suite.code, 0, `${shape}${now ? ` on ${now.toISOString()}` : ''}, failed:\n${failed}\n\n${suite.out.slice(-6000)}`);

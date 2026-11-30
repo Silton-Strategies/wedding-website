@@ -35,10 +35,15 @@ test('an unknown page setting stops the build, with the setting it was probably 
   assert.deepEqual(validateConfig({ ...config, guide: undefined }, themes, [fine]).filter((p) => /isn't a page setting/.test(p)), []);
 });
 
-test('the sample passwords in .dev.vars.example never open a real site, in any spacing or case', async () => {
+// A family may delete .dev.vars.example or write their own passwords into it, so the file is read only in
+// the kit, and only whether it holds each sample is printed, never what it holds.
+test('.dev.vars.example shows the sample passwords the site treats as not set', { skip: KIT_ONLY }, () => {
   const example = readFileSync(new URL('../.dev.vars.example', import.meta.url), 'utf8');
-  assert.match(example, new RegExp(`GUEST_PASSWORD="${EXAMPLE_PASSWORDS.guest}"`));
-  assert.match(example, new RegExp(`ADMIN_PASSWORD="${EXAMPLE_PASSWORDS.admin}"`));
+  assert.ok(example.includes(`GUEST_PASSWORD="${EXAMPLE_PASSWORDS.guest}"`), '.dev.vars.example shows EXAMPLE_PASSWORDS.guest as its GUEST_PASSWORD');
+  assert.ok(example.includes(`ADMIN_PASSWORD="${EXAMPLE_PASSWORDS.admin}"`), '.dev.vars.example shows EXAMPLE_PASSWORDS.admin as its ADMIN_PASSWORD');
+});
+
+test('the sample passwords never open a real site, in any spacing or case', async () => {
   globalThis.testEnv = { DB: fakeD1(), DEMO_MODE: 'false', GUEST_PASSWORD: 'Pick-A-Guest-Password ', ADMIN_PASSWORD: EXAMPLE_PASSWORDS.admin };
   assert.equal(guestPassword(), undefined);
   assert.equal(adminPassword(), undefined);

@@ -12,6 +12,8 @@ import { buildSource, withoutTestsLock } from './site-name.mjs';
 
 /** The note's file name, in dist/ but outside dist/client and dist/server, so it is never published. */
 export const TESTS_PASSED = '.tests-passed';
+/** The note scripts/check-private.mjs leaves beside it when the build finished and passed the privacy check. */
+export const BUILD_PASSED = '.build-passed';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 // Node runs a script from its real place on disk, so in a folder reached through a link (like macOS's /var,
