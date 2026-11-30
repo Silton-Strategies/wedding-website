@@ -171,8 +171,16 @@ export interface ImportResult {
   linksSkipped: number;
   /** A fingerprint of the changes the preview showed, so Apply can refuse when the guest list changed since. */
   plan: string;
-  /** Why Apply wrote nothing: the guest list changed since the preview, or this preview was applied already. */
-  refused?: 'changed' | 'applied';
+  /**
+   * Which Delete everything the guest list was read after, so an Apply can tell that one ran since its preview.
+   * Empty when it was never used.
+   */
+  deletedMark: string;
+  /**
+   * Why Apply wrote nothing: the guest list changed since the preview, Delete everything was used since, or
+   * this preview was applied already.
+   */
+  refused?: 'changed' | 'deleted' | 'applied';
   /**
    * With `markUnshown`, the marks to hand to linksShown once the page with the new links is ready. A part of
    * the links whose save never answered keeps its mark, so its households are offered by the recovery.
@@ -279,14 +287,16 @@ export const scrubbed = (err: unknown) => (err instanceof Error ? `${err.name}: 
  * A row with a family_size and no first name stands for a whole family that answers with a headcount.
  * With `preview`, it works out every change and writes nothing, so the host can check before applying.
  * With `expectPlan`, it writes only if the changes are still the ones that preview showed, and with
- * `token` it refuses a preview that was already applied, such as a page sent again by a refresh.
+ * `token` it refuses a preview that was already applied, such as a page sent again by a refresh. With
+ * `expectDeleted`, the preview's deletedMark, it refuses a preview made before Delete everything was used.
  */
-export async function importGuests(csv: string, origin: string, opts: { newLinksFor?: string[]; keepFor?: string[]; isTest?: boolean; codeFor?: (householdId: string) => string; preview?: boolean; expectPlan?: string; token?: string; markUnshown?: boolean } = {}): Promise<ImportResult> {
+export async function importGuests(csv: string, origin: string, opts: { newLinksFor?: string[]; keepFor?: string[]; isTest?: boolean; codeFor?: (householdId: string) => string; preview?: boolean; expectPlan?: string; expectDeleted?: string; token?: string; markUnshown?: boolean } = {}): Promise<ImportResult> {
   // A sheet sent back from the preview's text box comes with CRLF line breaks, where the file had LF. A line
   // break inside a quoted cell would then read differently at Apply and look like a change nobody made.
-  const { columns, rows, repeated } = readSheet(csv.replace(/\r\n?/g, '\n'));
+  const { columns, rows, repeated, headerBelow } = readSheet(csv.replace(/\r\n?/g, '\n'));
   const problems: string[] = [];
   const blockers: string[] = [];
+  if (headerBelow) blockers.push(`Row ${headerBelow.titleRow} isn’t the header row, so the site can’t tell which column is which. The header row, with household_id, is row ${headerBelow.headerRow}. Delete the ${headerBelow.headerRow - headerBelow.titleRow === 1 ? 'row' : 'rows'} above it, then import again.`);
   // Only the first of two columns with the same name is read. For a column the import uses, the other may be
   // the one the host filled in, such as an old party column of N beside a newer Party column of Y.
   const usedTwice = repeated.filter((k) => sheetColumns().includes(k));
@@ -444,6 +454,7 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
     moves: plan.moves, renames: plan.renames,
     householdRenames: renamed.map((r) => ({ ...r, name: plan.households.find((h) => h.id === r.to)?.name ?? byId.get(r.to)?.name ?? r.to })), toCounted: plan.toCounted, restarted: [], newFamily: [], emptied: [], lostPeople: [], clearedNotes: [], shrunk: [], grown: [], recounted: [], closed: [], detailChanges: [], eventChanges: [], ageChanges: [], plusChanges: [], comingBack: [], guestsRemoved: [],
     keptColumns: [], links: [], linksSkipped: 0, plan: '', problems, blockers, invited: [],
+    deletedMark: deletedMark ? (await sha256(`deleted:${deletedMark}`)).slice(0, 16) : '',
   };
   const sheetIds = new Set(plan.households.map((h) => h.id));
   const nowRows = (iRes.results as { person_id: string; event: string }[]).filter((x) => {
@@ -1087,6 +1098,10 @@ export async function importGuests(csv: string, origin: string, opts: { newLinks
     result.refused = 'applied';
     return result;
   }
+  if (opts.expectDeleted !== undefined && opts.expectDeleted !== result.deletedMark) {
+    result.refused = 'deleted';
+    return result;
+  }
   if (opts.expectPlan !== undefined && opts.expectPlan !== result.plan) {
     result.refused = 'changed';
     return result;
@@ -1198,15 +1213,75 @@ const replySavesReset = (d: D1Database, householdId: string, hash: string) =>
   d.prepare('DELETE FROM attempts WHERE bucket = ? AND EXISTS (SELECT 1 FROM households WHERE id = ? AND code_hash = ?)').bind(replySaves(householdId), householdId, hash);
 
 /**
- * Takes a household off the guest list. Its link stops working and it no longer counts, but its people and
- * replies stay, so importing its rows again brings it back.
+ * What the host was shown when asked to Remove or Erase, carried by the question's page. After an Erase or a
+ * Remove, an import can give the same id to another family, or bring the household back with a new link that
+ * went out. An old question page sent again, or a co-host's tab left open, must not act on whoever holds the id
+ * now, so the answer is refused when this differs.
  */
-export async function removeHousehold(id: string) {
+export async function householdMark(id: string): Promise<string | null> {
   const d = db();
-  await d.batch([
+  const [h, p] = await d.batch([
+    d.prepare('SELECT name, status, code_hash FROM households WHERE id = ?').bind(id),
+    d.prepare('SELECT id, first, last, plus_one_of FROM people WHERE household_id = ? ORDER BY id').bind(id),
+  ]);
+  const row = (h.results as { name: string; status: string; code_hash: string | null }[])[0];
+  if (!row) return null;
+  const people = (p.results as { id: string; first: string; last: string; plus_one_of: string | null }[]).map((x) => [x.id, x.first, x.last, x.plus_one_of]);
+  return (await sha256(JSON.stringify(['household', id, row.name, row.status, row.code_hash, people]))).slice(0, 32);
+}
+
+/** The same for one person about to be erased, whose person_id an import can give to someone else. */
+export async function personMark(id: string): Promise<string | null> {
+  const p = await db().prepare('SELECT household_id, first, last, plus_one_of FROM people WHERE id = ?').bind(id)
+    .first<{ household_id: string; first: string; last: string; plus_one_of: string | null }>();
+  return p ? (await sha256(JSON.stringify(['person', id, p.household_id, p.first, p.last, p.plus_one_of]))).slice(0, 32) : null;
+}
+
+/**
+ * Each Remove or Erase question carries a one-time mark, saved with the change it confirms. A refresh or the
+ * Back button sends the answer again, which would otherwise act a second time on whatever holds the id by then.
+ * The marks stay through Delete everything, because that is when ids are most likely to be used again.
+ */
+const CONFIRMED = 'confirmed:';
+const confirmedBefore = async (token: string) => !!token && !!(await db().prepare('SELECT 1 AS x FROM settings WHERE key = ?').bind(`${CONFIRMED}${token}`).first());
+// A plain insert, so a second request with the same mark fails its whole batch and changes nothing.
+const useConfirmToken = (d: D1Database, token: string) => d.prepare("INSERT INTO settings (key, value) VALUES (?, datetime('now'))").bind(`${CONFIRMED}${token}`);
+/** The answer to a Remove or Erase question: the mark from householdMark or personMark, and the page's one-time mark. */
+export type Confirmation = { mark: string; token: string };
+/** Why a confirmed Remove or Erase changed nothing: it was done already, the id is gone, or it holds something else now. */
+export type NotConfirmed = 'done' | 'gone' | 'changed';
+async function notConfirmed(check: Confirmation | undefined, mark: () => Promise<string | null>): Promise<NotConfirmed | null> {
+  if (!check) return null;
+  if (await confirmedBefore(check.token)) return 'done';
+  const now = await mark();
+  if (!now) return 'gone';
+  return now === check.mark ? null : 'changed';
+}
+/** Runs a confirmed change with its one-time mark, and reports a second request that got there first as done. */
+async function confirmedBatch(d: D1Database, stmts: D1PreparedStatement[], check: Confirmation | undefined) {
+  const token = check?.token ?? '';
+  try {
+    return await d.batch([...(token ? [useConfirmToken(d, token)] : []), ...stmts]);
+  } catch (err) {
+    if (await confirmedBefore(token)) return null;
+    throw err;
+  }
+}
+
+/**
+ * Takes a household off the guest list. Its link stops working and it no longer counts, but its people and
+ * replies stay, so importing its rows again brings it back. With `check`, only while the household is still the
+ * one the host was asked about.
+ */
+export async function removeHousehold(id: string, check?: Confirmation): Promise<NotConfirmed | null> {
+  const refused = await notConfirmed(check, () => householdMark(id));
+  if (refused) return refused;
+  const d = db();
+  const done = await confirmedBatch(d, [
     d.prepare("UPDATE households SET status = 'uninvited', code_hash = NULL WHERE id = ?").bind(id),
     newVersion(d),
-  ]);
+  ], check);
+  return done ? null : 'done';
 }
 
 /**
@@ -1349,7 +1424,9 @@ export async function openRepliesOf(id: string): Promise<{ id: string; name: str
  * Erases one household for good: its people, the guests they named, their answers, its note and contacts.
  * `openReplies` names shared-password replies to delete with it, from openRepliesOf.
  */
-export async function deleteHousehold(id: string, openReplies: string[] = []) {
+export async function deleteHousehold(id: string, openReplies: string[] = [], check?: Confirmation): Promise<NotConfirmed | null> {
+  const refused = await notConfirmed(check, () => householdMark(id));
+  if (refused) return refused;
   const d = db();
   const replyParts: D1PreparedStatement[] = [];
   // D1 takes at most 100 values per statement.
@@ -1357,7 +1434,7 @@ export async function deleteHousehold(id: string, openReplies: string[] = []) {
     const part = openReplies.slice(i, i + 90);
     replyParts.push(d.prepare(`DELETE FROM open_replies WHERE id IN (${part.map(() => '?').join(', ')}) RETURNING created_at`).bind(...part));
   }
-  const done = await d.batch([
+  const ran = await confirmedBatch(d, [
     ...replyParts,
     // An import that stopped partway keeps the names of households that lost someone, for the next run to show,
     // with who left each one. Someone who left another household for this one is named there, so they go too.
@@ -1372,10 +1449,13 @@ export async function deleteHousehold(id: string, openReplies: string[] = []) {
     d.prepare('DELETE FROM households WHERE id = ?').bind(id),
     d.prepare(`INSERT INTO settings (key, value) VALUES ('${ERASED}', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).bind(randomToken(9)),
     newVersion(d),
-  ]);
+  ], check);
+  if (!ran) return 'done';
+  const done = ran.slice(check?.token ? 1 : 0);
   // Their places go back to the counts across everyone, as when the host removes replies on the Replies page.
   const sentAt = done.slice(0, replyParts.length).flatMap((r) => (r.results as { created_at: string }[]).map((x) => x.created_at));
   if (sentAt.length) await giveBackOpenReplies(sentAt);
+  return null;
 }
 
 /**
@@ -1423,10 +1503,12 @@ export async function typedNameAfterErase(id: string): Promise<{ now: string; re
  * A place in a family listed by size holds no name, and the last person named in a household goes
  * with Erase for the whole household, so neither is erased here.
  */
-export async function erasePerson(id: string, opts: { rebuildName?: boolean } = {}): Promise<
+export async function erasePerson(id: string, opts: { rebuildName?: boolean; check?: Confirmation } = {}): Promise<
   | { erased: { name: string; household: string; guest: boolean; guests: number; noteCleared: boolean; renamed: boolean; nameStill: boolean } }
-  | { refused: 'gone' | 'place' | 'last' }
+  | { refused: 'gone' | 'place' | 'last' | 'done' | 'changed' }
 > {
+  const refused = await notConfirmed(opts.check, () => personMark(id));
+  if (refused) return { refused };
   const d = db();
   const [pr, hr] = await d.batch([
     d.prepare('SELECT id, household_id, first, last, plus_one_of, status FROM people WHERE id = ?').bind(id),
@@ -1483,7 +1565,7 @@ export async function erasePerson(id: string, opts: { rebuildName?: boolean } = 
     d.prepare(`INSERT INTO settings (key, value) VALUES ('${ERASED}', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).bind(randomToken(9)),
     newVersion(d),
   );
-  await d.batch(stmts);
+  if (!(await confirmedBatch(d, stmts, opts.check))) return { refused: 'done' };
   return { erased: { name: fullName(p) || 'A guest', household: name, guest: !!p.plus_one_of, guests: guests.length, noteCleared, renamed, nameStill } };
 }
 

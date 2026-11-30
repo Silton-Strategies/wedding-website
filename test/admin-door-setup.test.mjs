@@ -22,15 +22,15 @@ async function site(env) {
 const text = (html) => html.replace(/<[^>]+>/g, ' ').replace(/&#39;|&rsquo;/g, '’').replace(/\s+/g, ' ');
 
 /** Sends a password to the admin door, and keeps what the page wrote to the log. */
-async function tryDoor(password) {
+async function tryDoor(password, site = 'https://x.test') {
   const logged = [];
   const real = console.error;
   console.error = (...args) => logged.push(args.join(' '));
   try {
     const res = await container.renderToResponse(door, {
-      request: new Request('https://x.test/admin/sign-in/', {
+      request: new Request(`${site}/admin/sign-in/`, {
         method: 'POST', body: new URLSearchParams({ password, to: '/admin/' }),
-        headers: { 'cf-connecting-ip': '192.0.2.120', 'content-type': 'application/x-www-form-urlencoded', origin: 'https://x.test' },
+        headers: { 'cf-connecting-ip': '192.0.2.120', 'content-type': 'application/x-www-form-urlencoded', origin: site },
       }),
       locals: { session: null, returnTo: '/admin/' },
     });
@@ -68,4 +68,14 @@ test('an admin password that isn’t set says so on the page, because that tells
   await site({});
   const { page } = await tryDoor('anything at all here');
   assert.match(page, /The admin sign-in is switched off: ADMIN_PASSWORD isn’t set in Cloudflare/);
+});
+
+test('on the host’s own computer, the door points to .dev.vars, where the local site reads its passwords', async () => {
+  await site({});
+  const { page } = await tryDoor('anything at all here', 'http://localhost:4321');
+  assert.match(page, /ADMIN_PASSWORD isn’t set in \.dev\.vars on this computer/);
+  assert.match(page, /Copy \.dev\.vars\.example to a file named \.dev\.vars/);
+  assert.doesNotMatch(page, /Cloudflare/);
+  await site({ ADMIN_PASSWORD: GUEST.slice(0, 15) });
+  assert.match((await tryDoor(GUEST.slice(0, 15), 'http://127.0.0.1:4321')).page, /change ADMIN_PASSWORD in \.dev\.vars on this computer/);
 });

@@ -75,6 +75,14 @@ The bar or bat mitzvah kit and the wedding kit share one engine. The maintainers
 - **Words that name the event,** like "bar or bat mitzvah" or "wedding", come from `event.config.ts`, so shared files stay neutral and work for both.
 - **One test looks at both samples.** In `test/sample-check.test.mjs`, the test "both kits' untouched samples are caught" reads a `variants` folder beside the engine, with one folder per kit holding its own files. It runs only in the maintainers' workspace and is skipped in a kit's repository, which holds one sample that the other tests already cover.
 - **Before a release,** run `npm run build`, `npm run check` and `npm run check:dev` in each kit's folder, not only in the engine, because each sample builds and checks on its own.
+- **Before a release, try it on a real Cloudflare build.** Path A's stops read things only Cloudflare's build has: the build command as it was typed, the `WORKERS_CI_*` variables, the entry that only `npm test` removes, and the build's own clone of the repository, which has to read GitHub's `main` and `live`. The tests can only imitate those, so a change on Cloudflare's side would reach every family unseen. Keep one private canary copy of each kit, made with **Use this template** on a maintainer's own GitHub account and connected to Workers Builds on that maintainer's own Cloudflare account, set up as START-HERE's Path A says, with made-up passwords and no real guests. Before tagging, merge the release's commit into the canary's `main`, then run each of these and read each build's log:
+  1. A build of `main` stops before publishing, with the message that only `live` publishes.
+  2. Merging `main` into `live` with a pull request publishes the site.
+  3. A commit made straight to `live` stops before publishing, and its log doesn't say "GitHub's main couldn't be read".
+  4. With the **Build command** set to `npm run build` alone, a build of `live` stops before publishing. Set it back to `npm run build && npm test` afterwards.
+  5. With the **Deploy command** set to `npx wrangler versions upload`, a build of `live` uploads a version and doesn't deploy it. Set it back to `npx wrangler deploy` afterwards.
+
+  Write each result in the release's pull request. If any of them goes differently, fix the kit before tagging. If step 3 shows that warning, Cloudflare's clone can't read GitHub, so the check that `live` holds only what `main` holds can only warn for every family. Keep START-HERE's step 8A-3 saying so plainly, and say it in the release notes too.
 
 ### Before the repositories go public
 
@@ -103,7 +111,8 @@ Then, signed in as an owner, check each repository's settings. **Use this templa
 - [ ] Workflows from outside contributors' forks wait for a maintainer's approval (**Settings**, **Actions**, **General**, the strictest choice under fork pull request workflows).
 - [ ] GitHub Pages publishes from the `gh-pages` branch, from its root folder (**Settings**, **Pages**, **Deploy from a branch**).
 - [ ] No branches other than `main` and `gh-pages`, and no issues or pull requests, are left over from before the repository went public.
-- **Cloudflare.** The kit's own repositories have no Cloudflare site. Never connect Workers Builds to them, and never put demo settings in the kit's `wrangler.jsonc`, because every family's copy starts from that file.
+- [ ] The commit you tag passed all five steps of the Cloudflare canary run (**Before a release, try it on a real Cloudflare build**, above), with each result written in the release's pull request.
+- **Cloudflare.** The kit's own repositories have no Cloudflare site. Never connect Workers Builds to them, and never put demo settings in the kit's `wrangler.jsonc`, because every family's copy starts from that file. The only Cloudflare site is the private canary copy, on a maintainer's own accounts.
 
 ### The static previews
 

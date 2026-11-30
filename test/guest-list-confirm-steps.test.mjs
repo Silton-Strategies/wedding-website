@@ -39,8 +39,10 @@ test('New link and Remove each ask first, and act only on the answer', async () 
   assert.match(await post({ action: 'link', id: 'H1' }), /id="single-link"/);
   assert.notEqual((await saved()).code_hash, was.code_hash);
 
-  assert.match(await post({ action: 'remove-check', id: 'H1' }), /id="remove-check"[\s\S]*value="remove"/);
+  const ask = await post({ action: 'remove-check', id: 'H1' });
+  assert.match(ask, /id="remove-check"[\s\S]*value="remove"/);
   assert.equal((await saved()).status, 'invited');
-  await post({ action: 'remove', id: 'H1' });
+  const field = (name) => ask.match(new RegExp(`name="${name}" value="([^"]*)"`))[1];
+  await post({ action: 'remove', id: 'H1', mark: field('mark'), token: field('token') });
   assert.equal((await saved()).status, 'uninvited');
 });

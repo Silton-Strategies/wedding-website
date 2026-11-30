@@ -90,8 +90,8 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
       return withHeaders(await next(), false);
     }
     if (await showWithoutDatabase(ctx, err)) return withHeaders(await next(), false);
-    // Those pages offer Sign out, which only clears this browser's cookie, so a guest on a borrowed
-    // device can still sign out while the database isn't answering.
+    // Those pages, and the error page any other sign-in gets, offer Sign out, which only clears this
+    // browser's cookie, so a guest on a borrowed device can still sign out while the database isn't answering.
     if (ctx.routePattern === '/sign-out' && ctx.request.method === 'POST') {
       ctx.locals.session = null;
       return withHeaders(await next(), false);

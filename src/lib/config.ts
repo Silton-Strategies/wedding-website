@@ -61,7 +61,7 @@ export interface EventConfig {
   /**
    * Which kit this site started from, or 'other' for an event that isn't a celebration, like a memorial or an
    * unveiling. 'other' thanks a shared-password reply with neutral words instead of "celebrate". Nothing else
-   * a guest sees changes with it.
+   * a guest sees changes with it, so for such an event set doorTitle and rewrite the hero's lines too.
    */
   kind: 'brit-mitzvah' | 'wedding' | 'other';
   /** The name of the site, in the header and the browser tab once someone is signed in. */

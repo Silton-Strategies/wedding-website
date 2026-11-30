@@ -77,8 +77,10 @@ test('the config checks catch an otherName that would be read wrong or do nothin
   assert.deepEqual(validateConfig(withHero({ otherName: { text: 'سلمى', lang: 'ar', dir: 'rtl' } }), themes), validateConfig(withHero({ otherName: undefined }), themes));
   const said = (otherName) => validateConfig(withHero({ otherName }), themes).join('\n');
   assert.match(said({ text: '하늘' }), /hero\.otherName needs lang/);
-  assert.match(said({ text: '하늘', lang: 'korean' }), /hero\.otherName needs lang/);
-  assert.match(said({ text: '하늘', lang: 'k o' }), /hero\.otherName needs lang/);
+  // A language's name typed where its tag goes is named as one, with the tag to use.
+  assert.match(said({ text: '하늘', lang: 'korean' }), /hero\.otherName's lang \('korean'\) isn't a language tag\. Use the short tag for the language, like 'ko' for Korean\./);
+  assert.match(said({ text: 'ലക്ഷ്മി', lang: 'Malayalam' }), /like 'ml' for Malayalam\./);
+  assert.match(said({ text: '하늘', lang: 'k o' }), /hero\.otherName's lang \('k o'\) isn't a language tag/);
   assert.match(said({ text: '', lang: 'ko' }), /hero\.otherName should look like/);
   assert.match(said('하늘'), /hero\.otherName should look like/);
   assert.match(said({ text: 'سلمى', lang: 'ar', dir: 'right' }), /dir should be 'rtl'/);

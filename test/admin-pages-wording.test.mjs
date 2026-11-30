@@ -11,7 +11,7 @@ import config from '../event.config.ts';
 const { experimental_AstroContainer } = await import('astro/container');
 const { ensureSchema, db, loadHousehold } = await import('../src/lib/db.ts');
 const { saveHouseholdReply } = await import('../src/lib/rsvp.ts');
-const { importGuests } = await import('../src/lib/admin.ts');
+const { importGuests, personMark } = await import('../src/lib/admin.ts');
 const { GET: exportCsv } = await import('../src/pages/admin/export/[kind].csv.ts');
 const container = await experimental_AstroContainer.create();
 const guestListPage = (await import('../src/pages/admin/guest-list.astro')).default;
@@ -98,7 +98,7 @@ test('erasing the person who sent a household’s last reply says the note it ca
   assert.match(ask, /If they sent Ann and Bo Lee’s last reply, the note and dietary or access needs it carried go too, even if someone else in the household wrote them first/);
   assert.doesNotMatch(ask, /they wrote for/);
   assert.match(ask, /A reply they sent with the shared password isn’t part of the household, so Erase leaves it\. Look for their name on the Replies page and select Remove next to it\./);
-  const done = text(await render(guestListPage, '/admin/guest-list/', { action: 'erase-person', person: 'H1-2' }));
+  const done = text(await render(guestListPage, '/admin/guest-list/', { action: 'erase-person', person: 'H1-2', mark: await personMark('H1-2'), token: 'erase-h1-2' }));
   assert.match(done, /They sent the household’s last reply, so the note and dietary or access needs it carried were erased too, even if someone else in the household wrote them first\. Ann Lee is asked to finish its reply again\./);
   assert.doesNotMatch(done, /They wrote/);
 });
@@ -131,7 +131,7 @@ test('erasing a person named in a household name the host typed offers to make t
   const ask = text(await render(guestListPage, '/admin/guest-list/', { action: 'erase-person-check', person: 'H1-2' }));
   assert.match(ask, /The name you gave this household, Kim & Lee, holds their name/);
   assert.match(ask, /Change the household’s name from Kim & Lee to Kim Park, made from the people who stay/);
-  const done = text(await render(guestListPage, '/admin/guest-list/', { action: 'erase-person', person: 'H1-2', rebuild_name: '1' }));
+  const done = text(await render(guestListPage, '/admin/guest-list/', { action: 'erase-person', person: 'H1-2', rebuild_name: '1', mark: await personMark('H1-2'), token: 'erase-h1-2' }));
   assert.match(done, /The household’s name held theirs, so it’s now Kim Park/);
   assert.equal((await db().prepare("SELECT name FROM households WHERE id = 'H1'").first()).name, 'Kim Park');
 });
@@ -140,7 +140,7 @@ test('a household name the host typed stays when the box is unchecked, and the p
   await site();
   const named = [head.replace('first', 'household_name,first'), ...[['H1', 'H1-1', 'Kim & Lee', 'Kim', 'Park'], ['H1', 'H1-2', '', 'Lee', 'Moreau']].map((r) => [...r, ...slugs.map(() => 'Y')].join(','))].join('\n');
   await importGuests(named, origin);
-  const done = text(await render(guestListPage, '/admin/guest-list/', { action: 'erase-person', person: 'H1-2' }));
+  const done = text(await render(guestListPage, '/admin/guest-list/', { action: 'erase-person', person: 'H1-2', mark: await personMark('H1-2'), token: 'erase-h1-2' }));
   assert.match(done, /The household’s name, Kim & Lee, still holds their name/);
   assert.equal((await db().prepare("SELECT name FROM households WHERE id = 'H1'").first()).name, 'Kim & Lee');
 });

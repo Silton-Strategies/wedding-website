@@ -34,6 +34,10 @@ test('a zone route over a whole domain, its www address or every subdomain stops
     [{ pattern: '*example.com/*', zone_name: 'example.com' }],
     [{ pattern: '*.example.com/*', zone_id: 'abc' }],
     ['example.com/*'],
+    // A whole domain under a country's own ending for companies and families, with no zone_name to compare.
+    ['example.co.uk/*'],
+    [{ pattern: 'www.example.com.au/*', zone_id: 'abc' }],
+    ['example.co.il/*'],
   ]) {
     const r = await cloudflare({ routes });
     assert.equal(r.code, 1, `${JSON.stringify(routes)}\n${r.out}`);
@@ -43,7 +47,7 @@ test('a zone route over a whole domain, its www address or every subdomain stops
 });
 
 test('a zone route on an address of the site\'s own still deploys', async () => {
-  for (const routes of [[{ pattern: 'event.example.com/*', zone_name: 'example.com' }], [{ pattern: 'event.example.co.uk/*', zone_id: 'abc' }], ['party.example.org/*']]) {
+  for (const routes of [[{ pattern: 'event.example.com/*', zone_name: 'example.com' }], [{ pattern: 'event.example.co.uk/*', zone_id: 'abc' }], ['party.example.org/*'], ['party.example.com.au/*']]) {
     const r = await cloudflare({ routes });
     assert.equal(r.code, 0, `${JSON.stringify(routes)}\n${r.out}`);
   }

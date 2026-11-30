@@ -7,7 +7,7 @@ import Site from '../../layouts/Site.astro';
 import SectionHeading from '../../components/SectionHeading.astro';
 import NameList from '../../components/NameList.astro';
 import Button from '../../components/Button.astro';
-import { importGuests, linksShown, newLink, newLinksForUnopened, deleteHousehold, erasePerson, typedNameAfterErase, peopleTakenOff, LinksMadeAlready, removeHousehold, openRepliesOf, orphanedEvents, sheetColumns, sheetTemplate, toCsv, type ImportResult } from '../../lib/admin';
+import { importGuests, linksShown, newLink, newLinksForUnopened, deleteHousehold, erasePerson, typedNameAfterErase, householdMark, personMark, peopleTakenOff, LinksMadeAlready, removeHousehold, openRepliesOf, orphanedEvents, sheetColumns, sheetTemplate, toCsv, type ImportResult, type NotConfirmed } from '../../lib/admin';
 import { randomToken } from '../../lib/auth';
 import { db, type Household } from '../../lib/db';
 import { site } from '../../lib/config';
@@ -50,15 +50,15 @@ let message = '';
 /** Households about to get new links because they haven't opened theirs, shown for a yes before anything changes. */
 let unopenedCheck: { id: string; name: string }[] | null = null;
 let unopened: { links: ImportResult['links']; skipped: number } | null = null;
-let eraseCheck: { id: string; name: string } | null = null;
+let eraseCheck: { id: string; name: string; mark: string } | null = null;
 /** The household's people, offered one by one in the Erase question, for a guest who asks to be erased alone. */
 let erasePeople: { id: string; first: string; last: string; plus_one_of: string | null; status: string }[] = [];
 let eraseCounted = false;
 /** One person about to be erased, shown for a yes first. */
-let personCheck: { id: string; name: string; household: string; guest: boolean; guests: string[]; typedName: { now: string; rebuilt: string } | null } | null = null;
+let personCheck: { id: string; name: string; mark: string; household: string; guest: boolean; guests: string[]; typedName: { now: string; rebuilt: string } | null } | null = null;
 /** A household about to get a new link, or to be removed, shown for a yes first, so one press never does either. */
 let linkCheck: { id: string; name: string } | null = null;
-let removeCheck: { id: string; name: string } | null = null;
+let removeCheck: { id: string; name: string; mark: string } | null = null;
 /** Shared-password replies with the household's email or phone, which Erase offers to delete too. */
 let eraseReplies: { id: string; name: string; created_at: string }[] = [];
 // The recovery after an Apply that stopped before showing its links. One query, so the page can always offer it.
@@ -67,6 +67,12 @@ let unshownCheck = (await newLinksForUnopened(Astro.url.origin, { preview: true,
 const unshownNow = async () => (await newLinksForUnopened(Astro.url.origin, { preview: true, unshown: true }).catch(() => ({ households: unshownCheck }))).households;
 const form = Astro.request.method === 'POST' ? await Astro.request.formData().catch(() => new FormData()) : null;
 const action = String(form?.get('action') ?? '');
+// The answer to a Remove or Erase question: what the question showed, and its one-time mark.
+const confirmation = () => ({ mark: String(form?.get('mark') ?? ''), token: String(form?.get('token') ?? '') });
+const notDone = (r: NotConfirmed, who: 'household' | 'person', what: 'removed' | 'erased', button: 'Remove' | 'Erase') => r === 'done'
+  ? 'This was done already, so nothing changed this time. A refresh or the Back button sends the same answer again.'
+  : r === 'gone' ? `That ${who} is already gone, so nothing changed.`
+  : `That ${who} changed since you asked, so nothing was ${what}. An import may have changed it or given its id to someone else, or a New link or another tab changed it. Check the list below and select ${button} again if you still mean to.`;
 // The demo can check a sheet, because that writes nothing, but it never changes the guest list.
 if (form && isDemo() && action !== 'preview') {
   message = 'This is the demo, so the guest list can’t be changed. On your own site, this is where you import it.';
@@ -85,6 +91,8 @@ if (form && isDemo() && action !== 'preview') {
     } else {
       result = await importGuests(sheetText, Astro.url.origin, {
         expectPlan: String(form.get('plan') ?? ''), token: String(form.get('token') ?? ''),
+        // A preview page without this field is still checked against its plan.
+        expectDeleted: form.has('deleted') ? String(form.get('deleted')) : undefined,
         newLinksFor: form.getAll('relink').map(String), keepFor, markUnshown: true,
       });
       // Everything slow is done, so the links are as good as shown, and no recovery should replace them.
@@ -94,6 +102,10 @@ if (form && isDemo() && action !== 'preview') {
         message = unshownCheck.length
           ? 'This import was already applied, so nothing changed this time. It stopped before its page showed the personal links it saved. Use New links for the import that didn’t finish, below.'
           : 'This import was already applied, so nothing changed this time. A refresh or a second press of Apply sends it again. The personal links it made showed once, on the page that came after the first Apply. If you didn’t save them, use New links for households that haven’t opened theirs, under Lost the links file? below, to make new ones for all of those households at once. It also replaces any earlier link that hasn’t been opened yet, and shows you which households first.';
+        result = null;
+      } else if (result.refused === 'deleted') {
+        // The guest list is empty, so a fresh preview would offer to bring everyone back with one more press.
+        message = 'Delete everything was used on the Settings page since this preview, so nothing was applied. The guest list stays empty. If you do want the guests back, import the sheet again.';
         result = null;
       } else if (result.refused === 'changed') {
         message = 'The guest list changed since your preview. Check again.';
@@ -105,7 +117,7 @@ if (form && isDemo() && action !== 'preview') {
     const h = await db().prepare("SELECT id, name FROM households WHERE id = ? AND status = 'invited'").bind(String(form.get('id'))).first<{ id: string; name: string }>();
     if (!h) message = 'That household isn’t on the guest list any more, so nothing changed.';
     else if (action === 'link-check') linkCheck = h;
-    else removeCheck = h;
+    else removeCheck = { ...h, mark: (await householdMark(h.id)) ?? '' };
   } else if (action === 'link') {
     const id = String(form.get('id'));
     try {
@@ -118,8 +130,8 @@ if (form && isDemo() && action !== 'preview') {
       message = 'This new link was made already, so nothing changed this time. A refresh or a second press of Make a new link sends it again. The link showed once, on the page after the first press, and it still works. If you didn’t save it, use New link beside the household again.';
     }
   } else if (action === 'remove') {
-    await removeHousehold(String(form.get('id')));
-    message = 'Removed. That household’s personal link no longer works, and it no longer counts. Its name, contact details, people and replies stay saved, so you can bring it back by importing its rows again with the status invited, until you use Erase below or Delete everything on the Settings page.';
+    const r = await removeHousehold(String(form.get('id')), confirmation());
+    message = r ? notDone(r, 'household', 'removed', 'Remove') : 'Removed. That household’s personal link no longer works, and it no longer counts. Its name, contact details, people and replies stay saved, so you can bring it back by importing its rows again with the status invited, until you use Erase below or Delete everything on the Settings page.';
   } else if (action === 'unopened-check') {
     unopenedCheck = (await newLinksForUnopened(Astro.url.origin, { preview: true })).households;
     if (!unopenedCheck.length) { message = 'Every household has opened its personal link, so there’s nothing to replace.'; unopenedCheck = null; }
@@ -140,11 +152,12 @@ if (form && isDemo() && action !== 'preview') {
     if (!p) message = 'That person is already gone.';
     else if (action === 'erase-person-check') {
       const guests = await db().prepare('SELECT first, last FROM people WHERE plus_one_of = ? ORDER BY sort, id').bind(id).all<{ first: string; last: string }>();
-      personCheck = { id: p.id, name: [p.first, p.last].filter(Boolean).join(' ') || 'A guest whose name wasn’t given', household: p.household, guest: !!p.plus_one_of, guests: guests.results.map((g) => [g.first, g.last].filter(Boolean).join(' ') || 'a guest whose name wasn’t given'), typedName: await typedNameAfterErase(p.id) };
+      personCheck = { id: p.id, mark: (await personMark(p.id)) ?? '', name: [p.first, p.last].filter(Boolean).join(' ') || 'A guest whose name wasn’t given', household: p.household, guest: !!p.plus_one_of, guests: guests.results.map((g) => [g.first, g.last].filter(Boolean).join(' ') || 'a guest whose name wasn’t given'), typedName: await typedNameAfterErase(p.id) };
     } else {
-      const r = await erasePerson(id, { rebuildName: form.get('rebuild_name') === '1' });
+      const r = await erasePerson(id, { rebuildName: form.get('rebuild_name') === '1', check: confirmation() });
       if ('refused' in r) {
         message = r.refused === 'gone' ? 'That person is already gone.'
+          : r.refused === 'done' || r.refused === 'changed' ? notDone(r.refused, 'person', 'erased', 'Erase')
           : r.refused === 'place' ? 'A family listed by size has numbered places, not names, so there’s nobody to erase one by one. Use Erase for the household, or change its family_size in the sheet and import it again.'
           : 'That’s the last person named in the household, so erase the whole household instead, with Erase beside it.';
       } else {
@@ -157,7 +170,7 @@ if (form && isDemo() && action !== 'preview') {
     const h = await db().prepare('SELECT id, name FROM households WHERE id = ?').bind(id).first<{ id: string; name: string }>();
     if (!h) message = 'That household is already gone.';
     else if (action === 'erase-check') {
-      eraseCheck = h;
+      eraseCheck = { ...h, mark: (await householdMark(h.id)) ?? '' };
       eraseReplies = await openRepliesOf(h.id);
       erasePeople = (await db().prepare('SELECT id, first, last, plus_one_of, status FROM people WHERE household_id = ? ORDER BY plus_one_of IS NOT NULL, sort, id').bind(h.id).all<typeof erasePeople[number]>()).results;
       eraseCounted = !!(await db().prepare('SELECT headcount FROM households WHERE id = ?').bind(h.id).first<{ headcount: number | null }>())?.headcount;
@@ -165,8 +178,8 @@ if (form && isDemo() && action !== 'preview') {
       // Only the replies the host was shown, and only while they still match the household.
       const chosen = new Set(String(form.get('open_replies') ?? '').split(',').filter(Boolean));
       const replies = chosen.size ? (await openRepliesOf(h.id)).filter((o) => chosen.has(o.id)) : [];
-      await deleteHousehold(h.id, replies.map((o) => o.id));
-      message = `Erased ${h.name} for good: its people, their answers, its note and contact details${replies.length ? `, and ${replies.length === 1 ? 'the shared-password reply' : `the ${replies.length} shared-password replies`} with the same email or phone` : ''}. If they’re still in your sheet, take them out or the next import adds them again as a new household.`;
+      const r = await deleteHousehold(h.id, replies.map((o) => o.id), confirmation());
+      message = r ? notDone(r, 'household', 'erased', 'Erase') : `Erased ${h.name} for good: its people, their answers, its note and contact details${replies.length ? `, and ${replies.length === 1 ? 'the shared-password reply' : `the ${replies.length} shared-password replies`} with the same email or phone` : ''}. If they’re still in your sheet, take them out or the next import adds them again as a new household.`;
     }
   }
 }
@@ -301,6 +314,7 @@ const ageLines = (['child', 'adult'] as const).map((to) => {
           <form method="post" data-once="Applying…">
             <input type="hidden" name="action" value="apply" />
             <input type="hidden" name="plan" value={result.plan} />
+            <input type="hidden" name="deleted" value={result.deletedMark} />
             <input type="hidden" name="token" value={applyToken} />
             <textarea name="csv" hidden aria-hidden="true">{sheetText}</textarea>
             {result.newFamily.filter((f) => f.kept).map((f) => <input type="hidden" name="keep" value={f.id} />)}
@@ -397,7 +411,7 @@ const ageLines = (['child', 'adult'] as const).map((to) => {
         <h2 class="heading">Remove {removeCheck.name} from the guest list?</h2>
         <p>Their personal link stops working and they no longer count. Their details and replies stay saved, so you can bring them back by importing their rows again with the status invited.</p>
         <form method="post">
-          <input type="hidden" name="action" value="remove" /><input type="hidden" name="id" value={removeCheck.id} />
+          <input type="hidden" name="action" value="remove" /><input type="hidden" name="id" value={removeCheck.id} /><input type="hidden" name="mark" value={removeCheck.mark} /><input type="hidden" name="token" value={onceToken} />
           <div class="actions"><Button type="submit">Remove</Button><Button href="/admin/guest-list/" variant="outline">Cancel</Button></div>
         </form>
       </div>
@@ -408,7 +422,7 @@ const ageLines = (['child', 'adult'] as const).map((to) => {
         <p>This deletes the household, its people, the guests they named, their answers, its note, dietary or access needs and contact details. It can’t be undone from the site. Use it when a guest asks you to erase their details. Remove is enough when they’re simply not coming.</p>
         <p class="note">Two copies stay after Erase. Cloudflare keeps a history of the database, called Time Travel, for 7 days on the Free plan and 30 days on paid plans. And any list you downloaded still holds the household, so delete or edit those files too.</p>
         <form method="post">
-          <input type="hidden" name="action" value="erase" /><input type="hidden" name="id" value={eraseCheck.id} />
+          <input type="hidden" name="action" value="erase" /><input type="hidden" name="id" value={eraseCheck.id} /><input type="hidden" name="mark" value={eraseCheck.mark} /><input type="hidden" name="token" value={onceToken} />
           {eraseReplies.length > 0 && (
             <>
             <label class="check"><input type="checkbox" name="open_replies" value={eraseReplies.map((o) => o.id).join(',')} checked aria-describedby={eraseReplies.length > 1 ? 'erase-reply-names' : undefined} /> Also delete {eraseReplies.length === 1 ? 'the shared-password reply' : `the ${eraseReplies.length} shared-password replies`} with the same email or phone as this household, from {eraseReplies.length === 1 ? eraseReplies[0].name : 'the guests listed below'}. {eraseReplies.length === 1 ? 'It holds' : 'They hold'} a name, contact details and any dietary or access needs given.</label>
@@ -438,7 +452,7 @@ const ageLines = (['child', 'adult'] as const).map((to) => {
         <p class="note">A reply they sent with the shared password isn’t part of the household, so Erase leaves it. Look for their name on the <a href="/admin/">Replies</a> page and select Remove next to it.</p>
         <p class="note">Two copies stay after Erase. Cloudflare keeps a history of the database, called Time Travel, for 7 days on the Free plan and 30 days on paid plans. And any list you downloaded still holds them, so delete or edit those files too. If they’re in your sheet, take them out, or the next import adds them again.</p>
         <form method="post">
-          <input type="hidden" name="action" value="erase-person" /><input type="hidden" name="person" value={personCheck.id} />
+          <input type="hidden" name="action" value="erase-person" /><input type="hidden" name="person" value={personCheck.id} /><input type="hidden" name="mark" value={personCheck.mark} /><input type="hidden" name="token" value={onceToken} />
           {personCheck.typedName && <p class="note">The name you gave this household, {personCheck.typedName.now}, holds their name, so it would keep showing on the household’s greeting and in every download. Leave the box checked to change it.</p>}
           {personCheck.typedName && (
             <p><label><input type="checkbox" name="rebuild_name" value="1" checked /> Change the household’s name from {personCheck.typedName.now} to {personCheck.typedName.rebuilt}, made from the people who stay</label></p>

@@ -39,13 +39,21 @@ async function personalize(dir, shape) {
     .replace(/("(?:name|database_name)"\s*:\s*)"[^"]*"/g, '$1"spring-celebration"')
     .replace(/("DEMO_MODE"\s*:\s*)"true"/g, '$1"false"');
   writeFileSync(wrangler, ownSettings(readFileSync(wrangler, 'utf8')));
-  const { SAMPLE_WORDS = [], SAMPLE_FULL_NAMES = [], SAMPLE_FILES = [], HOST_NOTE = '(Hosts:', STAND_IN_HOSTS = [] } = await load(join(dir, 'scripts/sample-check.mjs'));
+  const { SAMPLE_WORDS = [], SAMPLE_NAMES = [], SAMPLE_FULL_NAMES = [], SAMPLE_FIRST_NAMES = [], SAMPLE_FILES = [], SAMPLE_STORIES = [], SAMPLE_SENTENCES = [], SAMPLE_PLACE_KINDS = [], HOST_NOTE = '(Hosts:', STAND_IN_HOSTS = [] } = await load(join(dir, 'scripts/sample-check.mjs'));
   // The sample's gift and charity links go to a stand-in address, and a host puts in their own page.
   const standIn = new RegExp(`https?://(?:[\\w-]+\\.)*(?:${STAND_IN_HOSTS.map(escape).join('|') || '(?!)'})(?![\\w.-]*\\w)`, 'gi');
   const own = (text) => {
     // The sample's people become the host's own, so the name at the top of the home page is theirs too.
+    // Phrases like "the Ellis home" go first, longest first, so no part of one is left behind for the check to find.
+    for (const name of [...SAMPLE_NAMES].sort((a, b) => b.length - a.length)) text = text.replace(new RegExp(`(?<![\\p{L}\\p{N}])${escape(name)}(?![\\p{L}\\p{N}])`, 'giu'), 'Riley Lakeside');
     for (const name of SAMPLE_FULL_NAMES) text = text.replace(new RegExp(`(?<![\\p{L}\\p{N}])${escape(name)}(?![\\p{L}\\p{N}])`, 'giu'), 'Riley Lakeside');
     for (const word of SAMPLE_WORDS) text = text.replace(new RegExp(`(?<![\\p{L}\\p{N}])${escape(word)}(?![\\p{L}\\p{N}])`, 'giu'), 'Lakeside');
+    // A sample first name on its own, like "Jamie" in a line of the wedding's pages, becomes the host's too.
+    for (const name of SAMPLE_FIRST_NAMES) text = text.replace(new RegExp(`(?<![\\p{L}\\p{N}])${escape(name)}(?![\\p{L}\\p{N}])`, 'gu'), 'Riley');
+    // The sample's stories and plans become the host's own, as a host who rewrites each page writes them, and
+    // so do its places, which would otherwise keep the sample's Boathouse or Wharf under the host's town.
+    for (const words of [...SAMPLE_STORIES, ...SAMPLE_SENTENCES]) text = text.replace(new RegExp(`(?<![\\p{L}\\p{N}])${escape(words).replace(/'/g, "['’]").replace(/ /g, '\\s+')}(?![\\p{L}\\p{N}])`, 'giu'), 'our own plans');
+    for (const kind of SAMPLE_PLACE_KINDS) text = text.replace(new RegExp(`(?<![\\p{L}\\p{N}])${escape(kind)}(?![\\p{L}\\p{N}])`, 'gu'), 'Hall');
     return text.replace(standIn, 'https://lakeside-garden.test').split(HOST_NOTE).join('(Note:');
   };
 

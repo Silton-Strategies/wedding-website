@@ -85,6 +85,12 @@ If the hosts are co-parents in two households, say who is hosting the way you'd 
    keep its front matter, with its own menu and order. If neither page
    is there, make one with an order no other page in content/pages uses.
    Use ## headings for each section, short paragraphs and plain words.
+   Explain each word guests may not know, like a custom or a word
+   in another language, in a few words the first time it appears.
+   Don't add any custom that isn't in my notes or already on the
+   page, and never make one up. Then list the customs you kept from
+   the sample, so I can check each one with my rabbi, officiant or
+   family.
    Here's what guests should know: [your notes].
    ```
 

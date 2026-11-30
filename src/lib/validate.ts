@@ -317,6 +317,13 @@ function zoneNameProblem(z: string): string | undefined {
 }
 // A two- or three-letter language, then any script or region parts, like ko, zh-Hant or pa-Guru-IN. A word like
 // "korean" is shaped like a tag, but no browser or screen reader knows it.
+// Language names a host may type where the tag goes, with the tag that stands for each.
+const LANGUAGE_TAGS: Record<string, [string, string]> = Object.fromEntries(([
+  ['am', 'Amharic'], ['ar', 'Arabic'], ['hy', 'Armenian'], ['bn', 'Bengali'], ['zh', 'Chinese'], ['el', 'Greek'], ['gu', 'Gujarati'],
+  ['he', 'Hebrew'], ['hi', 'Hindi'], ['ja', 'Japanese'], ['kn', 'Kannada'], ['ka', 'Georgian'], ['ko', 'Korean'], ['ml', 'Malayalam'],
+  ['mr', 'Marathi'], ['ne', 'Nepali'], ['fa', 'Persian'], ['pa', 'Punjabi'], ['ru', 'Russian'], ['ta', 'Tamil'], ['te', 'Telugu'],
+  ['th', 'Thai'], ['tl', 'Tagalog'], ['uk', 'Ukrainian'], ['ur', 'Urdu'], ['vi', 'Vietnamese'], ['yi', 'Yiddish'],
+] as [string, string][]).map(([tag, name]) => [name.toLowerCase(), [tag, name]]));
 const langTag = (t: unknown) => {
   if (typeof t !== 'string' || !/^[a-z]{2,3}(-[a-z0-9]{1,8})*$/i.test(t)) return false;
   try {
@@ -342,7 +349,11 @@ export function validateConfig(c: any, themes: string[], pages?: { slug: string;
   if (other !== undefined) {
     if (!other || typeof other !== 'object' || typeof other.text !== 'string' || !other.text.trim()) out.push(`${at} hero.otherName should look like otherName: { text: '하늘', lang: 'ko' }, with the name as text, or be left out.`);
     // Without a real language tag, a screen reader reads the name in the page's language, which comes out as nonsense.
-    else if (!langTag(other.lang)) out.push(`${at} hero.otherName needs lang, the name's language tag, like 'ko' for Korean, 'zh-Hant' for Chinese, 'ar' for Arabic or 'hi' for Hindi.`);
+    else if (other.lang === undefined || other.lang === '') out.push(`${at} hero.otherName needs lang, the name's language tag, like 'ko' for Korean, 'zh-Hant' for Chinese, 'ar' for Arabic or 'hi' for Hindi.`);
+    else if (!langTag(other.lang)) {
+      const named = LANGUAGE_TAGS[String(other.lang).trim().toLowerCase()];
+      out.push(`${at} hero.otherName's lang ('${other.lang}') isn't a language tag. Use the short tag for the language, like ${named ? `'${named[0]}' for ${named[1]}` : "'ko' for Korean, 'zh-Hant' for Chinese, 'ar' for Arabic or 'hi' for Hindi"}.`);
+    }
     if (other && typeof other === 'object' && other.dir !== undefined && other.dir !== 'ltr' && other.dir !== 'rtl') out.push(`${at} hero.otherName's dir should be 'rtl' for a language written right to left, 'ltr', or left out.`);
   }
   if (!realZone(c.timeZone)) out.push(`${at} timeZone "${c.timeZone}" isn't a time zone. Use one like "America/New_York".`);
@@ -443,6 +454,40 @@ const atHome = /\b(?:home|residence|apartment)\b|(?:\b(?:our|my|their|your)|['�
  * three capitalized words and a street word. Lowercase words after a number, like "15 minutes early", aren't one.
  */
 const streetAddress = /(?<![\p{L}\p{N}])\d{1,6}[A-Za-z]?\s+(?:\p{Lu}[\p{L}'’.-]*\s+){1,3}(?:Street|St|Avenue|Ave|Road|Rd|Lane|Ln|Drive|Dr|Court|Ct|Boulevard|Blvd|Way|Place|Pl|Terrace|Ter|Circle|Cir|Parkway|Pkwy|Highway|Hwy|Trail|Trl|Row|Square|Sq|Close|Crescent|Cres|Grove|Mews)(?![\p{L}\p{N}])/u;
+/**
+ * Whether text holds a street address, typed out or as the search words of a map link, like
+ * maps.google.com/?q=14+laurel+lane, where the words are joined by + and may be in lowercase.
+ */
+export function holdsStreetAddress(text: unknown): boolean {
+  if (typeof text !== 'string') return false;
+  if (streetAddress.test(text)) return true;
+  return [...text.matchAll(/https?:\/\/[^\s<>"')\]]+/gi)].some((m) => {
+    let words = m[0].replace(/^https?:\/\/[^/?#]*/i, '');
+    try {
+      words = decodeURIComponent(words.replace(/\+/g, ' '));
+    } catch {
+      // A link with a stray % in it is read as typed.
+    }
+    const spaced = words.replace(/[/?#&=,;:@_+-]+/g, ' ').replace(/(?<![\p{L}\p{N}])\p{Ll}/gu, (c) => c.toUpperCase());
+    return streetAddress.test(spaced);
+  });
+}
+
+/**
+ * Whether a privateAddress event's place reads as a street address, like '88 Hidden Lane, Millbrook'. The place
+ * shows to every household that sees the event and stays in the repository, so a home's address there isn't
+ * private, and a deploy stops on it (check-config.mjs) as it does on an address left in the event.
+ */
+export function privatePlaceLeft(e: any): boolean {
+  const place = String(e?.place ?? '');
+  return e?.privateAddress === true && (holdsStreetAddress(place) || /^\s*\d{1,6}[A-Za-z]?[ ,]+\p{L}/u.test(place));
+}
+
+/** What to do about a place privatePlaceLeft found. */
+export function privatePlaceMessage(e: any): string {
+  return `event.config.ts: the event "${e?.slug ?? e?.title ?? '?'}" has privateAddress: true, but its place ('${e?.place}') looks like a street address. The place shows to every household that can see the event, and it is in your code on GitHub, so the address isn't private there. Give the place a name instead, like 'At our home', and type the address in admin Settings, where only invited households see it (guides/06-rsvp-and-events.md).`;
+}
+
 /** Minutes from the start to the end, with an end at or before the start read as the next day's, as src/lib/calendar.ts reads it. */
 const minutesLong = (time: string, end: string) => {
   const at = (t: string) => Number(t.split(':')[0]) * 60 + Number(t.split(':')[1]);
@@ -517,10 +562,11 @@ export function configWarnings(c: any, pages: { slug: string; for?: unknown }[] 
   // never shown, but it sits in the repository, where anyone who can read the code sees it.
   for (const e of events) {
     // The same goes for a home's address typed into the event's note, which every invited household reads.
-    if ((e?.privateAddress === true || atHome.test(String(e?.place ?? ''))) && typeof e?.note === 'string' && streetAddress.test(e.note)) {
+    if ((e?.privateAddress === true || atHome.test(String(e?.place ?? ''))) && holdsStreetAddress(e?.note)) {
       out.push(`event.config.ts: the note for the event "${e?.slug ?? e?.title ?? '?'}" looks like it holds a street address. The note is in your code on GitHub, and every household that can see the event reads it, so a home's address there isn't private. Take the address out of the note${e?.privateAddress === true ? '' : ', add privateAddress: true to the event'} and type the address in admin Settings, where only invited households see it (guides/06-rsvp-and-events.md). If it isn't anyone's home address, you can leave it.`);
     }
     const lines = Array.isArray(e?.address) ? e.address : typeof e?.address === 'string' ? [e.address] : [];
+    if (privatePlaceLeft(e)) out.push(privatePlaceMessage(e));
     if (privateAddressLeft(e)) out.push(privateAddressMessage(e));
     // An event at someone's home with its address typed here puts the home address in the repository, and on
     // the page of everyone who can see the event, which for a public one is everyone with the shared password.

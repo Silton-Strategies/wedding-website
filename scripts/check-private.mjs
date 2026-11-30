@@ -36,8 +36,10 @@ const walk = (dir, fn) => {
 const svgWords = /<(?:[\w-]+:)?(?:text|tspan|textPath|title|desc|foreignObject)[\s>/]/i;
 const svgPicture = /<(?:[\w-]+:)?(?:image|feImage)[\s>/]|(?<![\w-])data:/i;
 // An element or a setting named with a prefix, like inkscape:label or sodipodi:docname, belongs to a drawing
-// app. SVG's own prefixes for links, language and the names themselves draw nothing that holds words.
-const svgAppNotes = /<(?:[\w-]+:)?metadata[\s>/]|<!--|<!ENTITY|<(?!svg:)[\w-]+:[\w-]+[\s>/]|\s(?!(?:xmlns|xlink|xml):)[\w-]+:[\w-]+\s*=/i;
+// app. SVG's own prefixes for links, language and the names themselves draw nothing that holds words, apart
+// from a link's title and label, which hold whatever was typed. An instruction to an app between <? and ?>,
+// other than the <?xml ...?> line that starts many drawings, is a note from the app too.
+const svgAppNotes = /<(?:[\w-]+:)?metadata[\s>/]|<!--|<!ENTITY|<\?(?!xml[\s?])|<(?!svg:)[\w-]+:[\w-]+[\s>/]|\s(?!(?:xmlns|xlink|xml):)[\w-]+:[\w-]+\s*=|\sxlink:(?:title|label)\s*=\s*(?:"[^"]*\p{L}|'[^']*\p{L})/iu;
 // Drawing apps name each part after its layer, as id="..." or data-name="...", and Figma and Illustrator use
 // the names the designer typed, like a couple's names or the street of the venue. A name an app makes up
 // itself, like clip0_1_2, Layer_1 or linearGradient12, is built from the words below and digits, so only a
@@ -52,13 +54,19 @@ const APP_PART_WORDS = new Set([
   'blur', 'glow', 'frame', 'vector', 'background', 'foreground', 'artboard', 'object', 'rectangle', 'union', 'subtract', 'intersect',
   'exclude', 'compound', 'outline', 'outlines', 'copy', 'base', 'namedview', 'icon', 'svgrepo', 'bgcarrier', 'tracercarrier', 'iconcarrier',
   'matrix', 'offset', 'flood', 'merge', 'turbulence', 'noise', 'effect', 'img', 'ebene', 'calque', 'capa', 'livello', 'laag',
+  // The class names Illustrator and CorelDRAW make up, like cls-1, fil0, str0 and fnt0.
+  'cls', 'fil', 'str', 'fnt',
 ]);
 const namedPart = (value) => (value.match(/\p{L}+/gu) ?? []).some((w) => w.length >= 3 && !APP_PART_WORDS.has(w.toLowerCase()));
-const svgPartNames = (text) => [...text.matchAll(/\s(?:id|data-name)\s*=\s*(["'])([^"']*)\1/gi)].some((m) => namedPart(m[2]));
+// A value is read up to its own closing quote mark, so a name like "Avery's invite" counts whole. Every
+// data- setting, a class and the class and id names a drawing's styles use can each carry a layer's name.
+const svgPartNames = (text) => [...text.matchAll(/\s(?:id|class|data-[\w.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/gi)].some((m) => namedPart(m[1] ?? m[2]))
+  || [...text.matchAll(/<(?:[\w-]+:)?style[\s>][\s\S]*?(?:<\/(?:[\w-]+:)?style>|$)/gi)].some((m) => [...m[0].replace(/<!\[CDATA\[|\]\]>/g, ' ').replace(/^<[^>]*>/, '').matchAll(/([^{}]*)\{/g)].some((rule) => [...rule[1].matchAll(/[.#](-?[A-Za-z_][\w-]*)/g)].some((n) => namedPart(n[1]))));
 // A label for screen readers is words anyone can read in the file too.
-const svgLabel = /\saria-label\s*=\s*(["'])[^"']*\p{L}[^"']*\1/iu;
+const svgLabel = /\saria-label\s*=\s*(?:"[^"]*\p{L}|'[^']*\p{L})/iu;
 // A comment in the drawing's own styles, where apps write notes like a layer's name.
-const svgStyleNote = (text) => [...text.matchAll(/<(?:[\w-]+:)?style[\s>][\s\S]*?(?:<\/(?:[\w-]+:)?style>|$)/gi)].some((m) => /\/\*[\s\S]*?\p{L}/u.test(m[0]));
+const svgStyleNote = (text) => [...text.matchAll(/<(?:[\w-]+:)?style[\s>][\s\S]*?(?:<\/(?:[\w-]+:)?style>|$)/gi)].some((m) => /\/\*[\s\S]*?\p{L}/u.test(m[0]))
+  || [...text.matchAll(/\sstyle\s*=\s*(?:"([^"]*)"|'([^']*)')/gi)].some((m) => /\/\*[\s\S]*?\p{L}/u.test(m[1] ?? m[2]));
 const openToAll = 'anyone can open the files in public/ without signing in';
 const forGuests = 'If it\'s a picture for guests, move it to content/photos/.';
 /** What a drawing in public/ holds that strangers could read, one message each, or none. */
@@ -137,11 +145,20 @@ for (const f of files) {
   else if (MAIL.test(f) && !f.startsWith('public/')) stop(f, `is a saved email or contact card, which holds people's addresses and phone numbers and which the site never shows to guests. ${takeOut(f)}${history(f)}`);
   else if (DATABASE.test(f) && !f.startsWith('public/')) stop(f, databaseCopy(f));
 }
-// A database copied out as text, saved under another name like backup.txt, starts its lines the way a
-// database writes them, with no indent, which the site's own code never does. A copy of the rows alone, as
-// wrangler d1 export --no-schema makes, has no CREATE TABLE, and a row that holds the key that signs the
-// personal links is enough by itself, however it was copied out.
-const sqlDump = (text) => /^INSERT INTO\b/im.test(text) || /(?:^|["'`])signing_key["'`]?[ \t]*[,|\t][ \t]*["'`]?[A-Za-z0-9_+/=-]{16,}/m.test(text);
+// A database copied out as text, saved under another name like backup.txt, writes each row as a line of its
+// own that starts with INSERT INTO and ends with its values, with no ? for a value still to come, which the
+// site's own code never does. A copy of the rows alone, as wrangler d1 export --no-schema makes, has no
+// CREATE TABLE. The key that signs the personal links is enough by itself, however it was copied out: a
+// row of an export, or what wrangler d1 execute prints for the settings table, as a table drawn with lines,
+// as JSON on one line or many, or copied as key: value. Any of them puts the key's name within a few lines
+// of the key itself, a run of 40 or more letters, digits, - and _, which no name in the site's code is.
+const dumpRow = /^[ \t]*INSERT[ \t]+(?:OR[ \t]+\w+[ \t]+)?INTO\b[^\n?]*\bVALUES[ \t]*\([^\n?]*\)[ \t]*;?[ \t]*\r?$/im;
+const keyName = /(?<![A-Za-z0-9_])signing_key(?![A-Za-z0-9_])/gi;
+const keyNextTo = (text) => [...text.matchAll(keyName)].some((m) => {
+  const near = text.slice(m.index + m[0].length).split('\n').slice(0, 4).join('\n');
+  return /(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{40,}={0,2}(?![A-Za-z0-9_-])/.test(near) || /^["'`]?[ \t]*[,|\t│┃:=][ \t]*["'`]?[A-Za-z0-9_+/=-]{16,}/.test(near);
+});
+const sqlDump = (text) => /^INSERT INTO\b/im.test(text) || dumpRow.test(text) || keyNextTo(text);
 
 // 3. Plain files and the code should never hold a guest's email or phone number. The made-up demo guests
 // and the docs use example.com addresses and phone numbers set aside for examples: 555-0100 to 555-0199,
@@ -214,9 +231,12 @@ const labeled = (before, m) => namedLabel.test(before) || (bareLabel.test(before
  * them become plain ones, and digits in another script, like the Arabic ٠٥٤, become 0 to 9. Unicode puts each
  * script's ten digits in a row from 0 to 9, so a digit's value is how far it is from the start of its row.
  */
-// A math minus sign or a middle dot between digits is one more mark a phone number can be written with, and
-// a mailto: link may write the @ as %40, so they are read as a hyphen, a dot and an @.
-const plainLine = (line) => line.normalize('NFKC').replace(/\u2212/g, '-').replace(/[\u00b7\u2027\u2219\u22c5\u30fb]/g, '.').replace(/%40/gi, '@').replace(/(?![0-9])\p{Nd}/gu, (d) => {
+// A math minus sign, the long mark ー a Japanese keyboard types, or a middle dot between digits is one more
+// mark a phone number can be written with, and so is a tab. A mailto: link may write the @ as %40, and a
+// page may write any letter as an HTML code like &#64; or &#x40;, so they are read as what they stand for.
+const entity = (code) => (code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '');
+const plainLine = (line) => line.replace(/&#x([0-9a-f]{1,6});?/gi, (_, h) => entity(parseInt(h, 16))).replace(/&#(\d{1,7});?/g, (_, d) => entity(Number(d))).replace(/&commat;/gi, '@')
+  .normalize('NFKC').replace(/[\u2212\u30fc]/g, '-').replace(/\t/g, ' ').replace(/[\u00b7\u2027\u2219\u22c5\u30fb]/g, '.').replace(/%40/gi, '@').replace(/(?![0-9])\p{Nd}/gu, (d) => {
   const at = d.codePointAt(0);
   let start = at;
   while (/\p{Nd}/u.test(String.fromCodePoint(start - 1))) start--;
@@ -278,8 +298,11 @@ for (const f of files) {
   }
   if (f.startsWith('public/') && /\.svg$/i.test(f)) problems.push(...drawingProblems(f, text));
   text.split(/\r?\n/).map(plainLine).forEach((line, i) => {
-    if ((line.match(email) ?? []).some((m) => !noReply.test(m))) problems.push(`${f}, line ${i + 1}, has an email address. Remove it, or use one at example.com.`);
-    if (phoneMatches(line).some((m) => !example(m[0]) && /[1-9]/.test(m[0]) && !labeled(line.slice(0, m.index), m[0]))) problems.push(`${f}, line ${i + 1}, has what looks like a phone number. If it's a guest's, remove it. If it's a place guests may call, like a hotel, link to the place's own website instead, where guests find its number. If it's another kind of number, like a meeting ID or a confirmation number, write what it is just before it, like Meeting ID: or Confirmation number, and the check lets it pass. After a word like code or ID alone, write the digits together with no spaces or marks between them.`);
+    // A host's own email or phone number in event.config.ts, like in contact, is for guests to reach them, and
+    // that is what admin Settings is for. A made-up example.com address there would reach nobody.
+    const ownDetails = f === 'event.config.ts' ? ' If it\'s yours, for guests to reach you, type it in admin Settings, under "How guests can reach you", where signed-in guests see it on the Help and contact page, and keep contact to your names.' : '';
+    if ((line.match(email) ?? []).some((m) => !noReply.test(m))) problems.push(`${f}, line ${i + 1}, has an email address. ${ownDetails ? `Remove it.${ownDetails}` : 'Remove it, or use one at example.com.'}`);
+    if (phoneMatches(line).some((m) => !example(m[0]) && /[1-9]/.test(m[0]) && !labeled(line.slice(0, m.index), m[0]))) problems.push(`${f}, line ${i + 1}, has what looks like a phone number. If it's a guest's, remove it. If it's a place guests may call, like a hotel, link to the place's own website instead, where guests find its number. If it's another kind of number, like a meeting ID or a confirmation number, write what it is just before it, like Meeting ID: or Confirmation number, and the check lets it pass. After a word like code or ID alone, write the digits together with no spaces or marks between them.${ownDetails}`);
   });
 }
 
@@ -291,9 +314,13 @@ for (const f of files) {
 // from the tool that drew it. Told apart by its contents, so the hosts aren't led to think their own photo leaked.
 const OLD_SAMPLE_PHOTOS = ['c22bb0146270cfe8524c3a98cbb4123b989780801a96f19ca30a61716c29c428'];
 let photoBytes = 0;
+// One photo over this is fine for the total but heavier than it needs to be (guides/08-photos.md, step 2).
+const PHOTO_SIZE = 200 * 1024;
+const heavy = [];
 walk('content/photos', (p, name) => {
   if (/README/i.test(name)) return;
   photoBytes += statSync(p).size;
+  if (statSync(p).size > PHOTO_SIZE) heavy.push(`${p.split(sep).join('/')} (${Math.round(statSync(p).size / 1024)} KB)`);
   const bytes = readFileSync(p);
   if (OLD_SAMPLE_PHOTOS.includes(createHash('sha256').update(bytes).digest('hex'))) {
     problems.push(`${p.split(sep).join('/')} is the kit's own sample photo from version 1.0.0, not one of yours. It carries details saved by the tool that drew it, nothing from your phone or camera, and no guest should see it anyway. Delete it, and take out any line on your pages that shows it.`);
@@ -444,5 +471,6 @@ if (problems.length) {
   process.exit(1);
 }
 if (existsSync('dist')) writeFileSync(BUILD_PASSED, 'The build finished and passed the privacy check.\n');
+if (heavy.length) console.warn(`Warning: ${heavy.length === 1 ? 'This photo is' : 'These photos are'} over 200 KB: ${heavy.join(', ')}. Shrink each one to about 150 KB, 1600 pixels across at most, so pages load quickly for guests on phones (guides/08-photos.md, step 2). This doesn't stop the deploy.`);
 if (!gitListed) console.warn(`Warning: Git couldn't list this folder's files, because Git isn't installed here or this folder isn't a Git repository. So only ${BUILT.map((d) => `${d}/`).join(', ')} and event.config.ts were checked, not the other files a commit would publish to GitHub. Install Git (git-scm.com), or open the folder your repository was cloned into, and run the check again before you commit.`);
 console.log(`Private check passed${gitListed ? '' : ' for the folders above only'}: no stray files, spreadsheets, documents, contact details or oversized photos.`);

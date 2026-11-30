@@ -16,9 +16,9 @@ import SectionHeading from '../components/SectionHeading.astro';
 import HostContact from '../components/HostContact.astro';
 import { theEvent } from '../components/event-title';
 import { phoneMatchesAlone } from '../lib/sheet';
-import { rsvpBy, site, clock, weekday, openRsvpEvent, longDate, mediumDate } from '../lib/config';
+import { rsvpBy, site, clock, weekday, openRsvpEvent, longDate, shortDate } from '../lib/config';
 import { visibleFor, invitedTo } from '../lib/events';
-import { saveHouseholdReply, saveOpenReply, rsvpOpen, replyLines, accessDetail, accessNote, replyByPassed, nameIn, joinNames, clean, MAX, OPEN_REPLY_MAX, repliedNote, repliedValue, readReplied, lastOpenReplyFrom, nothingToAnswer, type HouseholdSave, type SentOpenReply } from '../lib/rsvp';
+import { saveHouseholdReply, saveOpenReply, rsvpOpen, replyLines, accessDetail, accessNote, replyByPassed, nameIn, joinNames, clean, MAX, OPEN_REPLY_MAX, repliedNote, repliedValue, readReplied, lastOpenReplyFrom, keepsFor, nothingToAnswer, type HouseholdSave, type SentOpenReply } from '../lib/rsvp';
 import { giveBackReplySave, openReplyTry, takeReplySave } from '../lib/auth';
 import { isDemo } from '../lib/env';
 import { readContact } from '../lib/contact';
@@ -41,6 +41,11 @@ let preview: HouseholdSave['preview'];
 let changed = false;
 /** The earlier shared-password reply whose need and note a changed reply keeps without showing them. */
 let keptFrom: SentOpenReply | null = null;
+/**
+ * Set when "Keep" was ticked on a reply now under someone else's name (keepsFor). Nothing is saved, and the
+ * page says the need and note stay with the earlier reply, so the new guest can add their own instead.
+ */
+let keptOther: SentOpenReply | null = null;
 /**
  * The form to save: what the guest typed, with the earlier reply's need and note filled in where they left
  * those boxes empty. Anything they typed there takes its place, and unticking "Keep" drops them.
@@ -136,11 +141,14 @@ if (Astro.request.method === 'POST' && open && session.r !== 'admin') {
     // prankster from filling the counts.
     // "Keep" on a changed reply carries the earlier need and note forward without showing them (keptFrom
     // below). What the guest typed stays as it is, for the form and for anything shown back to them.
-    keptFrom = posted.get('keep') && session.i && !isDemo() ? await lastOpenReplyFrom(session.i) : null;
+    const earlier = posted.get('keep') && session.i && !isDemo() ? await lastOpenReplyFrom(session.i) : null;
+    keptFrom = earlier && keepsFor(earlier, posted) ? earlier : null;
+    keptOther = earlier && !keptFrom && (earlier.access_note || earlier.note) ? earlier : null;
     const toSave = withKept(posted, keptFrom);
     const checked = await saveOpenReply(toSave, false);
-    const attempt = checked.missing.length ? null : await openReplyTry(Astro.request);
-    const result = attempt ? await saveOpenReply(toSave, attempt.allowed, session.i) : checked;
+    const attempt = checked.missing.length || keptOther ? null : await openReplyTry(Astro.request);
+    // A form Keep held back was only checked, never sent to the caps, so it wasn't refused by one.
+    const result = attempt ? await saveOpenReply(toSave, attempt.allowed, session.i) : keptOther ? { ...checked, limited: false } : checked;
     if (attempt && !result.created) await attempt.giveBack();
     if (result.stale === 'closed') closedOnSend(posted);
     else {
@@ -150,6 +158,7 @@ if (Astro.request.method === 'POST' && open && session.r !== 'admin') {
       limited = !!result.limited;
       siteFull = attempt?.refused?.siteWide ? (attempt.refused.soon ? 'soon' : 'today') : null;
       if (limited) Astro.response.status = 429;
+      else if (keptOther && !missing.length) Astro.response.status = 409;
       // Showing the thank-you on a fresh page means a refresh can't send the same reply twice.
       else if (!missing.length) {
         const said = posted.get('attending') === 'no' ? 'no' : 'yes';
@@ -267,7 +276,8 @@ const errorFor = (field: string) => {
   const top = /^a (?:whole number from 0 to|number from 0 to|number up to) (\d+)/.exec(what)?.[1];
   const group = /:(adults|children)$/.exec(field)?.[1];
   if (field.startsWith('n:') && top) return `Choose a ${what.startsWith('a whole') ? 'whole ' : ''}number from 0 to ${top}.`;
-  if (field.startsWith('n:')) return group ? `Enter how many ${group} are coming. Enter 0 if none of them can make it.` : 'Enter how many are coming. Enter 0 if no one can make it.';
+  // The hint under the box already says to choose 0 if nobody can make it, and a screen reader reads both.
+  if (field.startsWith('n:')) return group ? `Enter how many ${group} are coming.` : 'Enter how many are coming.';
   if (field === 'adults' || field === 'children') return /whole number/.test(missing.join(' ')) ? 'Enter a whole number, like 2.' : /smaller count/.test(missing.join(' ')) ? `One reply can count up to ${OPEN_REPLY_MAX} people in all.` : 'Enter how many are coming.';
   return undefined;
 };
@@ -327,6 +337,10 @@ const unanswered = (p: Person, slug: string) => !replies.some((r) => r.person_id
 // change without a word.
 const differ = new Map<string, string>();
 const differAsks: { field: string; ask: string }[] = [];
+// The need and the note the newer reply has and this form left empty, filled back in below.
+const putBack: { field: string; ask: string }[] = [];
+let putBackNeed: string | null = null;
+let putBackNote: string | null = null;
 if (changed && posted && household && hasReply) {
   const says = (v: string | undefined) => (v === 'yes' ? 'Yes' : v === 'no' ? 'No' : 'no answer');
   const mark = (field: string, ask: string, words: string) => { differ.set(field, words); differAsks.push({ field, ask }); };
@@ -358,8 +372,24 @@ if (changed && posted && household && hasReply) {
   }
   // A checked box with nothing typed reads the same whichever wording saved it.
   const need = (v: string | null | undefined) => (v ? accessDetail(v) || 'checked' : null);
-  if (need(accessNote(posted)) !== need(household.access_note)) mark('access_detail', 'the dietary or accessibility need', '');
-  if (site.rsvp.noteLabel && (clean(posted.get('note'), MAX.text) || null) !== (household.note ?? null)) mark('note', 'the note', '');
+  // A need or a note only the newer reply has is filled back in, so sending again doesn't quietly drop a
+  // relative's wheelchair space or allergy. Unchecking or clearing it is then a choice the guest can see.
+  const savedNeed = household.access_note;
+  if (need(accessNote(posted)) !== need(savedNeed)) {
+    if (savedNeed && !accessNote(posted)) {
+      putBackNeed = savedNeed;
+      differ.set('access', 'The reply we have now has this need, so it’s filled in here. Uncheck the box to remove it.');
+      putBack.push({ field: 'access', ask: 'the dietary or accessibility need' });
+    } else mark('access', 'the dietary or accessibility need', savedNeed ? `The reply we have now says: ${accessDetail(savedNeed) || 'checked, with no details'}` : 'The reply we have now has no dietary or accessibility need.');
+  }
+  const typedNote = clean(posted.get('note'), MAX.text) || null;
+  if (site.rsvp.noteLabel && typedNote !== (household.note ?? null)) {
+    if (household.note && !typedNote) {
+      putBackNote = household.note;
+      differ.set('note', 'The reply we have now has this note, so it’s filled in here. Clear the box to remove it.');
+      putBack.push({ field: 'note', ask: 'the note' });
+    } else mark('note', 'the note', household.note ? `The reply we have now says: ${household.note}` : 'The reply we have now has no note.');
+  }
 }
 const differHint = (field: string, hint?: string) => [differ.get(field), hint].filter(Boolean).join(' ') || undefined;
 const fresh = household && hasReply && !posted && !saved
@@ -419,9 +449,13 @@ const sentLines = lastSent && openRsvpEvent ? [
 const sentPrivate = !!(lastSent?.access_note || lastSent?.note);
 // What "Keep" on a changed reply carries forward: from the reply shown, or from the one a form sent back with a question still open used.
 const keepable = changing ? lastSent : keptFrom;
+// Without JavaScript nothing moves focus to the message above the form, so the tab's title is what a
+// screen reader reads first when the page comes back with something to fix.
+const pageTitle = missing.length || changed || limited || keptOther || unsaved ? 'Error: RSVP' : 'RSVP';
+const keptOtherWhat = keptOther ? joinNames([keptOther.access_note ? 'dietary or accessibility need' : '', keptOther.note ? 'note' : ''].filter(Boolean)) : '';
 const keepWhat = keepable ? joinNames([keepable.access_note ? 'dietary or accessibility need' : '', keepable.note ? 'note' : ''].filter(Boolean)) : '';
 ---
-<Site title="RSVP" current="/rsvp/">
+<Site title={pageTitle} current="/rsvp/">
   <section class="narrow block">
     <SectionHeading label={saved ? 'Your reply' : noForm ? 'RSVP' : 'Kindly reply'} title={saved ? 'Thank you' : !open && session.r !== 'admin' ? 'Replies are closed' : noForm ? 'How to reply' : household ? 'Will you join us?' : openTitle} level="h1" />
     {open && !saved && !replied && !noForm && !emptyInvite && !(hasReply && !posted) && (late ? <p class="center">We’d still love to hear from you.</p> : <p class="center">Please reply by {rsvpBy.long}.</p>)}
@@ -442,6 +476,7 @@ const keepWhat = keepable ? joinNames([keepable.access_note ? 'dietary or access
             {closedGaps.map((g) => <p>{g}</p>)}
             {household.access_note && <p class="typed"><b>{solo ? 'Your' : 'Your group’s'} dietary or accessibility need:</b> {accessDetail(household.access_note) || 'checked, with no details'}</p>}
             {household.note && <p class="typed"><b>Your note:</b> {household.note}</p>}
+            {(household.access_note || household.note) && <p class="note">On a shared device, sign out when you’re done.</p>}
           </div>
         )}
         {household && !hasReply && listed.length > 0 && <p>We don’t have a reply from {solo ? 'you' : 'your household'}.</p>}
@@ -483,7 +518,7 @@ const keepWhat = keepable ? joinNames([keepable.access_note ? 'dietary or access
         {!isDemo() && !household && open && !unreachable && <p class="note">To change it, send the form again with the same email or phone. Your newer reply counts in place of this one.</p>}
         {!isDemo() && !household && open && unreachable && <p class="note">To change it, send the form again from this browser with the same name. If plans change, please get in touch with <HostContact reach={reach} />.</p>}
         {(isDemo() || !open) && !household && unreachable && <p class="note">If plans change, please get in touch with <HostContact reach={reach} />.</p>}
-        {!household && <p class="note">On a shared device, sign out when you’re done.</p>}
+        <p class="note">On a shared device, sign out when you’re done.</p>
         <div class="thanks__buttons">
           {household && open && <Button href="/rsvp/">{isDemo() ? 'Try the form again' : 'Change my reply'}</Button>}
           {!household && open && !isDemo() && session.i && <Button href="/rsvp/?change=1">Change my reply</Button>}
@@ -516,9 +551,13 @@ const keepWhat = keepable ? joinNames([keepable.access_note ? 'dietary or access
                 {household.note && <li class="typed"><b>Note:</b> {household.note}</li>}
               </ul>
             </>}
-            {differAsks.length > 0 ? <>
-              <p>Your own answers are still in the form below. These differ from the reply above:</p>
-              <ul class="error-list">{differAsks.map((d) => <li><a href={`#${linkTo(d.field)}`}>{d.ask}</a></li>)}</ul>
+            {differAsks.length > 0 || putBack.length > 0 ? <>
+              <p>Your own answers are still in the form below.{differAsks.length > 0 && ' These differ from the reply above:'}</p>
+              {differAsks.length > 0 && <ul class="error-list">{differAsks.map((d) => <li><a href={`#${linkTo(d.field)}`}>{d.ask}</a></li>)}</ul>}
+              {putBack.length > 0 && <>
+                <p>{putBack.length === 1 ? 'We filled this in from the reply above, so sending it again keeps it:' : 'We filled these in from the reply above, so sending it again keeps them:'}</p>
+                <ul class="error-list">{putBack.map((d) => <li><a href={`#${linkTo(d.field)}`}>{d.ask}</a></li>)}</ul>
+              </>}
               <p>Look them over, then send it again to put them in place of the reply above.</p>
             </> : <p>Your own answers are still in the form below. Look them over, then send it again to put them in place of the reply above.</p>}
           </div>
@@ -600,17 +639,20 @@ const keepWhat = keepable ? joinNames([keepable.access_note ? 'dietary or access
             }),
           )}
           <div class="follow-up access" data-if-anyone data-access>
-            <label class="check"><input type="checkbox" name="access" value="yes" checked={posted ? !!(posted.get('access') || posted.get('access_detail')) : !!household.access_note} /> <span>{accessLabel}</span></label>
+            {/* The box, not the text under it, is what a difference after someone else's change links to, because the text is hidden while the box is clear. */}
+            <label class="check"><input type="checkbox" id="f-access" name="access" value="yes" checked={posted ? !!(putBackNeed || posted.get('access') || posted.get('access_detail')) : !!household.access_note} aria-describedby={differ.has('access') ? 'f-access-hint' : undefined} /> <span>{accessLabel}</span></label>
+            {differ.has('access') && <p class="note typed" id="f-access-hint">{differ.get('access')}</p>}
             <div data-access-detail>
-              <Field label="Tell us what you need" name="access_detail" type="textarea" value={field('access_detail', accessDetail(household.access_note))}
+              <Field label="Tell us what you need" name="access_detail" type="textarea" value={putBackNeed !== null ? accessDetail(putBackNeed) : field('access_detail', accessDetail(household.access_note))}
                 hint="For example, a nut allergy, a wheelchair space or a seat near the door." />
             </div>
           </div>
-          {noteLabel && <Field label={noteLabel} name="note" type="textarea" value={field('note', household.note)} />}
+          {noteLabel && <Field label={noteLabel} name="note" type="textarea" value={putBackNote ?? field('note', household.note)} hint={differHint('note')} />}
         </fieldset>
         <p class="step-error" role="alert" data-check-error hidden></p>
         <div class="center"><Button type="submit">Send reply</Button></div>
         <p class="note center">Your answers go to {site.hosts}. We share dietary and access needs only with the people who need them to get things ready.</p>
+        <p class="note center">On a shared device, sign out when you’re done.</p>
       </form>
     )}
 
@@ -630,7 +672,13 @@ const keepWhat = keepable ? joinNames([keepable.access_note ? 'dietary or access
             <p hidden data-js>The questions still open are marked below.</p>
           </div>
         )}
-        {replied && !missing.length && !limited && <p class="message">You replied on {mediumDate(replied.day)}. {replied.reachable ? 'To change it, send the form again with the same email or phone, or here with the same name.' : 'To change it, send the form again here with the same name.'} Your newer reply counts in place of the earlier one. Replying for someone else? Use their own name and email, or leave the email blank, and both replies count.</p>}
+        {keptOther && (
+          <div class="form-error" id={missing.length ? undefined : 'form-error'} tabindex="-1" role="alert" data-kept-other>
+            <p>This reply has a different name from your earlier one, so it counts as a new reply beside it. It wasn’t saved yet.</p>
+            <p>The {keptOtherWhat} from the earlier reply {keptOther.access_note && keptOther.note ? 'stay' : 'stays'} with that reply. If this guest has a need or a note, add it below, then send the form again.</p>
+          </div>
+        )}
+        {replied && !missing.length && !limited && !keptOther && <p class="message">You replied on {shortDate(replied.day)}. {replied.reachable ? 'To change it, send the form again with the same email or phone, or here with the same name.' : 'To change it, send the form again here with the same name.'} Your newer reply counts in place of the earlier one. Replying for someone else? Use their own name and email, or leave the email blank, and both replies count.</p>}
         {lastSent && !missing.length && !limited && (
           <div class="saved-reply">
             <h2 class="heading">{changing ? 'Your reply, ready to change' : 'What you sent'}</h2>
@@ -681,7 +729,8 @@ const keepWhat = keepable ? joinNames([keepable.access_note ? 'dietary or access
         {keepWhat && (
           <div class="access">
             <label class="check"><input type="checkbox" name="keep" value="yes" checked={posted ? !!posted.get('keep') : true} /> <span>Keep the {keepWhat} from my earlier reply</span></label>
-            <p class="note">{keepable?.access_note && keepable?.note ? 'They aren’t' : 'It isn’t'} shown here, in case someone else uses this device. Anything you type in {keepable?.access_note && keepable?.note ? 'those boxes' : 'that box'} takes {keepable?.access_note && keepable?.note ? 'their' : 'its'} place.</p>
+            <p class="note">{keepable?.access_note && keepable?.note ? 'They aren’t' : 'It isn’t'} shown here, in case someone else uses this device. Anything you type in {keepable?.access_note && keepable?.note ? 'those boxes' : 'that box'} takes {keepable?.access_note && keepable?.note ? 'their' : 'its'} place. Keep only works for the same person.</p>
+            <p class="note" hidden data-keep-off>You changed the name, so Keep is unticked. Tick it again only if this is still the same person.</p>
           </div>
         )}
         {noteLabel && <Field label={noteLabel} name="note" type="textarea" value={openField('note')} />}
@@ -728,7 +777,7 @@ const keepWhat = keepable ? joinNames([keepable.access_note ? 'dietary or access
     const input = f.querySelector('input');
     const group = /:(adults|children)$/.exec(input.name)?.[1];
     const words = !input.value.trim()
-      ? group ? `Enter how many ${group} are coming. Enter 0 if none of them can make it.` : 'Enter how many are coming. Enter 0 if no one can make it.'
+      ? group ? `Enter how many ${group} are coming.` : 'Enter how many are coming.'
       : `Choose a ${Number.isInteger(Number(input.value)) ? '' : 'whole '}number from 0 to ${input.max}.`;
     showError(f, words, { cls: 'counter__error', styledAs: input, place: (m) => f.querySelector('.counter__row').before(m), describes: input });
   };
@@ -858,6 +907,10 @@ const keepWhat = keepable ? joinNames([keepable.access_note ? 'dietary or access
 
   // A second tap while the first send is on its way would send the same reply again, so Send stays pressed
   // once a form is on its way. A form the page's own checks stopped isn't on its way, so it is left as it was.
+  const release = (b) => {
+    b.disabled = false;
+    if (b.dataset.label) b.textContent = b.dataset.label;
+  };
   document.querySelectorAll('form[data-once]').forEach((f) => f.addEventListener('submit', (ev) => {
     const b = f.querySelector('button[type=submit]');
     setTimeout(() => {
@@ -865,13 +918,14 @@ const keepWhat = keepable ? joinNames([keepable.access_note ? 'dietary or access
       b.dataset.label = b.textContent;
       b.disabled = true;
       b.textContent = f.dataset.once;
+      // A guest who stops a slow send with the browser's Stop button stays on this page, and no event says
+      // so, so Send comes back after a while instead of leaving their answers stuck behind it. A second send
+      // after that replaces the first, as sending the form again always does.
+      setTimeout(() => release(b), 15000);
     });
   }));
   // Going Back to this page can bring it back as it was left, with Send still pressed.
-  addEventListener('pageshow', () => document.querySelectorAll('form[data-once] button[type=submit][disabled]').forEach((b) => {
-    b.disabled = false;
-    if (b.dataset.label) b.textContent = b.dataset.label;
-  }));
+  addEventListener('pageshow', () => document.querySelectorAll('form[data-once] button[type=submit][disabled]').forEach(release));
 
   document.querySelectorAll('.when-coming').forEach((block) => {
     const name = block.dataset.for || 'coming';
@@ -881,6 +935,17 @@ const keepWhat = keepable ? joinNames([keepable.access_note ? 'dietary or access
     };
     document.querySelectorAll(`input[name="${name}"]`).forEach((r) => r.addEventListener('change', sync));
     sync();
+  });
+  // Keep carries the earlier guest's need and note, which mustn't land on someone else's reply, so a new name
+  // unticks it. The server checks again, for a browser without this script.
+  const keep = document.querySelector('input[name=keep]');
+  const keepName = keep?.form?.querySelector('input[name=name]');
+  if (keep && keepName) keepName.addEventListener('change', () => {
+    if (!keep.checked || keepName.value.trim().toLowerCase() === keepName.defaultValue.trim().toLowerCase()) return;
+    keep.checked = false;
+    const off = keep.form.querySelector('[data-keep-off]');
+    if (off) off.hidden = false;
+    say(off?.textContent ?? '');
   });
   // On the shared form, the accommodations box speaks for one person or a group, by the headcount.
   const accessText = document.querySelector('[data-access-label]');

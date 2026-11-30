@@ -16,17 +16,20 @@ let message = '';
 // breaks is named only in the Worker's logs. The page says only that the sign-in is off and which secret
 // to change, so a host doesn't change GUEST_PASSWORD instead and leave an admin password guests know.
 // A secret that isn't set says nothing about any password, so the page names that one.
+// The site on the host's own computer reads its passwords from .dev.vars, never from Cloudflare.
+const local = ['localhost', '127.0.0.1', '[::1]'].includes(Astro.url.hostname);
+const kept = local ? '.dev.vars on this computer' : 'Cloudflare';
 const setupProblem = !secret
-  ? 'ADMIN_PASSWORD isn’t set in Cloudflare, or it’s one of the kit’s published sample passwords (the demo’s, the one in .dev.vars.example, or an example from the guides).'
+  ? `ADMIN_PASSWORD isn’t set in ${kept}, or it’s one of the kit’s published sample passwords (the demo’s, the one in .dev.vars.example, or an example from the guides).${local ? ' Copy .dev.vars.example to a file named .dev.vars, put passwords of your own in it, then stop the local site and start it again.' : ''}`
   : !isDemo() && secret.normalize('NFKC').length < ADMIN_MIN_LENGTH
-    ? `ADMIN_PASSWORD must be at least ${ADMIN_MIN_LENGTH} characters. Change ADMIN_PASSWORD in Cloudflare to a longer one.`
+    ? `ADMIN_PASSWORD must be at least ${ADMIN_MIN_LENGTH} characters. Change ADMIN_PASSWORD in ${kept} to a longer one.`
     // The guest password forgives case and spaces, so "Mazel Tov" and "mazeltov" count as the same password.
     : !isDemo() && normalizePassword(secret) === normalizePassword(guestPassword() ?? '')
-      ? 'ADMIN_PASSWORD is the same as GUEST_PASSWORD (case, spaces and dashes don’t count as a difference). Change ADMIN_PASSWORD in Cloudflare, not GUEST_PASSWORD, because guests already know the guest password.'
+      ? `ADMIN_PASSWORD is the same as GUEST_PASSWORD (case, spaces and dashes don’t count as a difference). Change ADMIN_PASSWORD in ${kept}, not GUEST_PASSWORD, because guests already know the guest password.`
       : '';
 const shownProblem = !secret
   ? setupProblem
-  : 'ADMIN_PASSWORD doesn’t meet the kit’s rules. Hosts: change ADMIN_PASSWORD in Cloudflare. The Worker’s logs say which rule.';
+  : `ADMIN_PASSWORD doesn’t meet the kit’s rules. Hosts: change ADMIN_PASSWORD in ${kept}. The Worker’s logs say which rule.`;
 const posted = Astro.request.method === 'POST' ? await Astro.request.formData().catch(() => null) : null;
 const asked = safeReturnPath(String((inPlace ? Astro.locals.returnTo : posted?.get('to')) ?? ''));
 const returnTo = asked.startsWith('/admin/') && !asked.startsWith('/admin/sign-in') ? asked : '/admin/';

@@ -5,7 +5,7 @@ import { theEvent } from '../components/event-title';
 import { site, openRsvpEvent } from './config';
 import { randomToken, sha256 } from './auth';
 import { isDemo } from './env';
-import { fullEmail, isUnnamedHousehold, phoneDigits } from './sheet';
+import { fullEmail, isUnnamedHousehold, markLatest, phoneDigits } from './sheet';
 
 // A browser sends each line break in a text box as two characters, where the box counted one, so they
 // are made one again before the text is cut to its limit.
@@ -458,4 +458,16 @@ export async function lastOpenReplyFrom(signIn: string): Promise<SentOpenReply |
   if (!openRsvpEvent) return null;
   return db().prepare('SELECT name, email, phone, attending, adults, children, access_note, note FROM open_replies WHERE sign_in = ? AND (event IS NULL OR event = ?) ORDER BY created_at DESC, rowid DESC LIMIT 1')
     .bind(await signInMark(signIn), openRsvpEvent.slug).first<SentOpenReply>();
+}
+
+/**
+ * Whether a changed reply is still the guest's who sent the earlier one, so "Keep" may carry that guest's
+ * need and note into it. That is the same test the admin page uses to count the newer reply in place of the
+ * earlier one (markLatest). When someone else types their own name over the earlier reply on a shared
+ * browser, both replies count, and the earlier guest's health details and private words must never be saved
+ * under the newer name, where the caterer's list and the CSV would show them.
+ */
+export function keepsFor(earlier: SentOpenReply, form: FormData): boolean {
+  const newer = { name: clean(form.get('name'), MAX.name), email: clean(form.get('email'), MAX.email).toLowerCase() || null, phone: clean(form.get('phone'), MAX.phone) || null, sign_in: 'this' };
+  return !!markLatest([newer, { ...earlier, sign_in: 'this' }])[1].replacedBy;
 }

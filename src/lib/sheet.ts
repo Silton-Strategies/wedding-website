@@ -9,12 +9,21 @@ export interface SheetRow { row: number; cells: Record<string, string> }
 
 const columnKey = (h: string) => h.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
 
+// A cell pasted from a web page or a chat can carry characters nobody sees. In an id, "Z1-1" with a zero-width
+// space reads as another person, though the preview shows the two the same. Ids, emails, phones and Y or N
+// cells lose every invisible formatting character. Names keep the joiners and direction marks some scripts
+// need, like the zero-width non-joiner in Persian names, and lose only the ones that never belong in a name.
+const NAME_COLUMNS = new Set(['first', 'last', 'household_name', 'group', 'side', 'nicknames', 'notes']);
+const invisibleInName = /[\u00ad\u200b\u2060\ufeff]/g;
+const invisible = /[\p{Cf}\u034f\u115f\u1160\u3164\uffa0]/gu;
+const visibleCell = (k: string, v: string) => v.replace(NAME_COLUMNS.has(k) ? invisibleInName : invisible, '');
+
 /**
  * Reads CSV as exported from Google Sheets, Excel or Numbers: quoted fields, commas and line breaks
  * inside quotes, a byte order mark, the semicolon lists that Excel writes in many countries, and
  * the tab-separated cells a spreadsheet gives when its rows are copied and pasted.
  */
-export function readSheet(text: string): { columns: string[]; rows: SheetRow[]; repeated: string[] } {
+export function readSheet(text: string): { columns: string[]; rows: SheetRow[]; repeated: string[]; headerBelow?: { titleRow: number; headerRow: number } } {
   // One export can write "José" with é as one character and the next as e plus an accent. They look the same,
   // so they are made the same, or a re-import would read the person as someone new.
   const s = text.replace(/^﻿/, '').normalize('NFC');
@@ -43,6 +52,12 @@ export function readSheet(text: string): { columns: string[]; rows: SheetRow[]; 
   if (headAt < 0) return { columns: [], rows: [], repeated: [] };
   // A blank header cell is a column the host never named, so its cells are left out rather than reported.
   const keys = records[headAt].map(columnKey);
+  // A title like "Our guest list" above the header, or the sep=, line Excel can add, would be read as the header,
+  // and the real header row as a guest. The host is told which row is the header instead.
+  if (!keys.includes('household_id')) {
+    const below = records.slice(headAt + 1, headAt + 11).findIndex((r) => r.some((x) => columnKey(x) === 'household_id'));
+    if (below >= 0) return { columns: [], rows: [], repeated: [], headerBelow: { titleRow: headAt + 1, headerRow: headAt + below + 2 } };
+  }
   // Two headers that read the same, like "party" and "Party", keep only the first column's cells.
   const repeated = [...new Set(keys.filter((k, j) => k && keys.indexOf(k) !== j))];
   const rows: SheetRow[] = [];
@@ -52,7 +67,7 @@ export function readSheet(text: string): { columns: string[]; rows: SheetRow[]; 
     const cells: Record<string, string> = {};
     // The mark toCsv puts before a cell that starts like a formula comes off, so a downloaded sheet imports as it was.
     // So does the one the guest list sheet puts before a phone number made only of digits (textPhone).
-    keys.forEach((k, j) => { if (k && !(k in cells)) cells[k] = (r[j] ?? '').trim().replace(k === 'phone' ? /^'(?=[\s\u00a0]*[\d=+\-@＝＋－＠])/ : /^'(?=[\s\u00a0]*[=+\-@＝＋－＠])/, ''); });
+    keys.forEach((k, j) => { if (k && !(k in cells)) cells[k] = visibleCell(k, r[j] ?? '').trim().replace(k === 'phone' ? /^'(?=[\s\u00a0]*[\d=+\-@＝＋－＠])/ : /^'(?=[\s\u00a0]*[=+\-@＝＋－＠])/, ''); });
     // Each record is one spreadsheet row, even when a quoted cell holds a line break, so this matches what the host sees.
     rows.push({ row: i + 1, cells });
   }

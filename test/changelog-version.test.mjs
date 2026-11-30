@@ -93,7 +93,7 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const updateSection = () => flat(read('AGENTS.md')).split('**Updating from the kit.**')[1]?.split('Run `npm ci`')[0] ?? '';
 const updatePrompt = () => flat(/Getting the kit's later improvements[\s\S]*?```text\n([\s\S]*?)```/.exec(read('START-HERE.md'))?.[1] ?? '');
 
-/** The table of versions that came out before the kit had releases: each version with each kit's commits. */
+/** The table of versions that came out on main, each with each kit's commits. */
 const earlyVersions = () => {
   const text = read('CHANGELOG.md');
   const start = text.indexOf('\n## Early versions and their commits\n');
@@ -105,14 +105,14 @@ const earlyVersions = () => {
   });
 };
 
-test('the table of early versions lists, for both kits, the main commits behind each version that came out before releases', { skip: KIT_ONLY }, () => {
+test('the table of early versions lists, for both kits, the main commits behind each version up to 1.0.4', { skip: KIT_ONLY }, () => {
   const text = read('CHANGELOG.md');
   const header = /\n\| Version \| ([^|]+) \| ([^|]+) \|\n/.exec(text.slice(text.indexOf('## Early versions and their commits')));
   assert.ok(header, 'the table has a header row');
   assert.match(header[1], /`brit-mitzvah-website`/);
   assert.match(header[2], /`wedding-website`/);
   const rows = earlyVersions();
-  assert.deepEqual(rows.map((r) => r.version), ['1.0.0', '1.0.1', '1.0.2', '1.0.3'], 'every version before releases has a row');
+  assert.deepEqual(rows.map((r) => r.version), ['1.0.0', '1.0.1', '1.0.2', '1.0.3', '1.0.4'], 'every early version has a row');
   const versions = [...text.matchAll(/^## (\S+)\s*$/gm)].map((m) => m[1]);
   const seen = new Set();
   for (const { version, kits } of rows) {
@@ -130,6 +130,14 @@ test('the table of early versions lists, for both kits, the main commits behind 
   for (const version of ['1.0.3', JSON.parse(read('package.json')).version]) {
     assert.ok(entry(version).includes('(#early-versions-and-their-commits)'), `${version} links to the table`);
   }
+});
+
+test('the CHANGELOG never says when the kit started having GitHub Releases', { skip: KIT_ONLY }, () => {
+  // The maintainers publish Releases on GitHub, outside this file, so a sentence that dates them turns false the
+  // day a Release is or isn't published, and an update would go looking for a Release that isn't there.
+  const text = flat(read('CHANGELOG.md'));
+  assert.doesNotMatch(text, /before the kit had (GitHub )?Releases/i);
+  assert.doesNotMatch(text, /(first|since the) (GitHub )?Release\b/i);
 });
 
 test('where this clone has the kit\'s history, each listed commit has its version in package.json, oldest first', { skip: KIT_ONLY }, (t) => {

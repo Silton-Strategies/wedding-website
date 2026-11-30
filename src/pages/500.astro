@@ -6,6 +6,7 @@
 import Door from '../components/Door.astro';
 import Button from '../components/Button.astro';
 import { blankPrivate, hideLinkCodes } from '../lib/log';
+import { cookieName } from '../lib/auth';
 interface Props { error?: unknown }
 const { error } = Astro.props;
 // A setup mistake, like demo mode on a real event's database, gets its own plain sentence, so the host
@@ -31,6 +32,9 @@ const said = setup
   : blankPrivate(hideLinkCodes((error instanceof Error ? `${error.name}: ${error.message}` : String(error)).slice(0, 300)));
 console.error(JSON.stringify({ page, error: dailyLimit ? `D1 daily limit: ${said}` : said }));
 Astro.response.status = 500;
+// A guest who opened their link on a borrowed device during an outage can still sign out there. Only the
+// cookie's presence is checked, and signing out needs no database (middleware.ts).
+const signedIn = Astro.cookies.has(cookieName(Astro.url));
 ---
 {setup ? (
   <Door title="This site isn't ready yet" label="Sorry" name="This site isn't ready yet">
@@ -43,11 +47,13 @@ Astro.response.status = 500;
   <Door title="The site is paused for today" label="Sorry" name="The site is paused for today">
     <p>The site has used up its free daily allowance from Cloudflare, the service it runs on, so it can't open again until that count starts fresh at midnight UTC, {reopens} from now. Anything you just sent may not have been saved. Please try again after then.</p>
     <p>If you're the host, switching the Cloudflare account to Workers Paid brings it back right away (guides/01-setup.md, "The free plan and its limits").</p>
+    {signedIn && <form method="post" action="/sign-out/"><Button type="submit" variant="outline">Sign out</Button></form>}
   </Door>
 ) : (
   <Door title="Something went wrong" label="Sorry" name="Something went wrong">
     <p>Something went wrong on our side, so anything you just sent may not have been saved. Please try again in a few minutes.</p>
     <p>If you need the time or place of an event now, please look in the invitation or message the hosts sent you.</p>
     <Button href="/" variant="outline">Back to the home page</Button>
+    {signedIn && <form method="post" action="/sign-out/"><Button type="submit" variant="outline">Sign out</Button></form>}
   </Door>
 )}

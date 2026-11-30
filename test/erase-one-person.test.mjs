@@ -11,7 +11,7 @@ import config from '../event.config.ts';
 const { experimental_AstroContainer } = await import('astro/container');
 const { ensureSchema, db, loadHousehold } = await import('../src/lib/db.ts');
 const { saveHouseholdReply } = await import('../src/lib/rsvp.ts');
-const { importGuests, erasePerson } = await import('../src/lib/admin.ts');
+const { importGuests, erasePerson, personMark } = await import('../src/lib/admin.ts');
 const container = await experimental_AstroContainer.create();
 const guestListPage = (await import('../src/pages/admin/guest-list.astro')).default;
 
@@ -57,7 +57,7 @@ test('people an import took off, and their named guests, are listed and can be e
 
   assert.match(text(await render({ action: 'erase-person-check', person: 'H1-1' })), /Erase Ann Lee for good\? This deletes Ann Lee and every answer they gave, with the guest they named \(Gus Guest\)/);
   assert.equal(await count("SELECT COUNT(*) AS n FROM people WHERE id = 'H1-1'"), 1, 'the question changes nothing');
-  const done = text(await render({ action: 'erase-person', person: 'H1-1' }));
+  const done = text(await render({ action: 'erase-person', person: 'H1-1', mark: await personMark('H1-1'), token: 'erase-h1-1' }));
   assert.match(done, /Erased Ann Lee for good, with the guest they named and every answer they gave/);
   assert.equal(await count("SELECT COUNT(*) AS n FROM people WHERE id IN ('H1-1', 'H1-1-g1')"), 0);
   assert.equal(await count("SELECT COUNT(*) AS n FROM replies WHERE person_id IN ('H1-1', 'H1-1-g1')"), 0);

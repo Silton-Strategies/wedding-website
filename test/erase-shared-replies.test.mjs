@@ -10,7 +10,7 @@ import config from '../event.config.ts';
 
 const { ensureSchema } = await import('../src/lib/db.ts');
 const { saveOpenReply } = await import('../src/lib/rsvp.ts');
-const { importGuests, deleteHousehold, openRepliesOf } = await import('../src/lib/admin.ts');
+const { importGuests, deleteHousehold, openRepliesOf, householdMark } = await import('../src/lib/admin.ts');
 const { experimental_AstroContainer } = await import('astro/container');
 const container = await experimental_AstroContainer.create();
 const guestListPage = (await import('../src/pages/admin/guest-list.astro')).default;
@@ -66,7 +66,7 @@ test('the Erase page offers the household’s shared-password replies, and delet
   const check = await render({ action: 'erase-check', id: 'H1' });
   assert.match(check, /Also delete the shared-password reply with the same email or phone as this household, from Pat Lee/);
   const [o] = await openRepliesOf('H1');
-  const done = await render({ action: 'erase', id: 'H1', open_replies: o.id });
+  const done = await render({ action: 'erase', id: 'H1', open_replies: o.id, mark: await householdMark('H1'), token: 'erase-h1' });
   assert.match(done, /Erased Pat Lee for good: .* and the shared-password reply with the same email or phone/);
   assert.deepEqual(names(), []);
 });

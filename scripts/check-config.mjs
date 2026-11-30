@@ -43,7 +43,7 @@ if (major < 22 || (major === 22 && (minor < 23 || (minor === 23 && patch < 4))) 
   console.error(`This site needs Node.js 22.23.4 or newer${major === 23 ? ' (in version 23, 23.6 or newer)' : ''}, and this terminal has Node.js ${process.versions.node}. Install Node.js 24, or the newest LTS version, from nodejs.org, then close this terminal, open a new one in the same folder and try again (START-HERE.md, step 8B).`);
   process.exit(1);
 }
-const { validateConfig, configWarnings, privateAddressLeft, privateAddressMessage, parseJsonc, readPageFor, readPageKeys, readPageTitle, pageSettings, pageSettingProblems, unquotedColonProblems, pageApostropheProblems, RESERVED_PAGES } = await import('../src/lib/validate.ts');
+const { validateConfig, configWarnings, privateAddressLeft, privateAddressMessage, privatePlaceLeft, privatePlaceMessage, holdsStreetAddress, parseJsonc, readPageFor, readPageKeys, readPageTitle, pageSettings, pageSettingProblems, unquotedColonProblems, pageApostropheProblems, RESERVED_PAGES } = await import('../src/lib/validate.ts');
 const { configText, describeLeftovers, findSampleLeftovers, holdsSample, visibleText, SAMPLE_FLAG } = await import('./sample-check.mjs');
 const { uncommittedFiles } = await import('./site-name.mjs');
 
@@ -141,7 +141,35 @@ const configPath = at === -1 ? join(root, 'wrangler.jsonc') : resolve(args[at + 
 const file = at === -1 ? 'wrangler.jsonc' : basename(configPath);
 
 const config = await loadEventConfig();
-const themes = readdirSync(join(root, 'src/themes')).filter((f) => f.endsWith('.ts') && f !== 'index.ts').map((f) => f.replace(/\.ts$/, ''));
+// The site knows a theme only by its line in the list in src/themes/index.ts, which names the theme's file. A
+// file there with no line, as when an update copies the kit's index.ts over a host's own, builds fine and
+// would break every page, and a line whose file is gone stops the build with an error hard to follow.
+const themeFiles = readdirSync(join(root, 'src/themes')).filter((f) => f.endsWith('.ts') && f !== 'index.ts').map((f) => f.replace(/\.ts$/, ''));
+const themeList = (() => {
+  let text = '';
+  try {
+    text = readFileSync(join(root, 'src/themes/index.ts'), 'utf8');
+  } catch {
+    return undefined;
+  }
+  const files = Object.fromEntries([...text.matchAll(/^\s*import\s+(\w+)\s+from\s+['"]\.\/([\w.-]+?)(?:\.ts)?['"]/gm)].map((m) => [m[1], m[2]]));
+  const record = /export\s+const\s+themes\b[^=]*=\s*\{([\s\S]*?)\n\}/.exec(text)?.[1] ?? '';
+  const list = [...record.matchAll(/^\s*(?:['"]([\w-]+)['"]|([\w$]+))\s*:\s*(\w+)\s*,?/gm)].map((m) => ({ name: m[1] ?? m[2], file: files[m[3]] }));
+  // A list written another way than the kit's is left to the build, and the files stand in for it.
+  return list.length && list.every((t) => t.file) ? list : undefined;
+})();
+const themes = themeList ? themeList.filter((t) => t.file && themeFiles.includes(t.file)).map((t) => t.name) : themeFiles;
+const themeListProblems = [];
+const themeListWarnings = [];
+if (themeList) {
+  for (const t of themeList.filter((x) => x.file && !themeFiles.includes(x.file))) themeListProblems.push(`src/themes/index.ts lists the theme "${t.name}", but src/themes/${t.file}.ts isn't there, so the site can't be built. Put the file back, or take its import line and its line in the list out of src/themes/index.ts.`);
+  const listed = new Set(themeList.map((x) => x.file));
+  for (const f of themeFiles.filter((x) => !listed.has(x))) {
+    const said = `src/themes/${f}.ts is there but not in the list in src/themes/index.ts, so the site doesn't know it. To use it, add an import line for it and a line for it in the list, the way the other themes are added (the note at the top of src/themes/index.ts).`;
+    if (config?.theme === f) themeListProblems.push(`event.config.ts picks the theme "${f}", but ${said}`);
+    else themeListWarnings.push(said);
+  }
+}
 
 const pageText = {};
 const pagesDir = join(root, 'content/pages');
@@ -173,13 +201,19 @@ for (const f of existsSync(pagesDir) ? readdirSync(pagesDir) : []) {
 }
 
 const problems = validateConfig(config, themes, pages);
+// A theme whose file is there but not in the list is named by its own message, in place of "there is no theme".
+if (themeListProblems.length) {
+  const explained = themeListProblems.some((p) => p.includes(`the theme "${config?.theme}"`));
+  for (let i = problems.length - 1; i >= 0; i--) if (explained && /there is no theme called/.test(problems[i])) problems.splice(i, 1);
+  problems.push(...themeListProblems);
+}
 for (const [f, text] of Object.entries(pageText)) problems.push(...pageSettingProblems(basename(f, '.md'), pageSettings(text) ?? ''));
 problems.push(...await settingsMistakes());
 // The site's code loads the demo's files even on a real site, so without them the build stops with a
 // bundler error that names no folder a host would recognize.
 const demoFiles = ['src/demo/seed.ts', 'src/demo/guests.csv'].filter((f) => !existsSync(join(root, f)));
 if (demoFiles.length) problems.push(`${demoFiles.join(' and ')} ${demoFiles.length === 1 ? 'is' : 'are'} missing. The site's code needs the src/demo folder to build, even though a real site never shows the demo. Put the folder back as the kit has it, at the same version as the rest of your copy (README.md, "What's in the folders").`);
-const warnings = [...configWarnings(config, pages), ...notPages];
+const warnings = [...configWarnings(config, pages), ...notPages, ...themeListWarnings];
 /** Warnings that a safety check couldn't run on a Cloudflare build, printed last, in a box (loudly). */
 const loud = [];
 
@@ -334,12 +368,31 @@ if (deploying) {
 // A home address left in event.config.ts next to privateAddress: true is never shown, so a build and a check
 // only warn while the hosts work on their copy. Publishing is the step that says the copy is ready, and the
 // address is then in the repository for good, so a deploy stops on it.
+// A street address typed as such an event's place is shown to its guests and committed the same way.
 if (deploying && !demo && Array.isArray(config?.events)) {
-  for (const e of config.events.filter(privateAddressLeft)) {
-    const said = privateAddressMessage(e);
-    const at = warnings.indexOf(said);
+  const said = [...config.events.filter(privatePlaceLeft).map(privatePlaceMessage), ...config.events.filter(privateAddressLeft).map(privateAddressMessage)];
+  for (const message of said) {
+    const at = warnings.indexOf(message);
     if (at !== -1) warnings.splice(at, 1);
-    problems.push(said);
+    problems.push(message);
+  }
+}
+// The address of an event with privateAddress: true can also be left in a comment, like an address line
+// turned off with //. A comment never shows on the site, but it is in the repository like the rest of the file.
+if (!demo && Array.isArray(config?.events) && config.events.some((e) => e?.privateAddress === true)) {
+  let source = '';
+  try {
+    source = readFileSync(join(root, 'event.config.ts'), 'utf8');
+  } catch {
+    // The file was read above, so this only misses on a file that changed since.
+  }
+  for (const { line, text } of configComments(source)) {
+    // A setting turned off with // is the address itself, so a deploy stops on it as on one left in the event.
+    const addressLine = /\baddress\s*:\s*\[?\s*["'`][^"'`]*[\p{L}\p{N}]/u.test(text);
+    if (!addressLine && !holdsStreetAddress(text)) continue;
+    const message = `event.config.ts, line ${line}, has what looks like a street address in a comment. An event in this file has privateAddress: true, and a comment never shows on the site, but it is in your code on GitHub, so a home's address there isn't private. Delete it, and type the address in admin Settings instead (guides/06-rsvp-and-events.md).${addressLine ? '' : ' If it isn\'t anyone\'s home address, you can leave it.'}`;
+    if (addressLine && deploying) problems.push(message);
+    else warnings.push(message);
   }
 }
 // A year typed wrong, like 2025 for 2027, passes every other check, and the site would tell guests their replies
@@ -388,7 +441,7 @@ if (!demo && !args.includes('--test-without-sample-check')) {
     const flags = found.find((f) => f.word === SAMPLE_FLAG)?.where.length ?? 0;
     if (flags) notReady.push(`${flags} "${SAMPLE_FLAG}" line${flags === 1 ? '' : 's'}`);
     const words = found.filter((f) => f.word !== SAMPLE_FLAG).length;
-    if (words) notReady.push(`${words} of the sample's made-up names, places, links or files`);
+    if (words) notReady.push(`${words} of the sample's made-up names, places, sentences, links or files`);
   }
 }
 
@@ -578,10 +631,14 @@ if (staged.length) {
   if (branch !== STAGING_BRANCH) problems.push(`${file}: ${staged.map(([k, v]) => `"${k}" (${v})`).join(' and ')} ${staged.length === 1 ? 'ends' : 'end'} in -staging, which belongs only to the staging branch, but this ${deploying ? 'deploy' : 'build'} is for ${where}. If the staging branch's ${file} was merged in, put back the "name", "database_name" and "database_id" this branch had before, the ones of your live site's own database. If you picked this name for your live site, pick one that doesn't end in -staging, since that ending is kept for a staging Worker. The staging branch is never merged into main or ${LIVE_BRANCH} (guides/01-setup.md).`);
 }
 
+// The second level many countries sell names under, like .co.uk, .com.au, .org.nz, .ne.jp or .net.il.
+const COUNTRY_SUFFIX = /\.(?:co|com|net|org|gov|edu|ac|or|ne|go|ltd|plc|me|id|gen|nom|sch|biz|info|asn|web)\.[a-z]{2}\.?$/;
+
 // Wrangler adds every custom domain listed here on each deploy. When no one can answer it, as on Cloudflare's
 // GitHub deploys or for an AI assistant, it moves the domain from any other Worker that has it and replaces a
 // DNS record already there, like the family's own website at that name, without asking. Wrangler touches only
 // the custom domains this file lists, so one added in the dashboard, which asks first, stays through every deploy.
+
 const routes = [...(Array.isArray(wrangler.routes) ? wrangler.routes : []), ...(wrangler.route ? [wrangler.route] : [])];
 const domains = routes.filter((r) => r && typeof r === 'object' && r.custom_domain === true).map((r) => String(r.pattern ?? ''));
 if (deploying && STAGING_SUFFIX.test(name ?? '') && routes.length) {
@@ -605,8 +662,9 @@ function takeovers(list) {
     if (host.startsWith('*')) return true;
     const bare = host.replace(/^www\./, '');
     // Without a zone_name, as with a zone_id or a route written as text, a name of two parts, like
-    // example.com, is the whole domain.
-    return typeof zone === 'string' && zone ? bare === zone.toLowerCase().replace(/\.$/, '') : bare.split('.').length <= 2;
+    // example.com, is the whole domain, and so is one of three under a country's own ending for companies,
+    // groups and families, like example.co.uk, example.com.au or example.co.il.
+    return typeof zone === 'string' && zone ? bare === zone.toLowerCase().replace(/\.$/, '') : bare.split('.').length <= (COUNTRY_SUFFIX.test(bare) ? 3 : 2);
   }).map(({ pattern }) => pattern);
 }
 
@@ -691,6 +749,40 @@ async function loadEventConfig() {
     }
     process.exit(1);
   }
+}
+
+/**
+ * Each line of the comments in event.config.ts, with its line number: a line after //, and every line of a
+ * comment between /* and its closing mark. A // inside quote marks, as in a web address, is part of the
+ * words, not a comment.
+ */
+function configComments(text) {
+  const out = [];
+  let line = 1;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === '\n') line++;
+    else if (c === '"' || c === "'" || c === '`') {
+      for (i++; i < text.length && text[i] !== c; i++) {
+        if (text[i] === '\\') i++;
+        else if (text[i] === '\n') {
+          line++;
+          if (c !== '`') break;
+        }
+      }
+    } else if (c === '/' && text[i + 1] === '/') {
+      const end = text.indexOf('\n', i);
+      out.push({ line, text: text.slice(i + 2, end === -1 ? undefined : end) });
+      i = (end === -1 ? text.length : end) - 1;
+    } else if (c === '/' && text[i + 1] === '*') {
+      const end = text.indexOf('*/', i + 2);
+      const body = text.slice(i + 2, end === -1 ? undefined : end);
+      body.split('\n').forEach((part, n) => out.push({ line: line + n, text: part }));
+      line += body.split('\n').length - 1;
+      i = (end === -1 ? text.length : end + 2) - 1;
+    }
+  }
+  return out;
 }
 
 /**
