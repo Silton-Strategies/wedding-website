@@ -34,7 +34,7 @@ test('the deploy checks\' own tests pass with every way past a stop set, as npm 
   // A nested run that inherits these would report into this one instead of running on its own.
   const env = Object.fromEntries(Object.entries({ ...process.env, ...waivers }).filter(([k]) => !/^(NODE_TEST_CONTEXT|NODE_OPTIONS)$/.test(k)));
   const files = ['computer-deploy-checks', 'first-deploy-name', 'deploy-check-messages', 'deploy-match-github', 'private-address-deploy'].map((f) => join('test', `${f}.test.mjs`));
-  const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '--import', './test/support/register.mjs', '--test', ...files], { cwd: siteRoot, env });
+  const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '--import', './test/support/register.mjs', '--test', '--test-reporter=tap', ...files], { cwd: siteRoot, env });
   let out = '';
   child.stdout.on('data', (d) => (out += d));
   child.stderr.on('data', (d) => (out += d));
